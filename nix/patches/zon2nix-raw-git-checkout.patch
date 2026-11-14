@@ -1,0 +1,20 @@
+--- a/src/codegen.zig
++++ b/src/codegen.zig
+@@ -43,6 +43,8 @@
+                         \\    path = fetchgit {{
+                         \\      url = "{s}";
+                         \\      rev = "{s}";
++                        \\      # Match flake prefetch: hash Git blobs without checkout conversions.
++                        \\      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+                         \\      hash = "{s}";
+                         \\    }};
+                         \\  }}
+@@ -57,6 +59,8 @@
+                         \\    path = fetchgit {{
+                         \\      url = "{s}";
+                         \\      ref = "{s}";
++                        \\      # Match flake prefetch: hash Git blobs without checkout conversions.
++                        \\      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+                         \\      hash = "{s}";
+                         \\    }};
+                         \\  }}

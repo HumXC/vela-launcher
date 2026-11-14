@@ -49,6 +49,7 @@ stdenv.mkDerivation {
   # Preserve the published executable, including its native Mach-O signature.
   dontPatchELF = true;
   dontStrip = true;
+  passthru.updateScript = [ "${callPackage ./update-script.nix { }}/bin/vela-update" "binary" ];
   meta = {
     description = "Minecraft launcher built with Zig and DVUI (official binary)";
     homepage = "https://github.com/HumXC/vela-launcher";

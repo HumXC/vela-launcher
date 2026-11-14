@@ -13,14 +13,6 @@
   vulkan-loader,
   udev,
   libsecret,
-  libx11,
-  libxcursor,
-  libxi,
-  libxrandr,
-  libxfixes,
-  libxext,
-  libxrender,
-  libxscrnsaver,
   fontconfig,
   zenity,
   xdg-utils,
@@ -39,14 +31,6 @@ let
     vulkan-loader
     udev
     libsecret
-    libx11
-    libxcursor
-    libxi
-    libxrandr
-    libxfixes
-    libxext
-    libxrender
-    libxscrnsaver
   ];
   desktopItem = makeDesktopItem {
     name = "vela";

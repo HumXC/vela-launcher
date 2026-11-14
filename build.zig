@@ -33,6 +33,7 @@ pub fn build(b: *std.Build) void {
     @import("build-support/freetype.zig").apply(b, dvui);
     @import("build-support/dvui_backdrop.zig").apply(b, dvui);
     dvui.linkLibrary(sdl.artifact("SDL3"));
+    if (target.result.os.tag == .linux) @import("build-support/sdl_wayland.zig").apply(b, dvui);
     @import("build-support/sdl_software.zig").apply(b, dvui);
     @import("build-support/webp.zig").link(b, target, optimize, dvui);
     const core = dependencies.Core.init(b, target, optimize);

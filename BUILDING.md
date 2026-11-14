@@ -62,7 +62,7 @@ has its own release URL and SHA-256 in nix/binary.nix; update all four together.
 The default remains the source-built vela. Both packages share nix/runtime.nix,
 and `nix flake check` builds and smoke-tests both variants on the current system.
 
-On Linux, the result includes a desktop entry, X11/Wayland runtime libraries,
+On Linux, the result includes a desktop entry and Wayland runtime libraries,
 libsecret and fontconfig/zenity/xdg-utils. The wrapper invokes the Nix glibc loader
 with a process-local library search path, preserving Zig ELF metadata. It does not
 set LD_LIBRARY_PATH for Java or other child processes. Data defaults to
@@ -94,9 +94,35 @@ caches, docs, game data or credentials are included in the package source. The
 flake excludes the unused Pugl backend and a legacy Tree-sitter wrapper from the
 build cache because their manifests/build APIs are incompatible with Zig 0.17;
 both remain in the generated lock.
-After changing build.zig.zon, run nix develop --command generate-nix-deps to
-regenerate deps.nix with the pinned zon2nix generator, review the dependency diff,
-and run nix flake check. Downloads use Nix fetchers rather than Zig's HTTP client.
+After changing build.zig.zon, run `nix run .#update -- source` to synchronize
+its version into nix/package.nix and regenerate deps.nix using the patched generator.
+The script does not upgrade Zig dependencies or flake inputs; edit their pins separately.
+
+~~~sh
+nix run .#update -- --dry-run                 # preview source and latest binary updates
+nix run .#update                             # update both variants
+nix run .#update -- source                   # local source version and dependency hashes
+nix run .#update -- binary                   # latest stable release, all four Nix targets
+nix run .#update -- binary --version 0.1.1    # select a specific published release
+nix flake check                              # validate the resulting packages locally
+~~~
+
+The entry point is nix/update.sh, implemented with Bash, curl, jq and Nix commands.
+The flake entry supplies these and the GNU text/file utilities on every platform.
+Run it from this repository or a subdirectory. Binary updates fetch
+all four archives and verify their published .sha256 files before writing changes.
+Source and binary versions are independent: local sources need not match the latest
+release. Failed downloads, incomplete releases, checksum mismatches and Nix syntax
+errors leave the existing manifests untouched. --dry-run still fetches and verifies
+sources but only prints the proposed diff. Review the diff before committing.
+
+Both packages expose passthru.updateScript using the Nixpkgs updater convention.
+Nix does not run it during builds or schedule updates automatically. In a Nixpkgs
+checkout the maintainer runner is `nix-shell maintainers/scripts/update.nix --argstr package NAME`;
+for this standalone flake, use the `nix run .#update` commands above. A scheduled CI
+job can invoke the same command and open a PR; no schedule is installed here.
+The existing `nix develop --command generate-nix-deps` command remains available
+for dependency hashes alone. Downloads use Nix fetchers rather than Zig's HTTP client.
 The source package version follows the source manifest; a manual release label
 does not rewrite it. vela-bin follows the pinned official release version.
 
@@ -141,10 +167,14 @@ marked accordingly. A publication failure can leave a draft: inspect it before
 retrying. Existing tags and assets are never overwritten. Only the publication
 job receives contents: write.
 
+Linux source builds and future release builds disable SDL X11 and GLX support and
+require a Wayland session. Shared system libraries and desktop utilities may still
+have transitive X11 dependencies. The existing v0.1.1 binary is unchanged.
+
 On Ubuntu 22.04, install runtime dependencies with:
 
 ~~~sh
-sudo apt-get install ca-certificates fontconfig fonts-dejavu-core zenity libsecret-1-0 libasound2 libdbus-1-3 libdecor-0-0 libusb-1.0-0 libxkbcommon0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libudev1 libgl1 libegl1 libvulkan1 libx11-6 libxcursor1 libxi6 libxrandr2 libxfixes3 libxext6 libxrender1 libxss1
+sudo apt-get install ca-certificates fontconfig fonts-dejavu-core zenity libsecret-1-0 libasound2 libdbus-1-3 libdecor-0-0 libusb-1.0-0 libxkbcommon0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libudev1 libgl1 libegl1 libvulkan1
 ~~~
 
 Extract the archive into a writable directory and run ./vela. Persistent credentials

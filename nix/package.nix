@@ -91,7 +91,10 @@ stdenv.mkDerivation {
   # Preserve the Zig-linked ELF; the wrapper supplies its loader and libraries.
   dontPatchELF = true;
   dontStrip = true;
-  passthru = { inherit deps; };
+  passthru = {
+    inherit deps;
+    updateScript = [ "${callPackage ./update-script.nix { }}/bin/vela-update" "source" ];
+  };
   meta = {
     description = "Minecraft launcher built with Zig and DVUI";
     homepage = "https://github.com/HumXC/vela-launcher";

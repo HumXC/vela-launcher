@@ -46,6 +46,7 @@
           inherit vela;
           default = vela;
           dependency-generator = zon2nix.packages.${system}.default.overrideAttrs (old: {
+            patches = (old.patches or [ ]) ++ [ ./nix/patches/zon2nix-raw-git-checkout.patch ];
             # Let Nix follow redirects, including when network access needs a proxy.
             postPatch = (old.postPatch or "") + ''
               substituteInPlace src/Dependency.zig \
@@ -58,6 +59,11 @@
         }
       );
       apps = forAllSystems (system: {
+        update = {
+          type = "app";
+          program = "${(pkgsFor system).callPackage ./nix/update-script.nix { }}/bin/vela-update";
+          meta.description = "Update Vela Nix package versions and hashes";
+        };
         vela = {
           type = "app";
           program = "${self.packages.${system}.vela}/bin/vela";
