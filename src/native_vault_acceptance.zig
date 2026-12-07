@@ -8,6 +8,8 @@ const config = @import("core/config.zig");
 const cf = @import("core/curseforge_credentials_manager.zig");
 const cleanup = @import("core/auth_cleanup.zig");
 const auth = @import("core/auth.zig");
+const token_store = @import("core/microsoft_token_store.zig");
+const token_path = @import("core/microsoft_token_path.zig");
 const accounts = @import("application/accounts_manager.zig");
 const c = @import("linux_c");
 const A = std.mem.Allocator;
@@ -534,7 +536,7 @@ fn seedAuth(g: *const Grant, guard: *Guard) !void {
     defer a.free(root);
     var fixture: Fixture = .{ .grant = g };
     var observer: Observer = .{};
-    var client = try auth.Client.init(observer.allocator(), .{ .enabled = true, .client_id = "owned-fixture", .persist_refresh = true }, fixture.transport(), guard.store(), fixture.entropy());
+    var client = try auth.Client.init(observer.allocator(), .{ .enabled = true, .client_id = "owned-fixture", .persist_refresh = false }, fixture.transport(), null, fixture.entropy());
     defer client.deinit();
     _ = try client.beginDevice(0, null);
     observer.watch(client.device.?.code.bytes);
@@ -542,7 +544,7 @@ fn seedAuth(g: *const Grant, guard: *Guard) !void {
     try require(try client.poll(1000, null) == .complete);
     observer.watch(client.minecraft_token.?.bytes);
     observer.watch(client.refresh_token.?.bytes);
-    try require(fixture.index == 7 and std.mem.eql(u8, &client.account.?.credential_ref.?, g.refs[7]));
+    try require(fixture.index == 7 and client.account.?.credential_ref == null);
     var cfg = try config.Store.init(a, io, root);
     defer cfg.deinit();
     try cfg.update(.{ .settings = .{ .microsoft_client_id = "owned-fixture" }, .accounts = &.{.{
@@ -554,9 +556,11 @@ fn seedAuth(g: *const Grant, guard: *Guard) !void {
     }}, .selected_account = "owned-fixture" });
     var journal = try cleanup.Journal.init(a, io, root);
     defer journal.deinit();
-    try journal.stage(reference(g, 7));
-    try journal.stage(reference(g, 8));
-    try guard.store().put(g.refs[8], "owned-orphan-fixture");
+    var hooks: Hooks = .{ .journal = &journal };
+    const stage: token_store.Stage = .{ .ctx = &hooks, .run = Hooks.stage };
+    const tokens: token_store.Store = .{ .allocator = a, .io = io, .root = root, .keys = guard.store() };
+    try tokens.put(g.refs[7], client.refresh_token.?.bytes, stage, null);
+    try tokens.put(g.refs[8], "owned-orphan-fixture", stage, null);
     client.reset();
     try observer.verify();
 }
@@ -565,9 +569,12 @@ const Hooks = struct {
     fn hooks(self: *Hooks) accounts.JournalHooks {
         return .{ .ctx = self, .stage = stage, .remove = remove, .references = refs };
     }
-    fn stage(ctx: *anyopaque, ref: credentials.Reference) anyerror!void {
+    fn stage(ctx: *anyopaque, ref: credentials.Reference) token_store.Error!void {
         const self: *Hooks = @ptrCast(@alignCast(ctx));
-        try self.journal.stage(ref);
+        self.journal.stage(ref) catch |err| return switch (err) {
+            error.OutOfMemory, error.InvalidReference => |e| e,
+            else => error.StorageFailure,
+        };
     }
     fn remove(ctx: *anyopaque, ref: credentials.Reference) anyerror!void {
         const self: *Hooks = @ptrCast(@alignCast(ctx));
@@ -605,8 +612,15 @@ fn recoverAuth(g: *const Grant, guard: *Guard) !void {
         try std.Io.sleep(io, .fromMilliseconds(10), .awake);
     }
     try require(manager.snapshot().failure == null and fixture.index == 0);
-    try equal(guard.store(), g.refs[7], "owned-refresh-fixture");
+    const tokens: token_store.Store = .{ .allocator = a, .io = io, .root = root, .keys = guard.store() };
+    var recovered = try tokens.get(a, g.refs[7], null);
+    defer recovered.deinit();
+    try require(std.mem.eql(u8, recovered.bytes, "owned-refresh-fixture"));
     try absent(guard.store(), g.refs[8]);
+    const dir = (try cleanup.openStorageDir(io, root, false)) orelse return error.OwnedAcceptanceInvariant;
+    defer dir.close(io);
+    const orphan_name = try token_path.filename(g.refs[8]);
+    try std.testing.expectError(error.FileNotFound, dir.statFile(io, &orphan_name, .{ .follow_symlinks = false }));
 }
 // Called ONLY by the post-gate catch. Never includes error text or secret data.
 fn reportFailure(g: *const Grant, stage: FailureStage, err: anyerror) !void {

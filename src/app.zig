@@ -763,6 +763,7 @@ test {
     _ = logs_view;
     _ = instance_leases;
     _ = accounts_manager;
+    _ = @import("ui/accounts_manager_test.zig");
     _ = accounts_view;
     _ = instances_manager;
     _ = instances_view;

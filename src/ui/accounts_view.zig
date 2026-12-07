@@ -11,12 +11,11 @@ const Allocator = std.mem.Allocator;
 const Manager = accounts_manager.Manager;
 const R = dvui.Rect;
 
-const Action = enum { add, edit, save, close_editor, select, ask_delete, ask_sign_out, confirm, close_confirm, start, cancel, close_login, copy_code, open_verification, open_uri, probe_remember, forget_remember, retry_cleanup, retry_publication, refresh };
+const Action = enum { add, edit, save, close_editor, select, ask_delete, ask_sign_out, confirm, close_confirm, start, cancel, close_login, copy_code, open_verification, open_uri, retry_cleanup, retry_publication, recover_config, refresh };
 const Pending = struct {
     action: Action,
     id: ?[]u8 = null,
     text: ?[]u8 = null,
-    remember: bool = false,
     fn deinit(self: *Pending, a: Allocator) void {
         if (self.id) |v| a.free(v);
         if (self.text) |v| a.free(v);
@@ -43,8 +42,7 @@ pub const Ui = struct {
     confirmation: ?Confirmation = null,
     login_open: bool = false,
     verification_open: bool = false,
-    remember: bool = false,
-    remember_probe: bool = false,
+    config_recovery_required: bool = false,
     failure: ?anyerror = null,
     open_url: *const fn ([]const u8) bool = nativeOpenUrl,
 
@@ -64,7 +62,7 @@ pub const Ui = struct {
     // Event text may belong to the frame arena or Store's old document.
     fn queue(self: *Ui, action: Action, id: ?[]const u8, text: ?[]const u8) void {
         if (self.pending != null) return;
-        var p: Pending = .{ .action = action, .remember = self.remember };
+        var p: Pending = .{ .action = action };
         if (id) |v| p.id = self.allocator.dupe(u8, v) catch |err| {
             self.failure = err;
             return;
@@ -84,13 +82,6 @@ fn findAccount(doc: *const config.Document, id: []const u8) ?config.Account {
 }
 fn selected(doc: *const config.Document, id: []const u8) bool {
     return if (doc.selected_account) |v| std.mem.eql(u8, v, id) else false;
-}
-fn canRefresh(account: config.Account, manager: *const Manager) bool {
-    if (account.kind != .microsoft) return false;
-    if (account.credential_ref != null) return true;
-    const now_ms: u64 = @intCast(@max(0, @divFloor(std.Io.Clock.awake.now(manager.io).nanoseconds, 1_000_000)));
-    const identity = manager.launchIdentity(now_ms) catch return false;
-    return identity.kind == .microsoft and std.mem.eql(u8, identity.id, account.id) and std.mem.eql(u8, identity.uuid, account.uuid);
 }
 fn validName(name: []const u8) bool {
     if (name.len < 3 or name.len > 16) return false;
@@ -132,6 +123,8 @@ fn errorText(failure: anyerror) []const u8 {
         error.AccountNotFound => "账户不存在，请重新选择",
         error.Unconfigured => "请在设置中配置 Microsoft 客户端 ID，然后重试登录",
         error.OpenVerificationFailed => "无法打开浏览器，请手动访问下方验证网址并输入验证码",
+        error.LoginRequired, error.CredentialNotFound, error.RefreshRejected => "本机需重新登录。请通过「添加账户」登录此微软账户。",
+        error.CredentialStoreUnavailable => "无法访问本机凭据库，请解锁后重试。",
         else => fmt("操作失败：{s}", .{@errorName(failure)}),
     };
 }
@@ -140,6 +133,7 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
     const doc = store.snapshot();
     const snapshot = manager.snapshot();
     const controls_busy = snapshot.busy or snapshot.publication_pending;
+    ui.config_recovery_required = store.publicationUncertain() and !snapshot.publication_pending;
     {
         const header = components.toolbar(@src());
         defer header.deinit();
@@ -157,6 +151,7 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
         if (!ui.editor_open and !ui.login_open and ui.confirmation == null) {
             if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
             if (snapshot.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
+            drawConfigRecovery(ui, controls_busy);
         }
         if (snapshot.busy) {
             components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
@@ -212,19 +207,24 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
 /// Presentation only: queues user intent; callers decide whether to execute it.
 pub fn drawDialogs(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
     const busy = snapshot.busy or snapshot.publication_pending;
-    if (ui.editor_open) drawEditor(ui, doc, busy);
+    if (ui.editor_open) drawEditor(ui, doc, snapshot);
     if (ui.confirmation != null) drawConfirmation(ui, doc, busy);
     if (ui.login_open) drawLogin(ui, snapshot, now_ms);
 }
 
-fn drawEditor(ui: *Ui, doc: *const config.Document, busy: bool) void {
+fn drawConfigRecovery(ui: *Ui, busy: bool) void {
+    if (ui.config_recovery_required and components.button(@src(), "恢复账户配置", .{ .enabled = !busy, .tag = "account-recover-config" })) ui.queue(.recover_config, null, null);
+}
+
+fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.Snapshot) void {
+    const busy = snapshot.busy or snapshot.publication_pending;
     const adding = ui.draft.id == null;
     const account = if (ui.draft.id) |id| findAccount(doc, id) else null;
     const current = if (account) |value| selected(doc, value.id) else false;
     const microsoft = if (account) |value| value.kind == .microsoft else false;
     const enabled = !busy and current;
-    const height = (if (microsoft) theme.style.dialogs.microsoft_account_height else theme.style.dialogs.account_height) +
-        (if (ui.failure != null) theme.style.dialogs.error_height else @as(f32, 0));
+    const base_height = if (microsoft) theme.style.dialogs.microsoft_account_height else theme.style.dialogs.account_height;
+    const height = base_height + (if (ui.failure != null) theme.style.dialogs.error_height else @as(f32, 0));
     const window = components.modal(@src(), if (adding) "添加账户" else if (microsoft) "编辑微软账户" else "编辑离线账户", height);
     defer window.deinit();
     var save_clicked = false;
@@ -233,7 +233,7 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, busy: bool) void {
         defer actions.deinit();
         if (actions.action(@src(), 0, "取消", .{ .tag = "account-cancel" })) ui.queue(.close_editor, null, null);
         if (!adding) {
-            if (actions.action(@src(), 1, "删除", .{ .enabled = enabled, .destructive = true, .tag = "account-delete" })) ui.queue(if (microsoft) .ask_sign_out else .ask_delete, ui.draft.id, null);
+            if (actions.action(@src(), 1, "删除", .{ .enabled = enabled, .destructive = true, .tag = "account-delete" })) ui.queue(.ask_delete, ui.draft.id, null);
         }
         if (microsoft) {
             if (actions.action(@src(), 2, "退出登录", .{ .enabled = enabled, .tag = "account-sign-out" })) ui.queue(.ask_sign_out, ui.draft.id, null);
@@ -259,12 +259,17 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, busy: bool) void {
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
             components.hint(@src(), value.uuid);
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
-            components.text(@src(), "微软账户信息由登录同步。删除账户或退出登录将移除此账户，并清理已保存的登录凭据。", theme.colors.muted);
+            const refreshable = value.credential_ref != null;
+            if (!refreshable and current) components.hint(@src(), errorText(error.LoginRequired));
+            if (components.button(@src(), "刷新登录", .{ .enabled = enabled and refreshable, .tag = "account-refresh" })) ui.queue(.refresh, value.id, null);
+            if (snapshot.phase == .refreshing) components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
+            if (snapshot.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
         } else {
             _ = components.field(@src(), "用户名", &ui.draft.name, .{ .tag = "account-name", .gap_after = 0 });
         }
         if (!current) components.text(@src(), "所选账户已更改，请关闭后重新编辑", theme.colors.danger);
     } else components.text(@src(), "账户不存在，请关闭后重新选择", theme.colors.danger);
+    if (ui.confirmation == null) drawConfigRecovery(ui, busy);
     // Footer layout runs first; copy only after the field handles this frame’s events.
     if (save_clicked) ui.queue(.save, ui.draft.id, std.mem.sliceTo(&ui.draft.name, 0));
     if (ui.failure) |err| {
@@ -274,7 +279,7 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, busy: bool) void {
 }
 fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
     const confirmation = ui.confirmation.?;
-    const window = components.modal(@src(), if (confirmation.sign_out) "微软账户退出登录确认" else "删除离线账户确认", if (confirmation.sign_out) theme.style.dialogs.sign_out_height else theme.style.dialogs.account_confirm_height);
+    const window = components.modal(@src(), if (confirmation.sign_out) "微软账户退出登录确认" else "删除账户确认", if (confirmation.sign_out) theme.style.dialogs.sign_out_height else theme.style.dialogs.account_confirm_height);
     defer window.deinit();
     const account = findAccount(doc, confirmation.id);
     switch (components.modalFormActions(@src(), .{ .save_label = "确认", .save_enabled = !busy and account != null and selected(doc, confirmation.id) })) {
@@ -288,9 +293,10 @@ fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
     defer information.deinit();
     if (account) |value| {
         dvui.labelNoFmt(@src(), if (confirmation.sign_out) fmt("退出「{s}」的登录？", .{value.name}) else fmt("删除账户「{s}」？", .{value.name}), .{ .ellipsize = true }, .{ .font = theme.headingFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = if (value.kind == .microsoft) theme.spacing.card_gap else 0 } });
-        if (value.kind == .microsoft) components.text(@src(), "此操作将移除账户，并清理已保存的登录凭据。", theme.colors.muted);
+        if (value.kind == .microsoft) components.text(@src(), if (confirmation.sign_out) "退出将清除本机登录凭据，保留账户和当前选择。" else "删除将移除本机账户和登录凭据，并清空当前选择。", theme.colors.muted);
     } else components.text(@src(), "账户不存在", theme.colors.danger);
     if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
+    drawConfigRecovery(ui, busy);
 }
 fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
     const window = components.modal(@src(), if (ui.verification_open) "微软登录 · 等待授权" else "微软登录 · 验证码", if (ui.verification_open) theme.style.dialogs.device_wait_height else theme.style.dialogs.device_code_height);
@@ -321,6 +327,8 @@ fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
             if (components.button(@src(), if (ui.verification_open) "重新打开验证页" else "打开验证页", .{ .enabled = usable, .primary = true, .placement = .footer, .min_width = if (ui.verification_open) 184 else 144, .tag = "account-open-verification" })) ui.queue(.open_verification, null, null);
         }
     }
+    if (snapshot.publication_pending and components.button(@src(), "重试保存账户", .{ .enabled = !snapshot.busy, .tag = "account-login-retry-save" })) ui.queue(.retry_publication, null, null);
+    drawConfigRecovery(ui, snapshot.busy or snapshot.publication_pending);
     if (snapshot.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
     if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
     const unconfigured = if (ui.failure) |err| err == error.Unconfigured else false;
@@ -348,14 +356,6 @@ fn cancelActiveLogin(manager: *Manager) void {
 
 /// Parent must tick manager before root draw, and call this before Window.end.
 pub fn finish(ui: *Ui, store: *config.Store, manager: *Manager) void {
-    if (ui.remember_probe) {
-        const snapshot = manager.snapshot();
-        if (!snapshot.busy) {
-            ui.remember_probe = false;
-            ui.remember = snapshot.remember_available;
-            if (!ui.remember) ui.failure = snapshot.failure orelse error.SecureStorageUnavailable;
-        }
-    }
     var pending = ui.pending orelse return;
     ui.pending = null;
     defer pending.deinit(ui.allocator);
@@ -411,7 +411,6 @@ fn apply(ui: *Ui, store: *config.Store, manager: *Manager, pending: Pending) !vo
             if (!selected(store.snapshot(), account.id)) return error.SelectionChanged;
             if (!ui.editor_open or ui.draft.id == null or !std.mem.eql(u8, ui.draft.id.?, account.id)) return error.EditorRequired;
             if (pending.action == .ask_sign_out and account.kind != .microsoft) return error.NotMicrosoftAccount;
-            if (pending.action == .ask_delete and account.kind != .offline) return error.NotOfflineAccount;
             const id = try ui.allocator.dupe(u8, account.id);
             ui.closeConfirmation();
             ui.confirmation = .{ .id = id, .sign_out = pending.action == .ask_sign_out };
@@ -423,7 +422,7 @@ fn apply(ui: *Ui, store: *config.Store, manager: *Manager, pending: Pending) !vo
             if (!selected(store.snapshot(), c.id)) return error.SelectionChanged;
             const snapshot = manager.snapshot();
             if (snapshot.busy or snapshot.publication_pending) return error.Busy;
-            if (c.sign_out) try manager.signOut(store, c.id) else try manager.removeOffline(store, c.id);
+            if (c.sign_out) try manager.signOut(store, c.id) else try manager.removeAccount(store, c.id);
             ui.closeConfirmation();
             ui.editor_open = false;
             ui.draft.deinit(ui.allocator);
@@ -433,7 +432,7 @@ fn apply(ui: *Ui, store: *config.Store, manager: *Manager, pending: Pending) !vo
             ui.editor_open = false;
             ui.login_open = true;
             ui.verification_open = false;
-            try manager.startDeviceRemember(store, pending.remember);
+            try manager.startDevice(store);
         },
         .open_verification => {
             const snapshot = manager.snapshot();
@@ -456,23 +455,23 @@ fn apply(ui: *Ui, store: *config.Store, manager: *Manager, pending: Pending) !vo
         .open_uri => {
             try openVerification(ui, pending.text.?);
         },
-        .probe_remember => {
-            ui.remember = false;
-            try manager.probeRemember();
-            ui.remember_probe = true;
-        },
-        .forget_remember => ui.remember = false,
         .retry_cleanup => try manager.retryCleanup(store),
         .retry_publication => try manager.retryPublication(store),
+        .recover_config => {
+            const snapshot = manager.snapshot();
+            if (snapshot.busy or snapshot.publication_pending) return error.Busy;
+            if (store.publicationUncertain()) try store.recover();
+        },
         .refresh => {
-            const doc = store.snapshot();
-            if (!selected(doc, pending.id.?)) return error.SelectionChanged;
-            const account = findAccount(doc, pending.id.?) orelse return error.AccountNotFound;
-            if (!canRefresh(account, manager)) return error.CredentialUnavailable;
-            ui.login_open = true;
+            if (!selected(store.snapshot(), pending.id.?)) return error.SelectionChanged;
             try manager.refreshSelected(store);
         },
     }
+}
+
+test "accounts view missing local credential prompts Microsoft login on this device" {
+    try std.testing.expectEqualStrings(errorText(error.LoginRequired), errorText(error.CredentialNotFound));
+    try std.testing.expect(std.mem.indexOf(u8, errorText(error.CredentialNotFound), "本机需重新登录") != null);
 }
 
 test "offline names validate exact ASCII boundaries" {
@@ -495,7 +494,6 @@ test "pending strings survive borrowed frame and Store buffers" {
     try std.testing.expectEqualStrings("Abc", ui.pending.?.text.?);
     ui.queue(.cancel, null, null);
     try std.testing.expectEqual(Action.save, ui.pending.?.action);
-    try std.testing.expect(!ui.remember);
 }
 
 test "accounts view editor and confirmation remain deferred and own metadata" {
@@ -537,20 +535,16 @@ test "accounts view editor and confirmation remain deferred and own metadata" {
 
 const LoginFixture = struct {
     const auth = @import("../core/auth.zig");
-    const credentials = @import("../core/credentials.zig");
+    storage: @import("accounts_manager_test.zig").Fake = .{},
     requests: usize = 0,
-    service_calls: usize = 0,
     block_begin: bool = false,
     entered: std.atomic.Value(bool) = .init(false),
     saw_cancel: std.atomic.Value(bool) = .init(false),
 
     fn fixture(self: *LoginFixture) accounts_manager.Fixture {
-        return .{
-            .transport = .{ .ctx = self, .kind = .fixture, .supports_post = true, .request = request },
-            .store = .{ .ctx = self, .vtable = &.{ .put = put, .get = get, .delete = delete } },
-            .entropy = .{ .ctx = self, .fill = entropy },
-            .journal = .{ .ctx = self, .stage = journal, .remove = journal, .references = references },
-        };
+        var options = self.storage.fixture();
+        options.transport = .{ .ctx = self, .kind = .fixture, .supports_post = true, .request = request };
+        return options;
     }
     fn request(ctx: *anyopaque, a: Allocator, req: auth.Request) auth.TransportError!auth.Response {
         const self: *LoginFixture = @ptrCast(@alignCast(ctx));
@@ -581,36 +575,6 @@ const LoginFixture = struct {
         if (index == 0 and std.mem.indexOf(u8, req.body, "client_id=fixture-client") == null) return error.TransportFailure;
         self.requests += 1;
         return .{ .status = 200, .body = try a.dupe(u8, bodies[index]) };
-    }
-    fn put(ctx: *anyopaque, _: []const u8, _: []const u8) credentials.Error!void {
-        const self: *LoginFixture = @ptrCast(@alignCast(ctx));
-        self.service_calls += 1;
-        return error.Unavailable;
-    }
-    fn get(ctx: *anyopaque, _: Allocator, _: []const u8) credentials.Error!credentials.Secret {
-        const self: *LoginFixture = @ptrCast(@alignCast(ctx));
-        self.service_calls += 1;
-        return error.Unavailable;
-    }
-    fn delete(ctx: *anyopaque, _: []const u8) credentials.Error!void {
-        const self: *LoginFixture = @ptrCast(@alignCast(ctx));
-        self.service_calls += 1;
-        return error.Unavailable;
-    }
-    fn entropy(ctx: *anyopaque, _: []u8) error{EntropyUnavailable}!void {
-        const self: *LoginFixture = @ptrCast(@alignCast(ctx));
-        self.service_calls += 1;
-        return error.EntropyUnavailable;
-    }
-    fn journal(ctx: *anyopaque, _: credentials.Reference) anyerror!void {
-        const self: *LoginFixture = @ptrCast(@alignCast(ctx));
-        self.service_calls += 1;
-        return error.UnexpectedJournalAccess;
-    }
-    fn references(ctx: *anyopaque) []const credentials.Reference {
-        const self: *LoginFixture = @ptrCast(@alignCast(ctx));
-        self.service_calls += 1;
-        return &.{};
     }
     fn clockMs() u64 {
         return @intCast(@max(0, std.Io.Clock.awake.now(std.testing.io).toMilliseconds()));
@@ -659,7 +623,8 @@ test "accounts view missing client ID reports actionable real error without serv
     try std.testing.expect(manager.snapshot().device == null and !manager.snapshot().busy);
     try std.testing.expect(std.mem.indexOf(u8, errorText(error.Unconfigured), "客户端 ID") != null);
     try std.testing.expectEqual(@as(usize, 0), fake.requests);
-    try std.testing.expectEqual(@as(usize, 0), fake.service_calls);
+    const storage = &fake.storage;
+    try std.testing.expectEqual(@as(usize, 0), storage.gets + storage.puts + storage.deletes + storage.entropy_calls + storage.stages + storage.removes + storage.reference_calls);
     try std.testing.expectEqual(@as(usize, 0), BrowserFixture.calls);
 }
 
@@ -718,7 +683,8 @@ test "accounts view production finish begins real fixture login validates browse
     try LoginFixture.waitPhase(&manager, &store, .authenticated);
     try std.testing.expectEqual(@as(usize, 7), fake.requests);
     try std.testing.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
-    try std.testing.expectEqual(@as(usize, 0), fake.service_calls);
+    try std.testing.expectEqual(@as(usize, 1), fake.storage.puts);
+    try std.testing.expectEqualStrings(&fake.storage.ref, store.snapshot().accounts[0].credential_ref.?);
     const before = try manager.launchIdentity(LoginFixture.clockMs());
     try std.testing.expect(before.access_token != null);
     ui.queue(.close_editor, null, null);

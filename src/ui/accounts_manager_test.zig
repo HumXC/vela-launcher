@@ -3,6 +3,8 @@ const accounts = @import("../application/accounts_manager.zig");
 const config = @import("../core/config.zig");
 const auth = @import("../core/auth.zig");
 const credentials = @import("../core/credentials.zig");
+const token_store = @import("../core/microsoft_token_store.zig");
+const token_path = @import("../core/microsoft_token_path.zig");
 const t = std.testing;
 const a = t.allocator;
 const io = t.io;
@@ -28,7 +30,7 @@ const happy = [_]Step{
 };
 
 // All fixture state is inspected only after tick has joined its worker.
-const Fake = struct {
+pub const Fake = struct {
     main_thread: std.Thread.Id = 0,
     called_on_main: std.atomic.Value(bool) = .init(false),
     entered: std.atomic.Value(bool) = .init(false),
@@ -37,6 +39,7 @@ const Fake = struct {
     steps: []const Step = &happy,
     requests: usize = 0,
     block_http: bool = false,
+    keyring_read_error: ?credentials.Error = null,
     expect_refresh_request: bool = false,
     cancel_on_put: bool = false,
     last_cancel: ?*const auth.CancelToken = null,
@@ -46,6 +49,8 @@ const Fake = struct {
     puts: usize = 0,
     gets: usize = 0,
     deletes: usize = 0,
+    last_deleted_ref: ?credentials.Reference = null,
+    entropy_byte: u8 = 0xab,
     entropy_calls: usize = 0,
     fail_put_after_commit: bool = false,
     fail_delete: bool = false,
@@ -63,7 +68,7 @@ const Fake = struct {
     fn workerOnly(self: *Fake) void {
         if (std.Thread.getCurrentId() == self.main_thread) self.called_on_main.store(true, .release);
     }
-    fn fixture(self: *Fake) accounts.Fixture {
+    pub fn fixture(self: *Fake) accounts.Fixture {
         self.main_thread = std.Thread.getCurrentId();
         return .{
             .transport = .{ .ctx = self, .kind = .fixture, .supports_post = true, .request = request },
@@ -72,10 +77,30 @@ const Fake = struct {
             .journal = .{ .ctx = self, .stage = stage, .remove = remove, .references = references },
         };
     }
-    fn preload(self: *Fake) void {
-        const value = "fixture-refresh-secret";
-        @memcpy(self.secret[0..value.len], value);
-        self.secret_len = value.len;
+    pub fn expectSessionRefresh(self: *Fake) void {
+        self.steps = happy[1..];
+        self.requests = 0;
+        self.expect_refresh_request = true;
+    }
+    fn tokens(self: *Fake, root: []const u8) token_store.Store {
+        return .{ .allocator = a, .io = io, .root = root, .keys = self.fixture().store };
+    }
+    fn preload(self: *Fake, root: []const u8) !void {
+        // Seed persisted state independently of the worker's operation counters and failure hooks.
+        var seed: Fake = .{};
+        try seed.tokens(root).put(&saved_ref, "fixture-refresh-secret", .{ .ctx = &seed, .run = stageSeed }, null);
+        self.secret = seed.secret;
+        self.secret_len = seed.secret_len;
+        self.ref = seed.ref;
+    }
+    fn stageSeed(ctx: *anyopaque, ref: credentials.Reference) token_store.Error!void {
+        stage(ctx, ref) catch return error.StorageFailure;
+    }
+    fn expectRefresh(self: *const Fake, root: []const u8, ref: []const u8, expected: []const u8) !void {
+        var observer: Fake = .{ .ref = self.ref, .secret = self.secret, .secret_len = self.secret_len };
+        var token = try observer.tokens(root).get(a, ref, null);
+        defer token.deinit();
+        try t.expectEqualStrings(expected, token.bytes);
     }
     fn request(ctx: *anyopaque, allocator: std.mem.Allocator, req: auth.Request) auth.TransportError!auth.Response {
         const self = from(ctx);
@@ -110,7 +135,7 @@ const Fake = struct {
         const self = from(ctx);
         self.workerOnly();
         self.entropy_calls += 1;
-        @memset(bytes, 0xab);
+        @memset(bytes, self.entropy_byte);
     }
     fn put(ctx: *anyopaque, reference: []const u8, secret: []const u8) credentials.Error!void {
         const self = from(ctx);
@@ -135,6 +160,7 @@ const Fake = struct {
         const self = from(ctx);
         self.workerOnly();
         self.gets += 1;
+        if (self.keyring_read_error) |err| return err;
         if (self.secret_len == 0 or !std.mem.eql(u8, reference, &self.ref)) return error.NotFound;
         return .{ .allocator = allocator, .bytes = try allocator.dupe(u8, self.secret[0..self.secret_len]) };
     }
@@ -142,6 +168,7 @@ const Fake = struct {
         const self = from(ctx);
         self.workerOnly();
         self.deletes += 1;
+        self.last_deleted_ref = reference[0..32].*;
         if (self.fail_delete) return error.StorageFailure;
         if (self.secret_len == 0 or !std.mem.eql(u8, reference, &self.ref)) return error.NotFound;
         std.crypto.secureZero(u8, &self.secret);
@@ -191,7 +218,7 @@ fn configure(store: *config.Store) !void {
 fn savedAccount(store: *config.Store) !void {
     try store.update(.{ .settings = .{ .microsoft_client_id = "fixture-public-client" }, .accounts = &.{.{ .id = "saved-online", .name = "FixturePlayer", .uuid = "00112233445566778899aabbccddeeff", .kind = .microsoft, .credential_ref = &saved_ref }}, .selected_account = "saved-online" });
 }
-fn settle(manager: *accounts.Manager, store: *config.Store) !void {
+pub fn settle(manager: *accounts.Manager, store: *config.Store) !void {
     const end = clockMs() + 8_000;
     while (clockMs() < end) {
         manager.tick(store);
@@ -212,10 +239,16 @@ fn expectWorkerOnly(fake: *Fake) !void {
     try t.expect(!fake.called_on_main.load(.acquire));
 }
 fn expectNoPlaintext(tmp: *t.TmpDir) !void {
-    const bytes = try tmp.dir.readFileAlloc(io, ".vela/config.json", a, .limited(1024 * 1024));
-    defer a.free(bytes);
-    for ([_][]const u8{ "fixture-minecraft-secret", "fixture-refresh-secret", "fixture-msa-secret", "fixture-device-secret", "fixture-xbl-secret", "fixture-xsts-secret", "access_token", "refresh_token" }) |secret|
-        try t.expect(std.mem.indexOf(u8, bytes, secret) == null);
+    const dir = try tmp.dir.openDir(io, ".vela", .{ .iterate = true });
+    defer dir.close(io);
+    var entries = dir.iterate();
+    while (try entries.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const bytes = try dir.readFileAlloc(io, entry.name, a, .limited(1024 * 1024));
+        defer a.free(bytes);
+        for ([_][]const u8{ "fixture-minecraft-secret", "fixture-refresh-secret", "fixture-msa-secret", "fixture-device-secret", "fixture-xbl-secret", "fixture-xsts-secret", "access_token", "refresh_token", "vela:microsoft-refresh-key:" }) |secret|
+            try t.expect(std.mem.indexOf(u8, bytes, secret) == null);
+    }
 }
 
 test "accounts offline UUID matches Java and validates ASCII account names" {
@@ -409,7 +442,7 @@ test "accounts explicit refresh publishes joined fixture result with expiry and 
     defer store.deinit();
     try savedAccount(&store);
     var fake: Fake = .{ .steps = happy[1..] };
-    fake.preload();
+    try fake.preload(root);
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
     manager.tick(&store);
@@ -438,7 +471,7 @@ test "accounts device flow journals before vault write then acknowledges config 
     var fake: Fake = .{};
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
-    try manager.startDeviceRemember(&store, true);
+    try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expectEqual(accounts.Phase.authenticated, manager.snapshot().phase);
     try t.expectEqual(@as(usize, 7), fake.requests);
@@ -497,7 +530,7 @@ test "accounts entitlement and missing profile reject fixture refresh before vau
         var steps = happy;
         if (missing_profile) steps[6].status = 404 else steps[5].body = "{\"items\":[]}";
         var fake: Fake = .{ .steps = steps[1..] };
-        fake.preload();
+        try fake.preload(root);
         var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
         defer manager.deinit();
         try manager.select(&store, "saved-online");
@@ -523,7 +556,7 @@ test "accounts journal stage failure prevents native write and ambiguous commit 
         var fake: Fake = .{ .fail_stage = stage_failure, .fail_put_after_commit = !stage_failure };
         var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
         defer manager.deinit();
-        try manager.startDeviceRemember(&store, true);
+        try manager.startDevice(&store);
         try settle(&manager, &store);
         try t.expectEqual(accounts.Phase.failed, manager.snapshot().phase);
         try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
@@ -556,7 +589,7 @@ test "accounts cleanup preserves referenced credentials but removes orphan journ
     var fake: Fake = .{ .refs_len = 2 };
     fake.refs[0] = saved_ref;
     fake.refs[1] = orphan_ref;
-    fake.preload();
+    try fake.preload(root);
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
     try manager.retryCleanup(&store);
@@ -577,7 +610,7 @@ test "accounts sign out invalidates main token immediately and retains reference
     defer store.deinit();
     try savedAccount(&store);
     var fake: Fake = .{ .steps = happy[1..], .fail_delete = true };
-    fake.preload();
+    try fake.preload(root);
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
     try manager.select(&store, "saved-online");
@@ -592,10 +625,52 @@ test "accounts sign out invalidates main token immediately and retains reference
     fake.fail_delete = false;
     try manager.signOut(&store, "saved-online");
     try settle(&manager, &store);
+    try t.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
+    try t.expectEqualStrings("saved-online", store.snapshot().selected_account.?);
     try t.expect(store.snapshot().accounts[0].credential_ref == null);
     try t.expectEqual(@as(usize, 0), fake.secret_len);
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
+}
+
+test "accounts delete retains Microsoft row on vault failure and retries publication without another deletion" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try rootPath(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    try savedAccount(&store);
+    var fake: Fake = .{ .fail_delete = true };
+    try fake.preload(root);
+    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+    defer manager.deinit();
+    try manager.addOffline(&store, "Steve");
+    try manager.removeAccount(&store, "saved-online");
+    try settle(&manager, &store);
+    try t.expectEqual(error.StorageFailure, manager.snapshot().failure.?);
+    try t.expectEqualStrings(&saved_ref, accounts.findAccount(store.snapshot(), "saved-online").?.credential_ref.?);
+    try t.expectEqualStrings("saved-online", store.snapshot().selected_account.?);
+
+    fake.fail_delete = false;
+    try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
+    try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
+    try manager.removeAccount(&store, "saved-online");
+    try settle(&manager, &store);
+    try t.expect(manager.snapshot().publication_pending and store.publicationUncertain());
+    try t.expectEqual(@as(usize, 0), fake.secret_len);
+    const deletes = fake.deletes;
+    try tmp.dir.deleteDir(io, ".vela/config.json");
+    try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", io);
+    try manager.retryPublication(&store);
+    try t.expect(!manager.snapshot().publication_pending);
+    try t.expectEqual(deletes, fake.deletes);
+    try t.expectEqual(@as(usize, 0), fake.requests);
+    try t.expectError(error.NoAccountSelected, manager.launchIdentity(clockMs()));
+    try store.reconcile();
+    try t.expect(store.snapshot().selected_account == null);
+    try t.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
+    try t.expectEqualStrings("Steve", store.snapshot().accounts[0].name);
 }
 
 const WipeSpy = struct {
@@ -629,7 +704,7 @@ test "accounts owned launch clone outlives manager and wipes token before alloca
     defer store.deinit();
     try savedAccount(&store);
     var fake: Fake = .{ .steps = happy[1..] };
-    fake.preload();
+    try fake.preload(root);
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     var manager_live = true;
     defer if (manager_live) manager.deinit();
@@ -650,7 +725,7 @@ test "accounts owned launch clone outlives manager and wipes token before alloca
     try t.expect(spy.wiped);
 }
 
-test "accounts session-only device login does not access vault journal or fixture entropy" {
+test "accounts default device login requires an accessible keyring before requesting a code" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const root = try rootPath(&tmp);
@@ -661,16 +736,25 @@ test "accounts session-only device login does not access vault journal or fixtur
     var fake: Fake = .{};
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
-    try t.expect(!manager.snapshot().remember_available);
+    for ([_]credentials.Error{ error.Unavailable, error.Denied }) |keyring_error| {
+        fake.keyring_read_error = keyring_error;
+        try manager.startDevice(&store);
+        try settle(&manager, &store);
+        const snapshot = manager.snapshot();
+        try t.expectEqual(accounts.Phase.failed, snapshot.phase);
+        try t.expectEqual(error.CredentialStoreUnavailable, snapshot.failure.?);
+        try t.expect(snapshot.device == null);
+        try t.expectEqual(@as(usize, 0), fake.requests + fake.puts + fake.deletes + fake.stages);
+        try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
+        try t.expect(store.snapshot().selected_account == null);
+        try t.expect(!manager.canLaunch(clockMs()));
+    }
+    fake.keyring_read_error = null;
     try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expectEqual(accounts.Phase.authenticated, manager.snapshot().phase);
-    try t.expectEqual(@as(usize, 7), fake.requests);
-    try t.expectEqual(@as(usize, 0), fake.gets + fake.puts + fake.deletes + fake.stages + fake.removes + fake.entropy_calls + fake.reference_calls);
-    try t.expect(store.snapshot().accounts[0].credential_ref == null);
-    try t.expectEqualStrings("fixture-minecraft-secret", (try manager.launchIdentity(clockMs())).access_token.?);
-    manager.tick(&store);
-    try t.expectEqual(@as(usize, 7), fake.requests);
+    try t.expect(manager.canLaunch(clockMs()));
+    try t.expect(credentials.validateReference(store.snapshot().accounts[0].credential_ref.?));
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
 }
@@ -688,14 +772,14 @@ test "accounts cancelled config publication retains committed metadata but never
     defer manager.deinit();
     try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
     try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    try manager.startDeviceRemember(&store, true);
+    try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expect(manager.snapshot().publication_pending);
     try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
     try t.expectEqual(@as(usize, 1), fake.puts);
     try t.expectEqual(@as(usize, 1), fake.refs_len);
     try t.expect(store.publicationUncertain());
-    try t.expectError(error.Busy, manager.startDeviceRemember(&store, true));
+    try t.expectError(error.Busy, manager.startDevice(&store));
     try t.expectError(error.Busy, manager.retryCleanup(&store));
     const requests = fake.requests;
     manager.tick(&store);
@@ -723,23 +807,21 @@ test "accounts cancelled config publication retains committed metadata but never
     try expectNoPlaintext(&tmp);
 }
 
-test "accounts remembered-login capability probe is explicit and never requests HTTP" {
+test "accounts Microsoft metadata without a credential requires device login before refreshing" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const root = try rootPath(&tmp);
     defer a.free(root);
     var store = try config.Store.init(a, io, root);
     defer store.deinit();
+    try store.update(.{ .accounts = &.{.{ .id = "online", .name = "FixturePlayer", .uuid = "00112233445566778899aabbccddeeff", .kind = .microsoft }}, .selected_account = "online" });
     var fake: Fake = .{};
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
-    try t.expect(!manager.snapshot().remember_available);
-    try t.expectEqual(@as(usize, 0), fake.gets);
-    try manager.probeRemember();
-    try settle(&manager, &store);
-    try t.expect(manager.snapshot().remember_available);
-    try t.expectEqual(@as(usize, 0), fake.requests + fake.puts + fake.deletes + fake.stages);
-    try expectWorkerOnly(&fake);
+    manager.tick(&store);
+    try t.expectError(error.LoginRequired, manager.refreshSelected(&store));
+    try t.expectError(error.LoginRequired, manager.launchIdentity(clockMs()));
+    try t.expectEqual(@as(usize, 0), fake.requests + fake.gets + fake.puts + fake.deletes + fake.stages);
 }
 
 test "accounts cancelling another login immediately invalidates prior main session token" {
@@ -751,7 +833,7 @@ test "accounts cancelling another login immediately invalidates prior main sessi
     defer store.deinit();
     try savedAccount(&store);
     var fake: Fake = .{ .steps = happy[1..] };
-    fake.preload();
+    try fake.preload(root);
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
     try manager.select(&store, "saved-online");
@@ -777,7 +859,7 @@ test "accounts cancelling another login immediately invalidates prior main sessi
     try expectWorkerOnly(&fake);
 }
 
-test "accounts session-only explicit refresh uses memory refresh token without vault or journal" {
+test "accounts explicit refresh of an expired default login reads its device-bound credential" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const root = try rootPath(&tmp);
@@ -791,22 +873,23 @@ test "accounts session-only explicit refresh uses memory refresh token without v
     try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expectEqual(accounts.Phase.authenticated, manager.snapshot().phase);
-    try t.expectEqual(@as(usize, 0), fake.gets + fake.puts + fake.deletes + fake.stages + fake.removes + fake.entropy_calls + fake.reference_calls);
+    const reference = store.snapshot().accounts[0].credential_ref.?[0..32].*;
+    const reads_before_refresh = fake.gets;
     const id = try a.dupe(u8, store.snapshot().accounts[0].id);
     defer a.free(id);
-    fake.steps = happy[1..];
-    fake.requests = 0;
-    fake.expect_refresh_request = true;
+    fake.expectSessionRefresh();
+    manager.session.?.expires_at_ms = clockMs();
+    try t.expectError(error.AuthorizationExpired, manager.launchIdentity(clockMs()));
     manager.tick(&store);
     try t.expectEqual(@as(usize, 0), fake.requests);
     try manager.refreshSelected(&store);
     try settle(&manager, &store);
     try t.expectEqual(accounts.Phase.authenticated, manager.snapshot().phase);
     try t.expectEqual(@as(usize, 6), fake.requests);
-    try t.expectEqual(@as(usize, 0), fake.gets + fake.puts + fake.deletes + fake.stages + fake.removes + fake.entropy_calls + fake.reference_calls);
+    try t.expect(fake.gets > reads_before_refresh);
     try t.expectEqualStrings(id, store.snapshot().selected_account.?);
     try t.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
-    try t.expect(store.snapshot().accounts[0].credential_ref == null);
+    try t.expectEqualStrings(&reference, store.snapshot().accounts[0].credential_ref.?);
     try t.expectEqualStrings("fixture-minecraft-secret", (try manager.launchIdentity(clockMs())).access_token.?);
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
@@ -823,7 +906,7 @@ test "accounts cancellation inside successful vault put publishes metadata but n
     var fake: Fake = .{ .cancel_on_put = true };
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
-    try manager.startDeviceRemember(&store, true);
+    try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expectEqual(@as(usize, 1), fake.puts);
     try t.expect(fake.secret_len > 0);
@@ -844,7 +927,7 @@ test "accounts remembered refresh profile mismatch preserves secret and referenc
     defer store.deinit();
     try savedAccount(&store);
     var fake: Fake = .{ .steps = happy[1..] };
-    fake.preload();
+    try fake.preload(root);
     var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
     defer manager.deinit();
     try manager.select(&store, "saved-online");
@@ -862,7 +945,7 @@ test "accounts remembered refresh profile mismatch preserves secret and referenc
     try t.expectEqual(accounts.Phase.failed, manager.snapshot().phase);
     try t.expectEqual(@as(anyerror, error.AccountMismatch), manager.snapshot().failure.?);
     try t.expectEqual(@as(usize, 0), fake.puts);
-    try t.expectEqualStrings("fixture-refresh-secret", fake.secret[0..fake.secret_len]);
+    try fake.expectRefresh(root, &saved_ref, "fixture-refresh-secret");
     try t.expectEqualStrings(&saved_ref, store.snapshot().accounts[0].credential_ref.?);
     try t.expectEqualStrings("00112233445566778899aabbccddeeff", store.snapshot().accounts[0].uuid);
     try t.expectError(error.LoginRequired, manager.launchIdentity(clockMs()));
@@ -888,7 +971,7 @@ test "accounts more than 256 offline identities do not block protected cleanup r
     defer store.deinit();
     try store.update(.{ .settings = .{ .microsoft_client_id = "fixture-public-client" }, .accounts = &list, .selected_account = "saved-online" });
     var fake: Fake = .{ .steps = happy[1..] };
-    fake.preload();
+    try fake.preload(root);
     fake.refs[0] = saved_ref;
     fake.refs[1] = orphan_ref;
     fake.refs_len = 2;
@@ -899,7 +982,7 @@ test "accounts more than 256 offline identities do not block protected cleanup r
     try settle(&manager, &store);
     try t.expectEqual(@as(usize, 1), fake.deletes);
     try t.expectEqual(@as(usize, 0), fake.refs_len);
-    try t.expectEqualStrings("fixture-refresh-secret", fake.secret[0..fake.secret_len]);
+    try fake.expectRefresh(root, &saved_ref, "fixture-refresh-secret");
     try t.expectEqualStrings(&saved_ref, store.snapshot().accounts[257].credential_ref.?);
     try manager.refreshSelected(&store);
     try settle(&manager, &store);
@@ -1011,7 +1094,7 @@ test "accounts postcommit selection allocation failure cancels safely and acknow
     try manager.addOffline(&store, "Steve");
     try manager.select(&store, store.snapshot().accounts[0].id);
     try t.expectEqualStrings("Steve", (try manager.launchIdentity(0)).username);
-    try manager.startDeviceRemember(&store, true);
+    try manager.startDevice(&store);
     // The publication account-list allocation succeeds; the next selected-metadata clone fails.
     failing.fail_index = failing.alloc_index + 1;
     failing.resize_fail_index = failing.resize_index;
@@ -1054,7 +1137,7 @@ test "accounts uncertain config blocks new work and cleanup recovers latest prot
     defer store.deinit();
     try configure(&store);
     var fake: Fake = .{};
-    fake.preload();
+    try fake.preload(root);
     fake.refs[0] = saved_ref;
     fake.refs[1] = orphan_ref;
     fake.refs_len = 2;
@@ -1064,7 +1147,7 @@ test "accounts uncertain config blocks new work and cleanup recovers latest prot
     try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
     if (store.update(store.snapshot().*)) |_| return error.ExpectedWriteFailure else |_| {}
     try t.expect(store.publicationUncertain());
-    try t.expectError(error.ConfigPublicationUncertain, manager.startDeviceRemember(&store, true));
+    try t.expectError(error.ConfigPublicationUncertain, manager.startDevice(&store));
     try t.expectEqual(@as(usize, 0), fake.requests);
     try t.expectEqual(@as(usize, 0), fake.puts);
     try t.expectEqual(@as(usize, 0), fake.gets);
@@ -1088,14 +1171,41 @@ test "accounts uncertain config blocks new work and cleanup recovers latest prot
     try t.expect(!store.publicationUncertain());
     try t.expectEqualStrings(&saved_ref, store.snapshot().accounts[0].credential_ref.?);
     try t.expectEqual(@as(usize, 1), fake.deletes);
-    try t.expectEqual(@as(usize, 1), fake.refs_len);
-    try t.expectEqualStrings(&saved_ref, &fake.refs[0]);
-    try t.expect(fake.secret_len > 0);
+    try t.expectEqualStrings(&orphan_ref, &fake.last_deleted_ref.?);
+    try fake.expectRefresh(root, &saved_ref, "fixture-refresh-secret");
+    // Once configuration is durable, both the saved reference and the deleted orphan are acknowledged.
+    try t.expectEqual(@as(usize, 2), fake.removes);
+    try t.expectEqual(@as(usize, 0), fake.refs_len);
     try t.expectEqual(@as(usize, 0), fake.puts);
     try t.expectEqual(@as(usize, 0), fake.gets);
     try t.expectEqual(@as(usize, 0), fake.requests);
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
+}
+
+test "accounts cleanup retry recovers a missing initial config before touching credentials" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try rootPath(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    var fake: Fake = .{};
+    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+    defer manager.deinit();
+    try tmp.dir.createDirPath(io, ".vela/config.json");
+    if (manager.loginOffline(&store, "Steve")) |_| return error.ExpectedWriteFailure else |_| {}
+    try t.expect(store.publicationUncertain());
+    try t.expectError(error.InvalidConfigFile, manager.retryCleanup(&store));
+    try t.expectEqual(@as(usize, 0), fake.reference_calls + fake.deletes);
+    try tmp.dir.deleteDir(io, ".vela/config.json");
+    try manager.retryCleanup(&store);
+    try settle(&manager, &store);
+    try t.expect(!store.publicationUncertain());
+    try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
+    try manager.loginOffline(&store, "Steve");
+    try t.expectEqualStrings("Steve", (try manager.launchIdentity(clockMs())).username);
+    try t.expectEqual(@as(usize, 0), fake.requests);
 }
 
 fn settleShutdown(manager: *accounts.Manager, store: *config.Store) !void {
@@ -1122,7 +1232,7 @@ test "accounts shutdown retries transient publication and acknowledges only afte
     defer manager.deinit();
     try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
     try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    try manager.startDeviceRemember(&store, true);
+    try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expect(manager.snapshot().publication_pending);
     try t.expect(!manager.snapshot().busy);
@@ -1159,7 +1269,7 @@ test "accounts shutdown permanent publication failure preserves journal and reac
     defer manager.deinit();
     try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
     try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    try manager.startDeviceRemember(&store, true);
+    try manager.startDevice(&store);
     try settle(&manager, &store);
     try t.expect(manager.shutdownBusy());
     try settleShutdown(&manager, &store);
@@ -1199,7 +1309,7 @@ test "accounts shutdown reset and acknowledgement spawn failures are terminal an
         var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fixture });
         defer manager.deinit();
         if (ack) {
-            try manager.startDeviceRemember(&store, true);
+            try manager.startDevice(&store);
             const end = clockMs() + 8_000;
             while (manager.pending_ack == null and clockMs() < end) {
                 manager.tick(&store);
@@ -1236,7 +1346,7 @@ test "accounts shutdown failed signout publication retains config evidence for i
     defer store.deinit();
     try savedAccount(&store);
     var fake: Fake = .{};
-    fake.preload();
+    try fake.preload(root);
     {
         var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
         defer manager.deinit();
@@ -1264,4 +1374,214 @@ test "accounts shutdown failed signout publication retains config evidence for i
     try t.expectEqual(@as(usize, 0), fake.puts + fake.requests);
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
+}
+
+fn copyLauncherData(source: std.Io.Dir, destination: std.Io.Dir) !void {
+    const origin = try source.openDir(io, ".vela", .{ .iterate = true });
+    defer origin.close(io);
+    try destination.createDir(io, ".vela", .fromMode(0o700));
+    const copy = try destination.openDir(io, ".vela", .{});
+    defer copy.close(io);
+    var entries = origin.iterate();
+    while (try entries.next(io)) |entry| {
+        try t.expectEqual(std.Io.File.Kind.file, entry.kind);
+        try origin.copyFile(entry.name, copy, entry.name, io, .{});
+    }
+}
+
+fn expectEnvelopeAbsent(tmp: *t.TmpDir, ref: credentials.Reference) !void {
+    const name = try token_path.filename(&ref);
+    const dir = try tmp.dir.openDir(io, ".vela", .{});
+    defer dir.close(io);
+    try t.expectError(error.FileNotFound, dir.statFile(io, &name, .{}));
+}
+
+test "accounts default login refreshes after restart but copied directory requires the other device to log in" {
+    var original = t.tmpDir(.{});
+    defer original.cleanup();
+    const root = try rootPath(&original);
+    defer a.free(root);
+    var device: Fake = .{};
+    var reference: credentials.Reference = undefined;
+    {
+        var store = try config.Store.init(a, io, root);
+        defer store.deinit();
+        try configure(&store);
+        var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = device.fixture() });
+        defer manager.deinit();
+        try manager.addOffline(&store, "Alex");
+        try manager.startDevice(&store);
+        try settle(&manager, &store);
+        try t.expect(manager.canLaunch(clockMs()));
+        reference = store.snapshot().accounts[1].credential_ref.?[0..32].*;
+        try t.expect(device.secret_len != 0);
+        try t.expect(std.mem.indexOf(u8, device.secret[0..device.secret_len], "fixture-refresh-secret") == null);
+        try device.expectRefresh(root, &reference, "fixture-refresh-secret");
+    }
+    try expectNoPlaintext(&original);
+    var copied = t.tmpDir(.{});
+    defer copied.cleanup();
+    try copyLauncherData(original.dir, copied.dir);
+    const copied_root = try rootPath(&copied);
+    defer a.free(copied_root);
+    var other: Fake = .{ .entropy_byte = 0xcd };
+    {
+        var store = try config.Store.init(a, io, copied_root);
+        defer store.deinit();
+        var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = copied_root, .fixture = other.fixture() });
+        defer manager.deinit();
+        try manager.refreshSelected(&store);
+        try settle(&manager, &store);
+        try t.expectEqual(error.CredentialNotFound, manager.snapshot().failure.?);
+        try t.expectEqual(@as(usize, 0), other.requests + other.puts + other.deletes);
+        try t.expectError(error.LoginRequired, manager.launchIdentity(clockMs()));
+        try t.expectEqualStrings(&reference, store.snapshot().accounts[1].credential_ref.?);
+        const account_id = try a.dupe(u8, store.snapshot().accounts[1].id);
+        defer a.free(account_id);
+        try manager.select(&store, store.snapshot().accounts[0].id);
+        const offline = try manager.launchIdentity(clockMs());
+        try t.expectEqualStrings("Alex", offline.username);
+        try t.expect(offline.access_token == null);
+
+        try manager.startDevice(&store);
+        try settle(&manager, &store);
+        try t.expect(manager.canLaunch(clockMs()));
+        try t.expectEqualStrings(account_id, (try manager.launchIdentity(clockMs())).id);
+        try t.expectEqual(@as(usize, 2), store.snapshot().accounts.len);
+        const new_reference = store.snapshot().accounts[1].credential_ref.?;
+        try t.expect(!std.mem.eql(u8, &reference, new_reference));
+        try other.expectRefresh(copied_root, new_reference, "fixture-refresh-secret");
+        try expectEnvelopeAbsent(&copied, reference);
+    }
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = device.fixture() });
+    defer manager.deinit();
+    device.expectSessionRefresh();
+    try manager.refreshSelected(&store);
+    try settle(&manager, &store);
+    try t.expect(manager.canLaunch(clockMs()));
+    try t.expectEqual(@as(usize, 6), device.requests);
+    try t.expectEqualStrings(&reference, store.snapshot().accounts[1].credential_ref.?);
+    try manager.signOut(&store, store.snapshot().accounts[1].id);
+    try settle(&manager, &store);
+    try expectEnvelopeAbsent(&original, reference);
+    try t.expectEqual(@as(usize, 0), device.secret_len);
+}
+
+test "accounts device relogin preserves the account and retires its former ciphertext and key" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try rootPath(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    try savedAccount(&store);
+    var fake: Fake = .{};
+    try fake.preload(root);
+    {
+        var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+        defer manager.deinit();
+        try manager.startDevice(&store);
+        try settle(&manager, &store);
+        try t.expectEqualStrings("saved-online", store.snapshot().selected_account.?);
+        const reference = store.snapshot().accounts[0].credential_ref.?;
+        try t.expect(!std.mem.eql(u8, &saved_ref, reference));
+        try fake.expectRefresh(root, reference, "fixture-refresh-secret");
+        try expectEnvelopeAbsent(&tmp, saved_ref);
+        try t.expectEqualStrings(&saved_ref, &fake.last_deleted_ref.?);
+        try t.expectEqual(@as(usize, 0), fake.refs_len);
+        try t.expectEqual(@as(usize, 1), fake.puts);
+        fake.expectSessionRefresh();
+        try manager.refreshSelected(&store);
+        try settle(&manager, &store);
+        try t.expect(manager.canLaunch(clockMs()));
+        try t.expectEqual(@as(usize, 6), fake.requests);
+    }
+    var restarted = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+    defer restarted.deinit();
+    restarted.tick(&store);
+    try t.expectError(error.LoginRequired, restarted.launchIdentity(clockMs()));
+    fake.expectSessionRefresh();
+    try restarted.refreshSelected(&store);
+    try settle(&restarted, &store);
+    try t.expect(restarted.canLaunch(clockMs()));
+    try expectNoPlaintext(&tmp);
+}
+
+test "accounts legacy vault-only credential requires explicit login and signout removes the old item" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try rootPath(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    try savedAccount(&store);
+    const legacy = "fixture-refresh-secret";
+    var fake: Fake = .{ .secret_len = legacy.len };
+    @memcpy(fake.secret[0..legacy.len], legacy);
+    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+    defer manager.deinit();
+    try manager.refreshSelected(&store);
+    try settle(&manager, &store);
+    try t.expectEqual(error.CredentialNotFound, manager.snapshot().failure.?);
+    try t.expectEqual(@as(usize, 0), fake.requests + fake.puts);
+    try manager.signOut(&store, "saved-online");
+    try settle(&manager, &store);
+    try t.expect(store.snapshot().accounts[0].credential_ref == null);
+    try t.expectEqual(@as(usize, 0), fake.secret_len);
+}
+
+test "accounts reference collision grants no cleanup ownership" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try rootPath(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    try configure(&store);
+    var fake: Fake = .{};
+    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+    defer manager.deinit();
+    try manager.startDevice(&store);
+    try settle(&manager, &store);
+    try t.expect(manager.canLaunch(clockMs()));
+    const reference = fake.ref;
+    // The fixture deliberately repeats its random reference on the second login.
+    fake.requests = 0;
+    try manager.startDevice(&store);
+    try settle(&manager, &store);
+    try t.expectEqual(error.ReferenceInUse, manager.snapshot().failure.?);
+    try t.expectEqual(@as(usize, 1), fake.stages);
+    try t.expectEqual(@as(usize, 0), fake.refs_len);
+    try manager.retryCleanup(&store);
+    try settle(&manager, &store);
+    try t.expectEqual(@as(usize, 0), fake.deletes);
+    try fake.expectRefresh(root, &reference, "fixture-refresh-secret");
+}
+
+test "accounts removal and cleanup respect a credential shared by another setting" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try rootPath(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    try savedAccount(&store);
+    var doc = store.snapshot().*;
+    doc.settings.proxy_pending_credential_ref = &saved_ref;
+    try store.update(doc);
+    var fake: Fake = .{};
+    try fake.preload(root);
+    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
+    defer manager.deinit();
+    try manager.removeAccount(&store, "saved-online");
+    try settle(&manager, &store);
+    try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
+    fake.refs[0] = saved_ref;
+    fake.refs_len = 1;
+    try manager.retryCleanup(&store);
+    try settle(&manager, &store);
+    try t.expectEqual(@as(usize, 0), fake.deletes + fake.refs_len);
+    try fake.expectRefresh(root, &saved_ref, "fixture-refresh-secret");
 }

@@ -48,7 +48,12 @@ const AccountFrame = struct {
     fn click(tag: []const u8) !void {
         const control = try dvui.testing.tagGet(tag);
         try std.testing.expect(control.visible);
-        _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = control.rect.center() });
+        const capture = dvui.debug.lastCapture() orelse return error.AccountCaptureMissing;
+        // A tag includes the widget margin, which is outside the native click target.
+        const hit = for (capture.widgets.items) |widget| {
+            if (widget.id == control.id) break widget.rect_border;
+        } else return error.AccountControlMissing;
+        _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = hit.center() });
         try dvui.testing.click(.left);
         try dvui.testing.settle(draw);
     }
@@ -70,18 +75,18 @@ const AccountFrame = struct {
         return error.AccountControlMissing;
     }
 
-    fn cancelConfirmation() !void {
+    fn clickModalAction(source: []const u8, save: bool) !void {
         const capture = dvui.debug.lastCapture() orelse return error.AccountCaptureMissing;
         var modal_id: ?dvui.Id = null;
         for (capture.widgets.items) |widget| {
-            if (std.mem.eql(u8, widget.name orelse "", "FloatingWindow") and std.mem.eql(u8, widget.src_fn, "drawConfirmation")) modal_id = widget.id;
+            if (std.mem.eql(u8, widget.name orelse "", "FloatingWindow") and std.mem.eql(u8, widget.src_fn, source)) modal_id = widget.id;
         }
         const id = modal_id orelse return error.AccountConfirmationMissing;
         const modal = dvui.currentWindow().subwindows.get(id) orelse return error.AccountConfirmationMissing;
-        // The left form action is Cancel; click its actual captured native button.
+        // Use the captured native button: Cancel is left, Save is right.
         for (capture.widgets.items) |widget| {
             if (widget.subwindow_id != id or !std.mem.eql(u8, widget.name orelse "", "Button") or !std.mem.eql(u8, widget.src_fn, "modalFormActions")) continue;
-            if (widget.rect_border.center().x >= modal.rect_pixels.center().x) continue;
+            if ((widget.rect_border.center().x >= modal.rect_pixels.center().x) != save) continue;
             try inside(modal.rect_pixels, widget.rect_border);
             _ = try dvui.currentWindow().addEventMouseMotion(.{ .pt = widget.rect_border.center() });
             try dvui.testing.click(.left);
@@ -159,11 +164,11 @@ test "accounts view native selected Edit precedes Add and Delete stays inside se
             }
             try AccountFrame.click("account-delete");
             try std.testing.expect(ui.confirmation == null);
-            try std.testing.expect(if (kind == .microsoft) ui.pending.?.action == .ask_sign_out else ui.pending.?.action == .ask_delete);
+            try std.testing.expect(ui.pending.?.action == .ask_delete);
             view.finish(&ui, &store, &manager);
-            try std.testing.expect(ui.confirmation.?.sign_out == (kind == .microsoft));
+            try std.testing.expect(!ui.confirmation.?.sign_out);
             try dvui.testing.settle(AccountFrame.draw);
-            try AccountFrame.cancelConfirmation();
+            try AccountFrame.clickModalAction("drawConfirmation", false);
             try std.testing.expect(ui.pending.?.action == .close_confirm);
             view.finish(&ui, &store, &manager);
             try dvui.testing.settle(AccountFrame.draw);
@@ -180,6 +185,90 @@ test "accounts view native selected Edit precedes Add and Delete stays inside se
             try std.testing.expectEqualStrings(account.id, store.snapshot().selected_account.?);
         }
     }
+}
+
+test "accounts view native Microsoft login persists by default and refreshes the selected account" {
+    if (dvui.Backend.kind != .testing) return error.SkipZigTest;
+    const fixtures = @import("ui/accounts_manager_test.zig");
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(root);
+    var store = try config.Store.init(a, std.testing.io, root);
+    defer store.deinit();
+    try store.update(.{ .settings = .{ .microsoft_client_id = "fixture-public-client" } });
+    var fake: fixtures.Fake = .{};
+    var manager = try accounts_manager.Manager.initWithOptions(a, std.testing.io, .{ .root = root, .fixture = fake.fixture() });
+    defer manager.deinit();
+    var ui = try view.Ui.init(a);
+    defer ui.deinit();
+    AccountFrame.ui = &ui;
+    AccountFrame.store = &store;
+    AccountFrame.manager = &manager;
+    var window = try dvui.testing.init(.{ .window_size = .{ .w = 1280, .h = 720 } });
+    defer window.deinit();
+    window.backend.size_pixels = .{ .w = 1280, .h = 720 };
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.click("account-add");
+    view.finish(&ui, &store, &manager);
+    try dvui.testing.settle(AccountFrame.draw);
+    try std.testing.expect(dvui.tagGet("account-remember") == null);
+    try std.testing.expectEqual(@as(usize, 0), fake.requests + fake.gets + fake.puts + fake.reference_calls);
+    try AccountFrame.click("account-microsoft-login");
+    try std.testing.expect(ui.pending.?.action == .start);
+    view.finish(&ui, &store, &manager);
+    try fixtures.settle(&manager, &store);
+    try std.testing.expectEqual(accounts_manager.Phase.authenticated, manager.snapshot().phase);
+    try std.testing.expectEqual(@as(usize, 1), fake.puts);
+    const reference = fake.ref;
+    try std.testing.expectEqualStrings(&reference, store.snapshot().accounts[0].credential_ref.?);
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.clickModalAction("drawLogin", true);
+    view.finish(&ui, &store, &manager);
+    manager.session.?.expires_at_ms = 0;
+    try std.testing.expectError(error.AuthorizationExpired, manager.launchIdentity(0));
+    fake.expectSessionRefresh();
+    const gets = fake.gets;
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.click("account-edit");
+    view.finish(&ui, &store, &manager);
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.click("account-refresh");
+    try std.testing.expect(ui.pending.?.action == .refresh);
+    view.finish(&ui, &store, &manager);
+    try fixtures.settle(&manager, &store);
+    try std.testing.expect(manager.canLaunch(0) and !ui.login_open);
+    try std.testing.expectEqual(@as(usize, 6), fake.requests);
+    try std.testing.expect(fake.gets > gets);
+    try std.testing.expectEqualStrings(&reference, store.snapshot().accounts[0].credential_ref.?);
+    try std.testing.expectEqual(@as(usize, 1), fake.puts);
+    try std.testing.expectEqual(@as(usize, 0), fake.deletes);
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.click("account-sign-out");
+    view.finish(&ui, &store, &manager);
+    try std.testing.expect(ui.confirmation.?.sign_out);
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.clickModalAction("drawConfirmation", true);
+    view.finish(&ui, &store, &manager);
+    try fixtures.settle(&manager, &store);
+    try std.testing.expectEqualStrings(store.snapshot().accounts[0].id, store.snapshot().selected_account.?);
+    try std.testing.expect(store.snapshot().accounts[0].credential_ref == null);
+    try std.testing.expectEqual(reference, fake.last_deleted_ref.?);
+    try std.testing.expectError(error.LoginRequired, manager.launchIdentity(0));
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.click("account-edit");
+    view.finish(&ui, &store, &manager);
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.click("account-delete");
+    view.finish(&ui, &store, &manager);
+    try std.testing.expect(!ui.confirmation.?.sign_out);
+    try dvui.testing.settle(AccountFrame.draw);
+    try AccountFrame.clickModalAction("drawConfirmation", true);
+    view.finish(&ui, &store, &manager);
+    try fixtures.settle(&manager, &store);
+    try std.testing.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
+    try std.testing.expect(store.snapshot().selected_account == null);
 }
 
 test "accounts view native same-frame text edit and save captures final field value" {

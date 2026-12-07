@@ -5,6 +5,7 @@ const config = @import("../core/config.zig");
 const auth = @import("../core/auth.zig");
 const credentials = @import("../core/credentials.zig");
 const cleanup = @import("../core/auth_cleanup.zig");
+const token_store = @import("../core/microsoft_token_store.zig");
 const A = std.mem.Allocator;
 const Io = std.Io;
 const wa = std.heap.page_allocator;
@@ -27,7 +28,14 @@ pub const DeviceSnapshot = struct {
         return self.uri[0..self.uri_len];
     }
 };
-pub const Snapshot = struct { phase: Phase, busy: bool, failure: ?anyerror, device: ?DeviceSnapshot, cleanup_count: usize, publication_pending: bool, remember_available: bool };
+pub const Snapshot = struct {
+    phase: Phase,
+    busy: bool,
+    failure: ?anyerror,
+    device: ?DeviceSnapshot,
+    cleanup_count: usize,
+    publication_pending: bool,
+};
 pub const HttpOptions = struct { proxy_url: ?[]const u8 = null, ca_bundle: ?[]const u8 = null };
 pub const JournalHooks = struct {
     ctx: *anyopaque,
@@ -91,6 +99,11 @@ fn duplicateUuid(doc: *const config.Document, uuid: []const u8, excluding: ?[]co
     }
     return false;
 }
+fn accountReference(account: config.Account) ?credentials.Reference {
+    if (account.kind != .microsoft) return null;
+    const ref = account.credential_ref orelse return null;
+    return if (credentials.validateReference(ref)) ref[0..32].* else null;
+}
 fn now(io: Io) u64 {
     return @intCast(@max(0, @divFloor(Io.Clock.awake.now(io).nanoseconds, 1_000_000)));
 }
@@ -106,11 +119,9 @@ pub const Manager = struct {
     device: ?DeviceSnapshot = null,
     selection: ?OwnedLaunchSession = null,
     session: ?OwnedLaunchSession = null,
-    session_persisted: bool = false,
     cleanup_count: usize = 0,
-    remember_available: bool = false,
     reset_needed: bool = false,
-    pending_ack: ?credentials.Reference = null,
+    pending_ack: ?PublicationCleanup = null,
     shutting_down: bool = false,
     shutdown_finished: bool = false,
     shutdown_failure: ?anyerror = null,
@@ -136,14 +147,20 @@ pub const Manager = struct {
     fn clearSession(self: *Manager) void {
         if (self.session) |*s| s.deinit();
         self.session = null;
-        self.session_persisted = false;
     }
     fn clearSelection(self: *Manager) void {
         if (self.selection) |*s| s.deinit();
         self.selection = null;
     }
     pub fn snapshot(self: *const Manager) Snapshot {
-        return .{ .phase = self.phase, .busy = self.active != null or self.reset_needed or self.pending_ack != null, .failure = self.failure, .device = self.device, .cleanup_count = self.cleanup_count, .publication_pending = self.publication != null, .remember_available = self.remember_available };
+        return .{
+            .phase = self.phase,
+            .busy = self.active != null or self.reset_needed or self.pending_ack != null,
+            .failure = self.failure,
+            .device = self.device,
+            .cleanup_count = self.cleanup_count,
+            .publication_pending = self.publication != null,
+        };
     }
     fn syncSelection(self: *Manager, store: *config.Store) !void {
         const doc = store.snapshot();
@@ -219,9 +236,12 @@ pub const Manager = struct {
         try self.syncSelection(store);
     }
     pub fn removeOffline(self: *Manager, store: *config.Store, id: []const u8) !void {
-        var doc = store.snapshot().*;
-        const old = findAccount(&doc, id) orelse return error.AccountNotFound;
+        const old = findAccount(store.snapshot(), id) orelse return error.AccountNotFound;
         if (old.kind != .offline) return error.NotOfflineAccount;
+        try self.removeMetadata(store, id);
+    }
+    fn removeMetadata(self: *Manager, store: *config.Store, id: []const u8) !void {
+        var doc = store.snapshot().*;
         const items = try self.allocator.alloc(config.Account, doc.accounts.len - 1);
         defer self.allocator.free(items);
         var n: usize = 0;
@@ -242,7 +262,7 @@ pub const Manager = struct {
         var token: ?[]const u8 = null;
         if (selected.kind == .microsoft) {
             const s = self.session orelse return error.LoginRequired;
-            if (!std.mem.eql(u8, s.id, selected.id)) return error.LoginRequired;
+            if (!std.mem.eql(u8, s.id, selected.id) or !std.ascii.eqlIgnoreCase(s.uuid, selected.uuid)) return error.LoginRequired;
             if (now_ms >= s.expires_at_ms) return error.AuthorizationExpired;
             token = (s.token orelse return error.LoginRequired).bytes;
         }
@@ -256,25 +276,28 @@ pub const Manager = struct {
         return OwnedLaunchSession.clone(a, try self.launchIdentity(now_ms), if (self.session) |s| s.expires_at_ms else 0);
     }
 
-    fn newJob(self: *Manager, action: Action, store: ?*config.Store) !*Job {
+    fn newJob(self: *Manager, action: Action, store: *config.Store) !*Job {
         if (self.reset_needed or self.pending_ack != null) return error.Busy;
         if (self.active != null or self.publication != null) return error.Busy;
-        if (store) |s| if (s.publicationUncertain()) return error.ConfigPublicationUncertain;
+        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         const job = try wa.create(Job);
         job.* = .{ .worker = self.worker, .action = action };
         errdefer job.destroy();
-        if (store) |s| {
-            const doc = s.snapshot();
-            if (doc.accounts.len > 4096) return error.TooManyAccounts;
-            for (doc.accounts) |account| if (account.credential_ref) |ref| {
-                if (!credentials.validateReference(ref) or account.uuid.len != 32) return error.InvalidReference;
-                job.known[job.known_count] = .{ .uuid = account.uuid[0..32].*, .ref = ref[0..32].* };
-                job.known_count += 1;
-            };
-            if (action == .begin or action == .refresh or action == .refresh_session) {
-                if (doc.settings.microsoft_client_id.len == 0) return error.Unconfigured;
-                job.client_id = try wa.dupe(u8, doc.settings.microsoft_client_id);
-            }
+        const doc = store.snapshot();
+        if (doc.accounts.len > 4096) return error.TooManyAccounts;
+        for (doc.accounts) |account| {
+            const ref = accountReference(account) orelse continue;
+            job.known[job.known_count] = .{ .uuid = if (account.uuid.len == 32) account.uuid[0..32].* else null, .ref = ref };
+            job.known_count += 1;
+        }
+        for ([_]?[]const u8{ doc.settings.proxy.credential_ref, doc.settings.proxy_pending_credential_ref, doc.settings.curseforge_credential_ref }) |setting| {
+            const ref = setting orelse continue;
+            job.known[job.known_count] = .{ .uuid = null, .ref = ref[0..32].* };
+            job.known_count += 1;
+        }
+        if (action == .begin or action == .refresh) {
+            if (doc.settings.microsoft_client_id.len == 0) return error.Unconfigured;
+            job.client_id = try wa.dupe(u8, doc.settings.microsoft_client_id);
         }
         return job;
     }
@@ -287,35 +310,21 @@ pub const Manager = struct {
         self.phase = phase;
         self.failure = null;
     }
-    /// Explicit user action; defaults to memory-only, with no vault/journal access.
     pub fn startDevice(self: *Manager, store: *config.Store) !void {
-        return self.startDeviceRemember(store, false);
-    }
-    pub fn startDeviceRemember(self: *Manager, store: *config.Store, remember: bool) !void {
         const job = try self.newJob(.begin, store);
-        job.remember = remember;
         self.clearSession();
         self.device = null;
         try self.start(job, .starting);
-    }
-    pub fn probeRemember(self: *Manager) !void {
-        if (self.device != null) return error.Busy;
-        const job = try self.newJob(.probe, null);
-        job.output.phase = self.phase;
-        try self.start(job, self.phase);
     }
     pub fn refreshSelected(self: *Manager, store: *config.Store) !void {
         const doc = store.snapshot();
         const id = doc.selected_account orelse return error.NoAccountSelected;
         const account = findAccount(doc, id) orelse return error.AccountNotFound;
         if (account.kind != .microsoft) return error.NotMicrosoftAccount;
-        if (account.uuid.len != 32) return error.InvalidReference;
-        const transient = if (self.session) |s| std.mem.eql(u8, s.id, id) and !self.session_persisted else false;
-        const ref = account.credential_ref;
-        if (!transient and ref == null) return error.LoginRequired;
-        if (ref) |value| if (!credentials.validateReference(value)) return error.InvalidReference;
-        const job = try self.newJob(if (transient) .refresh_session else .refresh, store);
-        if (ref) |value| job.reference = value[0..32].*;
+        if (account.uuid.len != 32) return error.LoginRequired;
+        const ref = accountReference(account) orelse return error.LoginRequired;
+        const job = try self.newJob(.refresh, store);
+        job.reference = ref;
         job.expected_uuid = account.uuid[0..32].*;
         try self.start(job, .refreshing);
     }
@@ -346,7 +355,7 @@ pub const Manager = struct {
             job.wipeOutputToken();
         }
         if (self.active) |job| switch (job.action) {
-            .begin, .poll, .refresh, .refresh_session, .probe => self.cancel(),
+            .begin, .poll, .refresh => self.cancel(),
             else => {}, // Credential writes, sign-out and acknowledgements settle normally.
         } else if (self.device != null) self.cancel();
     }
@@ -401,7 +410,7 @@ pub const Manager = struct {
             return;
         };
         const action: Action = if (self.pending_ack != null) (if (self.reset_needed or self.phase == .cancelled) .ack_reset else .ack) else .reset;
-        job.* = .{ .worker = self.worker, .action = action, .reference = self.pending_ack };
+        job.* = .{ .worker = self.worker, .action = action, .publication_cleanup = self.pending_ack };
         self.start(job, self.phase) catch |err| {
             self.resetSchedulingFailed(err);
             return;
@@ -418,24 +427,34 @@ pub const Manager = struct {
         }
     }
 
+    pub fn removeAccount(self: *Manager, store: *config.Store, id: []const u8) !void {
+        const account = findAccount(store.snapshot(), id) orelse return error.AccountNotFound;
+        if (account.kind == .offline) return self.removeOffline(store, id);
+        try self.startMicrosoftRemoval(store, account, .delete_account);
+    }
     pub fn signOut(self: *Manager, store: *config.Store, id: []const u8) !void {
         const account = findAccount(store.snapshot(), id) orelse return error.AccountNotFound;
         if (account.kind != .microsoft) return error.NotMicrosoftAccount;
-        const job = try self.newJob(.signout, store);
+        try self.startMicrosoftRemoval(store, account, .signout);
+    }
+    fn startMicrosoftRemoval(self: *Manager, store: *config.Store, account: config.Account, action: Action) !void {
+        const job = try self.newJob(action, store);
+        const id = account.id;
         job.account_id = wa.dupe(u8, id) catch |err| {
             job.destroy();
             return err;
         };
-        if (account.credential_ref) |ref| job.reference = ref[0..32].*;
-        // Clear main-thread launch secrets before any native deletion starts.
-        self.clearSession();
+        job.reference = accountReference(account);
+        if (account.uuid.len == 32) job.expected_uuid = account.uuid[0..32].*;
+        // Clear the targeted launch secret before native deletion, even if the vault fails.
+        if (self.session) |session| if (std.mem.eql(u8, session.id, id)) self.clearSession();
         self.device = null;
         try self.start(job, .signing_out);
     }
     pub fn retryCleanup(self: *Manager, store: *config.Store) !void {
         if (self.reset_needed or self.pending_ack != null) return error.Busy;
         if (self.active != null or self.publication != null) return error.Busy;
-        if (store.publicationUncertain()) try store.reconcile();
+        if (store.publicationUncertain()) try store.recover();
         const job = try self.newJob(.cleanup, store);
         self.clearSession();
         self.device = null;
@@ -443,7 +462,7 @@ pub const Manager = struct {
     }
     pub fn retryPublication(self: *Manager, store: *config.Store) !void {
         const job = self.publication orelse return error.NoPendingPublication;
-        if (store.publicationUncertain()) try store.reconcile();
+        if (store.publicationUncertain()) try store.recover();
         try self.publish(job, store);
         self.publication = null;
         self.finish(job);
@@ -487,17 +506,18 @@ pub const Manager = struct {
     }
     fn publish(self: *Manager, job: *Job, store: *config.Store) !void {
         var doc = store.snapshot().*;
-        if (job.output.session) |*s| {
-            const ref = job.output.reference;
+        if (job.output.session) |*authenticated| {
+            const s = &authenticated.identity;
+            const ref = &authenticated.reference;
             var existing: ?usize = null;
             for (doc.accounts, 0..) |account, i| if (std.ascii.eqlIgnoreCase(account.uuid, s.uuid)) {
                 if (account.kind != .microsoft) return error.DuplicateUuid;
-                if (ref) |new_ref| if (account.credential_ref) |old| {
-                    if (!std.mem.eql(u8, old, &new_ref)) {
+                if (accountReference(account)) |old| {
+                    if (!std.mem.eql(u8, &old, ref)) {
                         const previous = job.output.previous_ref orelse return error.AccountChanged;
-                        if (!std.mem.eql(u8, old, &previous)) return error.AccountChanged;
+                        if (!std.mem.eql(u8, &old, &previous)) return error.AccountChanged;
                     }
-                };
+                }
                 existing = i;
                 break;
             };
@@ -519,64 +539,71 @@ pub const Manager = struct {
             const items = try self.allocator.alloc(config.Account, doc.accounts.len + @as(usize, if (existing == null) 1 else 0));
             defer self.allocator.free(items);
             @memcpy(items[0..doc.accounts.len], doc.accounts);
-            items[existing orelse doc.accounts.len] = .{ .id = s.id, .name = s.username, .uuid = s.uuid, .kind = .microsoft, .credential_ref = if (ref) |*r| r else if (existing) |i| doc.accounts[i].credential_ref else null };
+            items[existing orelse doc.accounts.len] = .{ .id = s.id, .name = s.username, .uuid = s.uuid, .kind = .microsoft, .credential_ref = ref };
             doc.accounts = items;
             doc.selected_account = s.id;
             try store.update(doc);
-            if (job.output.needs_ack) job.output.acknowledge = ref;
+            if (job.output.needs_ack or job.output.retired_ref != null) {
+                job.output.publication_cleanup = .{ .committed = if (job.output.needs_ack) ref.* else null, .retired = job.output.retired_ref };
+            }
             self.clearSession();
             if (!job.cancel.cancelled() and s.token != null) {
                 self.session = s.*;
-                self.session_persisted = job.output.persisted_session;
+                job.output.session = null;
             }
-            if (!job.cancel.cancelled() and s.token != null) job.output.session = null;
             try self.syncSelection(store);
         }
-        if (job.output.deleted) {
-            const ref = job.reference;
+        if (job.output.deleted) try self.publishRemoval(job, store);
+    }
+    fn publishRemoval(self: *Manager, job: *Job, store: *config.Store) !void {
+        var doc = store.snapshot().*;
+        // Reconciliation may already have loaded the removal from disk.
+        const account = findAccount(&doc, job.account_id) orelse return self.syncSelection(store);
+        if (account.kind != .microsoft) return error.AccountChanged;
+        if (job.expected_uuid) |uuid| if (!std.ascii.eqlIgnoreCase(account.uuid, &uuid)) return error.AccountChanged;
+        if (accountReference(account)) |ref| {
+            if (job.reference == null or !std.mem.eql(u8, &ref, &job.reference.?)) return error.AccountChanged;
+        }
+        if (job.action == .delete_account) return self.removeMetadata(store, job.account_id);
+        if (account.credential_ref != null) {
             const items = try self.allocator.dupe(config.Account, doc.accounts);
             defer self.allocator.free(items);
-            for (items) |*account| if (std.mem.eql(u8, account.id, job.account_id)) {
-                if (account.credential_ref) |current| {
-                    if (ref == null or !std.mem.eql(u8, current, &ref.?)) return error.AccountChanged;
-                    account.credential_ref = null;
-                }
+            for (items) |*item| if (std.mem.eql(u8, item.id, job.account_id)) {
+                item.credential_ref = null;
+                break;
             };
             doc.accounts = items;
             try store.update(doc);
-            try self.syncSelection(store);
         }
+        try self.syncSelection(store);
     }
     fn finish(self: *Manager, job: *Job) void {
-        if (job.output.failure) |failure| if (failure == error.AccountMismatch) self.clearSession();
+        if (job.output.failure) |failure| if (failure == error.AccountMismatch or failure == error.CredentialNotFound) self.clearSession();
         self.phase = job.output.phase;
         self.failure = job.output.failure;
         self.device = job.output.device;
-        if (job.output.remember_checked) self.remember_available = job.output.remember_available;
         self.cleanup_count = job.output.cleanup_count;
-        if (job.output.needs_ack) self.pending_ack = job.output.acknowledge;
+        if (job.output.publication_cleanup) |work| self.pending_ack = work;
         job.destroy();
         self.scheduleReset();
     }
 };
 
-const Action = enum { begin, poll, refresh, refresh_session, signout, cleanup, reset, ack, ack_reset, probe };
-const Known = struct { uuid: [32]u8, ref: credentials.Reference };
+const Action = enum { begin, poll, refresh, signout, delete_account, cleanup, reset, ack, ack_reset };
+const Known = struct { uuid: ?[32]u8, ref: credentials.Reference };
+const PublicationCleanup = struct { committed: ?credentials.Reference, retired: ?credentials.Reference };
 const Output = struct {
     phase: Phase = .idle,
     failure: ?anyerror = null,
     device: ?DeviceSnapshot = null,
-    session: ?OwnedLaunchSession = null,
-    reference: ?credentials.Reference = null,
+    session: ?struct { identity: OwnedLaunchSession, reference: credentials.Reference } = null,
     previous_ref: ?credentials.Reference = null,
-    acknowledge: ?credentials.Reference = null,
+    retired_ref: ?credentials.Reference = null,
+    publication_cleanup: ?PublicationCleanup = null,
     deleted: bool = false,
     reset_worker: bool = false,
     needs_ack: bool = false,
-    persisted_session: bool = false,
     cleanup_count: usize = 0,
-    remember_checked: bool = false,
-    remember_available: bool = false,
 };
 const Job = struct {
     worker: *Worker,
@@ -587,19 +614,26 @@ const Job = struct {
     client_id: []u8 = &.{},
     account_id: []u8 = &.{},
     reference: ?credentials.Reference = null,
+    publication_cleanup: ?PublicationCleanup = null,
     expected_uuid: ?[32]u8 = null,
-    known: [4096]Known = undefined,
+    known: [4096 + 3]Known = undefined,
     known_count: usize = 0,
     output: Output = .{},
-    remember: bool = false,
+    fn referenceUses(self: *const Job, ref: credentials.Reference) usize {
+        var count: usize = 0;
+        for (self.known[0..self.known_count]) |known| {
+            if (std.mem.eql(u8, &known.ref, &ref)) count += 1;
+        }
+        return count;
+    }
     fn wipeOutputToken(self: *Job) void {
-        if (self.output.session) |*session| if (session.token) |*token| {
+        if (self.output.session) |*session| if (session.identity.token) |*token| {
             token.deinit();
-            session.token = null;
+            session.identity.token = null;
         };
     }
     fn destroy(self: *Job) void {
-        if (self.output.session) |*s| s.deinit();
+        if (self.output.session) |*s| s.identity.deinit();
         wa.free(self.client_id);
         wa.free(self.account_id);
         wa.destroy(self);
@@ -613,12 +647,12 @@ const Job = struct {
                 error.AuthorizationExpired => .expired,
                 else => .failed,
             };
-            if (self.action == .probe) {
-                self.output.remember_checked = true;
-                self.output.remember_available = false;
-            }
-            if ((self.action != .refresh and self.action != .refresh_session and self.action != .ack and self.action != .probe) or failure == error.AccountMismatch)
-                if (self.worker.client) |*c| c.reset();
+            const reset = switch (self.action) {
+                .refresh => failure == error.AccountMismatch or failure == error.CredentialNotFound,
+                .signout, .delete_account, .ack => false,
+                else => true,
+            };
+            if (reset) if (self.worker.client) |*c| c.reset();
         };
         if (self.cancel.cancelled()) {
             self.wipeOutputToken();
@@ -710,7 +744,8 @@ const Worker = struct {
     native: ?credentials.Native = null,
     adapter: ?RuntimeAdapter = null,
     journal: ?cleanup.Journal = null,
-    base_store: ?credentials.Store = null,
+    device_keys: ?credentials.Store = null,
+    active_cancel: ?*const std.atomic.Value(bool) = null,
     transport: ?auth.Transport = null,
     client: ?auth.Client = null,
     client_id: []u8 = &.{},
@@ -812,67 +847,85 @@ const Worker = struct {
         }
     }
     fn ensureBackend(w: *Worker) !void {
-        if (w.base_store != null) return;
+        if (w.device_keys != null) return;
         if (w.fixture) |f| {
-            w.base_store = f.store;
+            w.device_keys = f.store;
             return;
         }
         if (builtin.is_test) return error.FixtureRequired else {
-            w.native = try credentials.Native.init();
-            w.base_store = w.native.?.store();
+            w.native = credentials.Native.initDeviceKeys() catch |err| switch (err) {
+                error.Unavailable, error.Denied => return error.CredentialStoreUnavailable,
+                else => return err,
+            };
+            w.device_keys = w.native.?.store();
         }
     }
-    fn probe(w: *Worker) !void {
+    fn checkDeviceKeys(w: *Worker) !void {
         var random: [16]u8 = undefined;
         const e = if (w.fixture) |f| f.entropy else auth.Entropy{ .ctx = w, .fill = entropy };
         try e.fill(e.ctx, &random);
         const ref = std.fmt.bytesToHex(random, .lower);
-        var secret = w.base_store.?.get(wa, &ref) catch |err| {
-            if (err == error.NotFound) return;
-            return err;
+        var secret = w.device_keys.?.get(wa, &ref) catch |err| switch (err) {
+            error.NotFound => return,
+            error.Unavailable, error.Denied => return error.CredentialStoreUnavailable,
+            else => return err,
         };
         secret.deinit();
     }
-    fn ensureClient(w: *Worker, id: []const u8, persist: bool, require_journal: bool) !void {
-        if (persist) {
-            if (require_journal) try w.ensureJournal();
-            try w.ensureBackend();
-            try w.probe();
-        }
+    fn ensureClient(w: *Worker, id: []const u8) !void {
         try w.ensureTransport();
-        if (w.client != null and std.mem.eql(u8, w.client_id, id) and w.client.?.options.persist_refresh == persist) return;
+        if (w.client != null and std.mem.eql(u8, w.client_id, id)) return;
         const copy = try wa.dupe(u8, id);
         errdefer wa.free(copy);
         if (w.client) |*c| c.deinit();
         w.client = null;
         wa.free(w.client_id);
         w.client_id = &.{};
-        const wrapped: ?credentials.Store = if (persist) .{ .ctx = w, .vtable = &store_vtable } else null;
-        w.client = try auth.Client.init(wa, .{ .enabled = true, .client_id = copy, .allow_production = true, .persist_refresh = persist }, .{ .ctx = w, .kind = w.transport.?.kind, .supports_post = w.transport.?.supports_post, .request = guardedRequest }, wrapped, if (w.fixture) |f| f.entropy else .{ .ctx = w, .fill = entropy });
+        w.client = try auth.Client.init(wa, .{ .enabled = true, .client_id = copy, .allow_production = true, .persist_refresh = true }, .{ .ctx = w, .kind = w.transport.?.kind, .supports_post = w.transport.?.supports_post, .request = guardedRequest }, .{ .ctx = w, .vtable = &store_vtable }, if (w.fixture) |f| f.entropy else .{ .ctx = w, .fill = entropy });
         w.client_id = copy;
+    }
+    fn tokens(w: *Worker) token_store.Store {
+        return .{ .allocator = wa, .io = w.io, .root = w.root, .keys = w.device_keys.? };
     }
     const store_vtable = credentials.Store.VTable{ .put = put, .get = get, .delete = delete };
     fn put(ctx: *anyopaque, ref: []const u8, secret: []const u8) credentials.Error!void {
         const w: *Worker = @ptrCast(@alignCast(ctx));
         if (w.client.?.pending_cleanup_ref) |pending| if (std.mem.eql(u8, &pending, ref)) {
-            w.stage(pending) catch |err| {
-                w.stage_failure = err;
-                return error.StorageFailure;
-            };
+            // A generated candidate is not cleanup debt until we own the ciphertext
+            // and its journal record. A collision must never authorize deletion.
+            w.client.?.pending_cleanup_ref = null;
+            w.tokens().put(ref, secret, .{ .ctx = w, .run = stageCiphertext }, w.active_cancel) catch |err| return w.credentialError(err);
+            return;
         };
-        try w.base_store.?.put(ref, secret);
+        w.tokens().rotate(ref, secret, w.active_cancel) catch |err| return w.credentialError(err);
+    }
+    fn stageCiphertext(ctx: *anyopaque, ref: credentials.Reference) token_store.Error!void {
+        const w: *Worker = @ptrCast(@alignCast(ctx));
+        w.stage(ref) catch |err| {
+            w.stage_failure = err;
+            return error.StorageFailure;
+        };
+        w.client.?.pending_cleanup_ref = ref;
+    }
+    fn credentialError(w: *Worker, err: token_store.Error) credentials.Error {
+        return switch (err) {
+            error.Cancelled, error.ReferenceInUse => blk: {
+                w.stage_failure = err;
+                break :blk error.StorageFailure;
+            },
+            else => |store_error| store_error,
+        };
     }
     fn get(ctx: *anyopaque, a: A, ref: []const u8) credentials.Error!credentials.Secret {
         const w: *Worker = @ptrCast(@alignCast(ctx));
-        return w.base_store.?.get(a, ref);
+        return w.tokens().get(a, ref, w.active_cancel) catch |err| return w.credentialError(err);
     }
     fn delete(ctx: *anyopaque, ref: []const u8) credentials.Error!void {
         const w: *Worker = @ptrCast(@alignCast(ctx));
-        return w.base_store.?.delete(ref);
+        w.tokens().delete(ref, w.active_cancel) catch |err| return w.credentialError(err);
     }
     fn capture(w: *Worker, job: *Job) !void {
         const c = &w.client.?;
-        job.output.persisted_session = c.options.persist_refresh;
         if (c.deviceView()) |v| {
             if (v.user_code.len > 128 or v.verification_uri.len > 512) return error.InvalidResponse;
             var d = DeviceSnapshot{ .expires_at_ms = v.expires_at_ms, .next_poll_ms = v.next_poll_ms, .code_len = v.user_code.len, .uri_len = v.verification_uri.len };
@@ -883,15 +936,20 @@ const Worker = struct {
         if (c.state != .authenticated) return;
         const account = c.account orelse return error.InvalidResponse;
         if (job.expected_uuid) |uuid| if (!std.ascii.eqlIgnoreCase(&uuid, account.uuid)) return error.AccountMismatch;
-        const ref = account.credential_ref;
-        if (ref) |new_ref| for (job.known[0..job.known_count]) |known| if (std.ascii.eqlIgnoreCase(&known.uuid, account.uuid) and !std.mem.eql(u8, &known.ref, &new_ref)) {
-            try w.stage(known.ref);
+        const ref = account.credential_ref orelse return error.CredentialPersistenceFailed;
+        for (job.known[0..job.known_count]) |known| if (known.uuid != null and std.ascii.eqlIgnoreCase(&known.uuid.?, account.uuid) and !std.mem.eql(u8, &known.ref, &ref)) {
+            if (job.referenceUses(known.ref) == 1) {
+                try w.stage(known.ref);
+                job.output.retired_ref = known.ref;
+            }
             job.output.previous_ref = known.ref;
             break;
         };
-        job.output.session = try OwnedLaunchSession.clone(wa, .{ .id = account.uuid, .username = account.name, .uuid = account.uuid, .kind = .microsoft, .access_token = try c.accessToken(now(w.io)) }, c.token_expires_at_ms);
-        job.output.reference = ref;
-        if (ref) |current| for (w.references()) |pending| if (std.mem.eql(u8, &current, &pending)) {
+        job.output.session = .{
+            .identity = try OwnedLaunchSession.clone(wa, .{ .id = account.uuid, .username = account.name, .uuid = account.uuid, .kind = .microsoft, .access_token = try c.accessToken(now(w.io)) }, c.token_expires_at_ms),
+            .reference = ref,
+        };
+        for (w.references()) |pending| if (std.mem.eql(u8, &ref, &pending)) {
             job.output.needs_ack = true;
             break;
         };
@@ -899,6 +957,8 @@ const Worker = struct {
     }
     fn perform(w: *Worker, job: *Job) !void {
         w.stage_failure = null;
+        w.active_cancel = &job.cancel.value;
+        defer w.active_cancel = null;
         w.profile_mismatch = false;
         w.expected_profile = job.expected_uuid;
         defer w.expected_profile = null;
@@ -907,11 +967,18 @@ const Worker = struct {
             job.output.phase = .cancelled;
             return;
         }
-        if (job.action == .signout) if (w.client) |*c| c.reset();
+        if (job.action == .signout or job.action == .delete_account) {
+            if (w.client) |*client| if (client.account) |account| {
+                if (job.expected_uuid) |uuid| if (std.ascii.eqlIgnoreCase(account.uuid, &uuid)) client.reset();
+            };
+        }
         if (job.cancel.cancelled()) return error.Cancelled;
         switch (job.action) {
             .begin => {
-                try w.ensureClient(job.client_id, job.remember, job.remember);
+                try w.ensureBackend();
+                try w.checkDeviceKeys();
+                try w.ensureJournal();
+                try w.ensureClient(job.client_id);
                 _ = try w.client.?.beginDevice(now(w.io), &job.cancel);
                 job.output.phase = .device_pending;
                 try w.capture(job);
@@ -923,20 +990,17 @@ const Worker = struct {
                 try w.capture(job);
             },
             .refresh => {
-                try w.ensureClient(job.client_id, true, false);
+                try w.ensureBackend();
+                try w.ensureClient(job.client_id);
                 try w.client.?.refresh(&job.reference.?, now(w.io), &job.cancel);
                 try w.capture(job);
             },
-            .refresh_session => {
-                if (w.client == null or !std.mem.eql(u8, w.client_id, job.client_id)) return error.LoginRequired;
-                try w.ensureTransport();
-                try w.client.?.refreshSession(now(w.io), &job.cancel);
-                try w.capture(job);
-            },
-            .signout => {
+            .signout, .delete_account => {
                 if (job.reference) |ref| {
-                    try w.ensureBackend();
-                    w.base_store.?.delete(&ref) catch |err| if (err != error.NotFound) return err;
+                    if (job.referenceUses(ref) == 1) {
+                        try w.ensureBackend();
+                        try w.tokens().delete(&ref, w.active_cancel);
+                    }
                     job.output.deleted = true;
                     try w.remove(ref);
                     if (w.client) |*c| if (c.pending_cleanup_ref) |pending| if (std.mem.eql(u8, &pending, &ref)) {
@@ -953,12 +1017,7 @@ const Worker = struct {
                 defer wa.free(refs);
                 for (refs) |ref| {
                     if (job.cancel.cancelled()) return error.Cancelled;
-                    var referenced = false;
-                    for (job.known[0..job.known_count]) |known| if (std.mem.eql(u8, &known.ref, &ref)) {
-                        referenced = true;
-                        break;
-                    };
-                    if (!referenced) w.base_store.?.delete(&ref) catch |err| if (err != error.NotFound) return err;
+                    if (job.referenceUses(ref) == 0) try w.tokens().delete(&ref, w.active_cancel);
                     try w.remove(ref);
                     if (w.client) |*c| if (c.pending_cleanup_ref) |pending| if (std.mem.eql(u8, &pending, &ref)) {
                         c.pending_cleanup_ref = null;
@@ -968,15 +1027,14 @@ const Worker = struct {
             },
             .ack, .ack_reset => {
                 if (job.action == .ack_reset) if (w.client) |*c| c.reset();
-                try w.remove(job.reference.?);
+                const publication = job.publication_cleanup.?;
+                if (publication.committed) |ref| try w.remove(ref);
+                if (publication.retired) |ref| {
+                    try w.ensureBackend();
+                    try w.tokens().delete(&ref, w.active_cancel);
+                    try w.remove(ref);
+                }
                 job.output.phase = if (job.action == .ack_reset) .cancelled else .authenticated;
-            },
-            .probe => {
-                job.output.remember_checked = true;
-                try w.ensureJournal();
-                try w.ensureBackend();
-                try w.probe();
-                job.output.remember_available = true;
             },
             .reset => unreachable,
         }
