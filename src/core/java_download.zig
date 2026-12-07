@@ -5,6 +5,7 @@
 //! documents every major/platform alias and appending .sha256sum.txt. Its checksum
 //! filename pins the versioned artifact, avoiding a latest-alias update race.
 const std = @import("std");
+const metadata_cache = @import("metadata_cache_path.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Dir = Io.Dir;
@@ -469,24 +470,12 @@ pub fn ServiceTransport(comptime Service: type) type {
                 };
             }
         }
-        fn cachePath(self: *Self, a: Allocator, url: []const u8) !?[]u8 {
-            const root = self.cache_root orelse return null;
-            const io = self.io orelse return null;
-            const directory = try std.fs.path.join(a, &.{ root, "http", "java-metadata" });
-            defer a.free(directory);
-            try Io.Dir.cwd().createDirPath(io, directory);
-            var digest: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(url, &digest, .{});
-            return try std.fmt.allocPrint(a, "{s}/{s}.json", .{ directory, std.fmt.bytesToHex(digest, .lower) });
-        }
         fn get(context: *anyopaque, a: Allocator, url: []const u8, limit: usize, hooks: Hooks) ![]u8 {
             const self: *Self = @ptrCast(@alignCast(context));
             try hooks.check();
-            const cache_path = self.cachePath(a, url) catch |err| switch (err) {
-                error.Canceled => return err,
-                else => null,
-            };
+            const cache_path = if (self.io) |io| try metadata_cache.resolve(a, io, self.cache_root, .java_metadata, url) else null;
             defer if (cache_path) |path| a.free(path);
+            try hooks.check();
             const task = try self.service.submit(.{ .url = url, .output = .bytes, .max_bytes = limit, .timeout_ms = 30_000, .https_only = true, .cache_path = cache_path });
             defer task.release() catch unreachable;
             try self.wait(task, hooks, .metadata);

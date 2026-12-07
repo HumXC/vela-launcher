@@ -11,9 +11,16 @@ test "Java Service adapter typechecks real downloader and rejects non HTTP trans
     defer budget.deinit();
     const service = try downloader.Service.init(std.testing.allocator, std.testing.io, &budget, 1);
     defer service.deinit();
-    var adapter: java.ServiceTransport(downloader.Service) = .{ .service = service };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "http", .data = "blocked" });
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    var adapter: java.ServiceTransport(downloader.Service) = .{ .service = service, .io = std.testing.io, .cache_root = root };
     const transport = adapter.transport();
     try std.testing.expectError(error.InvalidUrl, transport.get(transport.context, std.testing.allocator, "file:///unused", 4096, .{}));
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, transport.get(transport.context, failing.allocator(), "file:///unused", 4096, .{}));
     const release: java.RuntimeRelease = .{
         .allocator = std.testing.allocator,
         .vendor = .microsoft,

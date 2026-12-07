@@ -3,6 +3,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const curl = @import("curl");
 const dl = @import("../core/downloader.zig");
+const metadata_cache = @import("../core/metadata_cache_path.zig");
 const metadata = @import("../core/minecraft/metadata/root.zig");
 const native = @import("../core/minecraft/native_extract.zig");
 const metadata_loader = @import("../core/minecraft/metadata_loader.zig");
@@ -146,12 +147,15 @@ const PreviewJob = struct {
             if (response.bytes.len > max_bytes) return error.MetadataTooLarge;
             return response.bytes;
         }
+        return self.fetchDownload(self.service.?, a, url, sha1, max_bytes);
+    }
+    fn fetchDownload(self: *PreviewJob, service: anytype, a: std.mem.Allocator, url: []const u8, sha1: ?metadata.Sha1, max_bytes: usize) ![]u8 {
         const cache_path = try self.cachePath(a, url);
         defer if (cache_path) |path| a.free(path);
         try self.control().check();
         const remaining = self.deadline_ms -| now(self);
         if (remaining == 0) return error.DeadlineExceeded;
-        const task = try self.service.?.submit(.{
+        const task = try service.submit(.{
             .url = url,
             .expected_sha1 = sha1,
             .max_bytes = max_bytes,
@@ -181,18 +185,8 @@ const PreviewJob = struct {
         }
     }
     fn cachePath(self: *PreviewJob, a: std.mem.Allocator, url: []const u8) !?[]u8 {
-        const root = self.cache_root orelse return null;
-        // Downloader cache paths cannot be shared by concurrent Service owners.
-        const directory = try std.fs.path.join(a, &.{ root, "http", "version-preview" });
-        defer a.free(directory);
         try self.control().check();
-        try std.Io.Dir.cwd().createDirPath(self.io, directory);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(url, &digest, .{});
-        const hex = std.fmt.bytesToHex(digest, .lower);
-        const filename = try std.fmt.allocPrint(a, "{s}.json", .{hex});
-        defer a.free(filename);
-        return try std.fs.path.join(a, &.{ directory, filename });
+        return metadata_cache.resolve(a, self.io, self.cache_root, .version_preview, url);
     }
 };
 
@@ -1610,6 +1604,46 @@ test "preview preserves metadata trust and rejects malformed Java instead of gue
     try std.testing.expectEqual(@as(usize, 0), fixture.metadata_calls.load(.acquire));
 }
 
+test "preview downloads version metadata with a blocked cache directory" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const Download = struct {
+        const url = "https://piston-meta.mojang.com/v1/packages/fixture/future.json";
+        const body = "{\"id\":\"future\",\"javaVersion\":{\"component\":\"fixture\",\"majorVersion\":21}}";
+        sha1: metadata.Sha1,
+
+        fn submit(self: *@This(), request: dl.Request) !*@This() {
+            try std.testing.expectEqualStrings(url, request.url);
+            try std.testing.expect(request.cache_path == null);
+            try std.testing.expectEqual(self.sha1, request.expected_sha1.?);
+            try std.testing.expectEqual(@as(?usize, body.len), request.max_bytes);
+            try std.testing.expect(request.https_only and request.require_public_address and !request.follow_redirects);
+            return self;
+        }
+        fn snapshot(_: *@This()) dl.Snapshot {
+            return .{ .progress = .{ .phase = .complete }, .failure = null, .result = .{ .bytes = body }, .source = .network, .http_status = 200 };
+        }
+        fn wait(_: *@This()) !void {
+            return error.UnexpectedWait;
+        }
+        fn cancel(_: *@This()) void {}
+        fn join(_: *@This()) void {}
+        fn release(_: *@This()) !void {}
+    };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "http", .data = "blocked" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    var download: Download = .{ .sha1 = undefined };
+    std.crypto.hash.Sha1.hash(Download.body, &download.sha1, .{});
+    var preview: PreviewJob = .{ .io = io, .manifest_url = metadata.version_manifest_url, .version_id = "future", .generation = 1, .cache_root = root };
+    preview.deadline_ms = PreviewJob.now(&preview) + 30_000;
+    const bytes = try preview.fetchDownload(&download, a, Download.url, download.sha1, Download.body.len);
+    defer a.free(bytes);
+    try std.testing.expectEqualStrings(Download.body, bytes);
+}
+
 test "preview result cache is bounded and HTTP paths are separate from installer cache" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1635,7 +1669,16 @@ test "preview result cache is bounded and HTTP paths are separate from installer
     const catalogue_path = (try manifestCachePath(&catalogue)).?;
     defer worker_allocator.free(catalogue_path);
     try std.testing.expect(!std.mem.eql(u8, preview_path, catalogue_path));
-    try std.testing.expect(std.mem.indexOf(u8, preview_path, "/http/version-preview/") != null);
+    const directory = std.fs.path.dirname(preview_path).?;
+    try std.testing.expectEqualStrings("version-preview", std.fs.path.basename(directory));
+    try std.testing.expectEqualStrings("http", std.fs.path.basename(std.fs.path.dirname(directory).?));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "blocked", .data = "" });
+    const blocked = try tmp.dir.realPathFileAlloc(std.testing.io, "blocked", std.testing.allocator);
+    defer std.testing.allocator.free(blocked);
+    preview.cache_root = blocked;
+    try std.testing.expectEqual(@as(?[]u8, null), try preview.cachePath(std.testing.allocator, metadata.version_manifest_url));
+    preview.canceled.store(true, .release);
+    try std.testing.expectError(error.Canceled, preview.cachePath(std.testing.allocator, metadata.version_manifest_url));
 }
 
 test "installed embedded library readiness rejects same-size corruption and missing files" {

@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const dl = @import("../core/downloader.zig");
+const metadata_cache = @import("../core/metadata_cache_path.zig");
 const loaders = @import("../core/loaders/root.zig");
 const common = @import("../core/loaders/common.zig");
 const A = std.mem.Allocator;
@@ -36,18 +37,6 @@ pub const Client = struct {
         try common.trusted(url);
         return self.fetch(a, url, max, control, false);
     }
-    fn cachePath(self: *Client, a: A, url: []const u8) !?[]u8 {
-        const root = self.cache_root orelse return null;
-        const directory = try std.fs.path.join(a, &.{ root, "http", "loader-catalog" });
-        defer a.free(directory);
-        try Io.Dir.cwd().createDirPath(self.io, directory);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(url, &digest, .{});
-        const hex = std.fmt.bytesToHex(digest, .lower);
-        const filename = try std.fmt.allocPrint(a, "{s}.json", .{hex});
-        defer a.free(filename);
-        return try std.fs.path.join(a, &.{ directory, filename });
-    }
     fn fetch(self: *Client, a: A, url: []const u8, max: usize, control: loaders.Control, comptime loopback_fixture: bool) !loaders.Response {
         try control.check();
         if (max == 0 or max > 8 * 1024 * 1024) return error.ResourceLimit;
@@ -55,7 +44,7 @@ pub const Client = struct {
             if (!builtin.is_test) @compileError("Loopback routing is test-only");
             try checkFixtureUrl(url);
         }
-        const cache_path = try self.cachePath(a, url);
+        const cache_path = try metadata_cache.resolve(a, self.io, self.cache_root, .loader_catalog, url);
         defer if (cache_path) |path| a.free(path);
         try control.check();
         const remaining = control.deadline_ms -| control.now_ms(control.context);
@@ -194,7 +183,7 @@ test "loader HTTP adapter revalidates across restart with ETag and server Last-M
         try std.testing.expectEqual(@as(u16, 200), revalidated.status);
         try std.testing.expectEqualStrings(expected, revalidated.bytes);
         try std.testing.expectEqual(before + 1, try statsCount(&restarted, base, conditional_key));
-        const cache_path = (try restarted.cachePath(test_a, url)).?;
+        const cache_path = (try metadata_cache.resolve(test_a, test_io, root, .loader_catalog, url)).?;
         defer test_a.free(cache_path);
         try overwrite(cache_path, "corrupt cache");
         const recovered = try restarted.fetch(test_a, url, 4096, testControl(), true);
@@ -212,8 +201,19 @@ test "loader HTTP adapter preserves 404 and rejects redirects limits deadline an
     defer curl.globalDeinit();
     var budget_201 = try dl.Budget.init(test_io, 1);
     defer budget_201.deinit();
-    var client = try Client.init(test_a, test_io, &budget_201, null);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "http", .data = "blocked" });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", test_a);
+    defer test_a.free(root);
+    var client = try Client.init(test_a, test_io, &budget_201, root);
     defer client.deinit();
+    const valid = try fixtureUrl(base, "/etag");
+    defer test_a.free(valid);
+    const uncached = try client.fetch(test_a, valid, 4096, testControl(), true);
+    defer freeResponse(uncached);
+    try std.testing.expectEqual(@as(u16, 200), uncached.status);
+    try std.testing.expectEqualStrings("{\"name\":\"minecraft\",\"version\":1}", uncached.bytes);
     const missing = try fixtureUrl(base, "/loader-adapter-not-found");
     defer test_a.free(missing);
     const response = try client.fetch(test_a, missing, 4096, testControl(), true);
