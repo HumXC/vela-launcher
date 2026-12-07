@@ -371,7 +371,7 @@ pub fn finishWithCredentials(ui: *Ui, store: *config.Store, controller: *credent
     ui.key_editor.reset();
     ui.confirm_remove = false;
     defer request.deinit();
-    requireKeyCommand(request.command, controller.snapshot(), content_busy, store.publicationUncertain()) catch |err| {
+    requireKeyCommand(request.command, controller.snapshot(), content_busy, false) catch |err| {
         ui.key_failure = err;
         return;
     };
@@ -507,7 +507,7 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
             state.failure = err;
             continue;
         };
-        if (!changed and !store.publicationUncertain()) {
+        if (!changed) {
             state.* = .{};
             continue;
         }
@@ -515,17 +515,6 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
         any = true;
     }
     if (!any) return;
-    if (store.publicationUncertain()) {
-        if (!ui.retry_requested) {
-            ui.failure = error.ConfigPublicationUncertain;
-            return;
-        }
-        store.recover() catch |err| {
-            ui.failure = err;
-            ui.retry_requested = false;
-            return;
-        };
-    }
     ui.retry_requested = false;
     var document = store.snapshot().*;
     var changed = false;
@@ -677,7 +666,7 @@ test "settings autosave retries failed first write and no-op edits avoid disk" {
     fault.fail_at = null;
     ui.retry();
     finish(&ui, &store);
-    try std.testing.expect(ui.saved and ui.failure == null and !store.publicationUncertain());
+    try std.testing.expect(ui.saved and ui.failure == null);
     try store.reconcile();
     try std.testing.expectEqual(@as(u32, 8192), store.snapshot().settings.default_memory_mb);
 }

@@ -517,7 +517,7 @@ const AppState = struct {
         if (!self.ordinary_creation.ownership().merge(self.packs.installer.ownership()).pinned and !self.content.isBusy() and !self.content.snapshot().recovery_required) {
             const settings = self.configuration.snapshot().settings;
             var cf_policy: content_manager.CurseForgePolicy = .{
-                .enabled = settings.curseforge_enabled and !self.configuration.publicationUncertain() and self.cf_credentials != null and !self.cfCredentialsLease(),
+                .enabled = settings.curseforge_enabled and self.cf_credentials != null and !self.cfCredentialsLease(),
                 .terms_approved = settings.curseforge_terms_approved,
             };
             if (settings.curseforge_credential_ref) |reference| cf_policy.credential_ref = reference[0..32].*;

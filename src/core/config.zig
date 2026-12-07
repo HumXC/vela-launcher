@@ -303,10 +303,6 @@ pub const Store = struct {
         return &self.state.value;
     }
 
-    pub fn publicationUncertain(_: *const Store) bool {
-        return false;
-    }
-
     /// Clones before writing; errors leave the in-memory snapshot untouched.
     pub fn update(self: *Store, document: Document) !void {
         try validate(document);
@@ -665,7 +661,6 @@ test "write failure and validation failure preserve borrowed snapshot" {
     const old_name = old.instances[0].name;
     try std.testing.expectError(error.InvalidSelectedInstance, store.update(.{ .selected_instance = "missing" }));
     try std.testing.expect(old.instances[0].name.ptr == old_name.ptr);
-    try std.testing.expect(!store.publicationUncertain());
     // Block replacement after the temporary file has been written and synced.
     try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
     try tmp.dir.createDir(io, ".vela/config.json", .default_dir);

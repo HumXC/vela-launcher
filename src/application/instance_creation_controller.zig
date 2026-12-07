@@ -133,7 +133,6 @@ fn checkEnvironment(env: metadata.rules.Environment) !void {
     if (!textEqual(env.os_name, actual.os_name) or !textEqual(env.arch, actual.arch) or env.os_version.len != 0 or env.features.len != 0 or env.version_matcher != null) return error.PreparedMetadataMismatch;
 }
 fn matchingRow(store: *const config.Store, expected: config.Instance) !config.Instance {
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     var found: ?config.Instance = null;
     for (store.snapshot().instances) |row| if (textEqual(row.id, expected.id)) {
         if (found != null or !sameRow(row, expected)) return error.InstanceConfigurationChanged;
@@ -630,7 +629,6 @@ pub const Controller = struct {
         if (core.serial == std.math.maxInt(u64)) return error.IdExhausted;
         // No stale borrowed Store strings survive a successful request admission.
         try core.checkServices(services);
-        if (services.store.publicationUncertain()) return error.ConfigPublicationUncertain;
         if (services.instances.isBusy()) return error.InstanceWorkerBusy;
         if (services.java.isSearching()) return error.JavaDiscoveryBusy;
         if (services.java_download.isBusy()) return error.JavaDownloadBusy;

@@ -1074,7 +1074,6 @@ test "accounts shutdown retries transient publication and acknowledges only afte
     try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", io);
     try settleShutdown(&manager, &store);
     try t.expect(!manager.snapshot().publication_pending);
-    try t.expect(!store.publicationUncertain());
     try t.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
     try t.expect(store.snapshot().accounts[0].credential_ref != null);
     try t.expectEqual(@as(usize, 0), fake.refs_len);

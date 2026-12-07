@@ -94,7 +94,7 @@ pub const Controller = struct {
         try self.requireReady();
         self.beginCommand();
         const prior = core.prepareConfig(self.core_manager, store) catch |err| {
-            self.commit_uncertain = store.publicationUncertain();
+            self.commit_uncertain = false;
             return self.enqueueFailure(err);
         };
         var random: [16]u8 = undefined;
@@ -113,7 +113,7 @@ pub const Controller = struct {
         try self.requireReady();
         self.beginCommand();
         const prior = core.prepareConfig(self.core_manager, store) catch |err| {
-            self.commit_uncertain = store.publicationUncertain();
+            self.commit_uncertain = false;
             return self.enqueueFailure(err);
         };
         if (prior.active == null) return self.enqueueFailure(error.NoCredential);
@@ -131,7 +131,7 @@ pub const Controller = struct {
         self.reconcile_required = true;
         self.failure = null;
         const confirmed = core.reconcileConfig(store) catch |err| {
-            self.commit_uncertain = store.publicationUncertain();
+            self.commit_uncertain = false;
             return self.enqueueFailure(err);
         };
         self.reconcile_required = false;
@@ -174,7 +174,7 @@ pub const Controller = struct {
                 }
                 self.phase = .publishing;
                 const publication = core.publish(self.core_manager, store, job.receipt.?, job.policy) catch |err| {
-                    self.commit_uncertain = store.publicationUncertain();
+                    self.commit_uncertain = false;
                     self.finishJoined(job, err);
                     return;
                 };

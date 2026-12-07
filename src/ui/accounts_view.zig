@@ -142,7 +142,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
     const doc = store.snapshot();
     const snapshot = manager.snapshot();
     const controls_busy = !enabled or snapshot.busy or snapshot.publication_pending;
-    ui.config_recovery_required = store.publicationUncertain() and !snapshot.publication_pending;
+    ui.config_recovery_required = false;
     {
         const header = components.toolbar(@src());
         defer header.deinit();
@@ -481,7 +481,6 @@ fn apply(ui: *Ui, store: *config.Store, manager: *Manager, pending: Pending) !vo
         .recover_config => {
             const snapshot = manager.snapshot();
             if (snapshot.busy or snapshot.publication_pending) return error.Busy;
-            if (store.publicationUncertain()) try store.recover();
         },
         .refresh => {
             if (!selected(store.snapshot(), pending.id.?)) return error.SelectionChanged;

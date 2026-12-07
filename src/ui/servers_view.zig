@@ -389,7 +389,6 @@ fn save(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) !void {
         ui.draft.id = try std.fmt.allocPrint(ui.allocator, "server-{s}", .{hex});
     }
     const server = try ui.draft.value();
-    if (store.publicationUncertain()) try store.reconcile();
     var document = store.snapshot().*;
     if (server.instance_id != null) _ = try servers.selectLaunch(server, document.instances);
     const existing = findServer(&document, server.id) != null;

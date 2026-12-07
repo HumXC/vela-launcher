@@ -318,7 +318,6 @@ pub fn syncSelected(ui: *Ui, store: *config.Store) !void {
 
 fn saveInstalled(ui: *Ui, store: *config.Store, manager: anytype) !void {
     if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     const original = try ui.draft.original();
     if (!manager_module.sameInstance(original, try find(store.snapshot(), original.id))) return error.InstanceChanged;
     const updated = try ui.draft.value(.options, store.snapshot());
@@ -446,7 +445,6 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
             const current = manager.snapshot();
             if (current.phase != .awaiting_publication or current.failure == null) return error.NoPendingPublication;
             if (ui.task.task_id == null or ui.task.task_id != current.task_id) return error.NoPendingPublication;
-            if (store.publicationUncertain() and (current.operation == .renaming or current.operation == .deleting)) try store.reconcile();
             try manager.publish(store);
         },
         .next_step => {
@@ -489,7 +487,6 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
         .submit => {
             if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
             if (ui.mode == .create and ui.wizard.step != .confirm) return error.WizardStepRequired;
-            if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
             if (ui.mode != .create and ui.mode != .options) return error.InvalidAction;
             try ui.draft.ensureId(ui.allocator, store.io);
             const instance = try ui.draft.value(ui.mode, doc);
@@ -626,10 +623,6 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
                     ui.failure = error.NoPendingPublication;
                     return;
                 }
-                if (store.publicationUncertain()) store.reconcile() catch |err| {
-                    ui.failure = err;
-                    return;
-                };
                 controller.publishOrdinary(services, allow_mutations) catch |err| {
                     ui.failure = err;
                     return;
@@ -654,7 +647,6 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
 fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: anytype, services: anytype) !void {
     if (ui.submitted or manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
     if (ui.wizard.step != .confirm) return error.WizardStepRequired;
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     try ui.draft.ensureId(ui.allocator, store.io);
     const instance = try ui.draft.value(.create, store.snapshot());
     manager.setDownloadConnections(store.snapshot().settings.download_connections);

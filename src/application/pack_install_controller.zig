@@ -268,10 +268,6 @@ pub const Controller = struct {
         const core = self.core;
         const state = core.creation.snapshot();
         if (!core.started or core.failure == null or state.phase != .awaiting_publication) return error.NoPendingPublication;
-        if (services.store.publicationUncertain()) services.store.reconcile() catch |err| {
-            core.failure = err;
-            return err;
-        };
         core.creation.publishOrdinary(services, true) catch |err| {
             core.failure = err;
             return err;

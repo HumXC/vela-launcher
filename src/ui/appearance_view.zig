@@ -96,7 +96,8 @@ pub const Ui = struct {
         self.edited();
     }
     fn canApply(self: *const Ui, store: *config.Store) bool {
-        if (!self.allow_mutations or store.publicationUncertain() or !self.hex_valid or self.ticket != null) return false;
+        _ = store;
+        if (!self.allow_mutations or !self.hex_valid or self.ticket != null) return false;
         appearance.validate(self.draft) catch return false;
         return self.draft.background_mode != .image or self.preview_image.ready();
     }
@@ -186,10 +187,6 @@ pub fn draw(ui: *Ui, store: *config.Store) !void {
     defer page.deinit();
     components.title(@src(), "主题");
     components.hint(@src(), "修改实时显示，点击保存后保留设置。");
-    if (store.publicationUncertain()) {
-        components.text(@src(), "保存结果尚未确认。重新加载已保存配置后可继续保存；当前草稿会保留。", theme.colors.warning);
-        if (components.button(@src(), "重新加载已保存配置", .{ .standalone = true, .tag = "theme-reload" })) ui.pending = .reload;
-    }
     if (ui.failure) |err| drawFailure(err);
     if (ui.saved) components.text(@src(), "主题已保存", theme.colors.accent);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(24) });
@@ -592,10 +589,6 @@ pub fn dialogs(ui: *Ui, store: *config.Store) !void {
     defer dialog.deinit();
     components.text(@src(), "主题草稿尚未保存。保存后离开，或放弃本次更改。", theme.colors.foreground);
     if (ui.failure) |err| drawFailure(err);
-    if (store.publicationUncertain()) {
-        components.text(@src(), "保存结果尚未确认，请先重新加载配置。草稿会保留。", theme.colors.warning);
-        if (components.button(@src(), "重新加载已保存配置", .{})) ui.pending = .reload;
-    }
     const actions = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .{ .y = 16 } });
     defer actions.deinit();
     if (components.button(@src(), "保存并离开", .{ .enabled = ui.canApply(store), .primary = true, .expand = true, .tag = "theme-navigation-save" })) ui.pending = .save_navigation;

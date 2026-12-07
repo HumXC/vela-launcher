@@ -97,7 +97,7 @@ pub const Draft = struct {
     pub fn save(self: *Draft, active: ?*controller.Controller, store: *config.Store) !void {
         if (!self.needsSave()) return;
         if (self.mode != .manual) return self.autosave(active, store);
-        try self.preflight(active, store.snapshot().settings, store.publicationUncertain());
+        try self.preflight(active, store.snapshot().settings, false);
         const next = try self.value(store.snapshot().settings.proxy);
         try self.submit(active, store, next, try self.password.borrow(), self.remove_password);
         if (self.submitted_revision != null) self.submitted_secret = self.secretPending();
@@ -121,7 +121,6 @@ pub const Draft = struct {
         self.autosave_failed = false;
     }
     fn autosave(self: *Draft, active: ?*controller.Controller, store: *config.Store) !void {
-        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         if (store.snapshot().settings.proxy_pending_credential_ref != null) return error.RecoveryRequired;
         var next = try self.value(store.snapshot().settings.proxy);
         // Autosave never authorizes a replacement/removal staged in the password editor.

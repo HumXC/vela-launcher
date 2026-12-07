@@ -741,7 +741,6 @@ pub const Manager = struct {
     fn publishInner(self: *Manager, store: *config.Store) !void {
         const job = try self.pendingPublication();
         try self.checkPublicationStore(job, store);
-        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         if (!job.leased) return error.PublicationLeaseLost;
         try self.lease.recheck(self.lease.context, job.request.id);
         const token = job.namespace_token orelse return error.PublicationLeaseLost;
@@ -788,7 +787,6 @@ pub const Manager = struct {
     }
     fn saveOptionsInner(self: *Manager, store: *config.Store, original: config.Instance, updated: config.Instance) !void {
         if (self.isBusy()) return error.Busy;
-        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         try validateRequest(updated);
         const doc = store.snapshot();
         const entries = try self.allocator.dupe(config.Instance, doc.instances);

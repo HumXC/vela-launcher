@@ -279,7 +279,6 @@ pub const Manager = struct {
     fn newJob(self: *Manager, action: Action, store: *config.Store) !*Job {
         if (self.reset_needed or self.pending_ack != null) return error.Busy;
         if (self.active != null or self.publication != null) return error.Busy;
-        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         const job = try wa.create(Job);
         job.* = .{ .worker = self.worker, .action = action };
         errdefer job.destroy();
@@ -454,7 +453,6 @@ pub const Manager = struct {
     pub fn retryCleanup(self: *Manager, store: *config.Store) !void {
         if (self.reset_needed or self.pending_ack != null) return error.Busy;
         if (self.active != null or self.publication != null) return error.Busy;
-        if (store.publicationUncertain()) try store.recover();
         const job = try self.newJob(.cleanup, store);
         self.clearSession();
         self.device = null;
@@ -462,7 +460,6 @@ pub const Manager = struct {
     }
     pub fn retryPublication(self: *Manager, store: *config.Store) !void {
         const job = self.publication orelse return error.NoPendingPublication;
-        if (store.publicationUncertain()) try store.recover();
         try self.publish(job, store);
         self.publication = null;
         self.finish(job);

@@ -54,7 +54,6 @@ fn activeReference(settings: config.Settings) !?Reference {
 pub fn publish(manager: *const Manager, store: *config.Store, receipt: Receipt, policy: Policy) !Publication {
     try manager.validateReceipt(receipt);
     if (!std.mem.eql(u8, manager.root, store.root)) return error.ForeignConfig;
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     if (!same(try activeReference(store.snapshot().settings), receipt.pending.old_ref)) return error.StaleReceipt;
     const next_ref: ?Reference = switch (receipt.pending.action) {
         .set => receipt.pending.new_ref orelse return error.InvalidReceipt,
@@ -75,7 +74,6 @@ pub fn validatePublication(manager: *const Manager, store: *const config.Store, 
     try manager.validateReceipt(publication.receipt);
     try manager.validateConfig(publication.confirmed);
     if (!std.mem.eql(u8, manager.root, store.root)) return error.ForeignConfig;
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     if (!same(try activeReference(store.snapshot().settings), publication.confirmed.active)) return error.StalePublication;
     const expected = if (publication.receipt.pending.action == .set) publication.receipt.pending.new_ref else null;
     if (!same(expected, publication.confirmed.active)) return error.InvalidReceipt;
@@ -90,7 +88,6 @@ pub fn prepareConfig(manager: *Manager, store: *config.Store) !DurableConfig {
     manager.prepared_config = null;
     try manager.ready();
     if (!std.mem.eql(u8, manager.root, store.root)) return error.ForeignConfig;
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     const active = try activeReference(store.snapshot().settings);
     try store.update(store.snapshot().*);
     const prior: DurableConfig = .{ .active = active, .root_id = rootId(store.root) };

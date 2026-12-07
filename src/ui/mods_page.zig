@@ -87,7 +87,6 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
 }
 
 fn persistListView(store: *config.Store, list: bool) !void {
-    if (store.publicationUncertain()) try store.reconcile();
     var document = store.snapshot().*;
     if (document.settings.resource_list_view == list) return;
     document.settings.resource_list_view = list;

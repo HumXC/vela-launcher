@@ -70,7 +70,6 @@ pub const Controller = struct {
     /// Retain the committed reference only for the same endpoint and account.
     pub fn startSave(self: *Controller, store: *config.Store, draft: proxy_config.Settings, password: ?[]const u8, remove_password: bool) !void {
         if (self.isBusy()) return error.Busy;
-        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         if (store.snapshot().settings.proxy_pending_credential_ref != null) return error.RecoveryRequired;
         if (password != null and remove_password) return error.InvalidProxyPassword;
         var next = draft;
@@ -131,7 +130,7 @@ pub const Controller = struct {
         self.advance(store, job) catch |err| {
             self.failure = err;
             const credential_job = job.action != .detect and job.action != .test_connection;
-            self.phase = if (credential_job and (store.publicationUncertain() or store.snapshot().settings.proxy_pending_credential_ref != null)) .recovery_required else if (err == error.Cancelled or err == error.Canceled) .cancelled else .failed;
+            self.phase = if (credential_job and store.snapshot().settings.proxy_pending_credential_ref != null) .recovery_required else if (err == error.Cancelled or err == error.Canceled) .cancelled else .failed;
             self.finishJob(job);
         };
     }
@@ -156,7 +155,6 @@ pub const Controller = struct {
             },
             .put => try self.publish(store, job),
             .wait_cleanup => {
-                if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
                 const reference = job.cleanup_ref.?;
                 if (!sameReference(store.snapshot().settings.proxy_pending_credential_ref, &reference) or sameReference(store.snapshot().settings.proxy.credential_ref, &reference)) return error.StaleProxySettings;
                 // A settings publication affects new tasks. Existing policies may
@@ -165,7 +163,6 @@ pub const Controller = struct {
                 try self.relaunch(job, .cleanup, .cleaning);
             },
             .cleanup => {
-                if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
                 const reference = job.cleanup_ref.?;
                 if (!sameReference(store.snapshot().settings.proxy_pending_credential_ref, &reference)) return error.StaleProxySettings;
                 // Reference was checked immediately before starting worker; writers must
@@ -246,7 +243,6 @@ fn sameReference(left: ?[]const u8, right: ?[]const u8) bool {
     return right == null;
 }
 fn checkPrior(store: *config.Store, prior: ?credentials.Reference) !void {
-    if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     if (!sameReference(store.snapshot().settings.proxy.credential_ref, if (prior) |*reference| reference else null)) return error.StaleProxySettings;
 }
 const Action = enum { prepare, put, wait_cleanup, cleanup, detect, test_connection };
