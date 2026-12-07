@@ -33,10 +33,7 @@ pub fn privatePermissions(directory: bool) File.Permissions {
     return .fromMode(if (directory) 0o700 else 0o600);
 }
 pub fn syncDir(dir: Dir, io: Io) !void {
-    // Windows flushes file contents; directory fsync is not supported there.
-    if (builtin.os.tag == .windows) return;
-    const file: File = .{ .handle = dir.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
+    try @import("atomic_store.zig").syncDir(io, dir);
 }
 pub fn safeComponent(name: []const u8) bool {
     return config.validId(name) and std.mem.indexOfScalar(u8, name, '~') == null;

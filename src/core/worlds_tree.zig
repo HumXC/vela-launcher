@@ -245,13 +245,9 @@ fn walk(a: A, io: std.Io, source: Dir, destination: ?Dir, prefix: []const u8, de
 
 /// Io backends already support syncing native directory handles on POSIX.
 /// POSIX barrier failures stop before mutation, or require uncertainty after it.
-/// Windows has no portable directory barrier; callers must downgrade durability.
-pub const directory_sync_supported = @import("builtin").os.tag != .windows;
-pub fn syncDir(io: std.Io, dir: Dir) !void {
-    if (!directory_sync_supported) return;
-    const file: std.Io.File = .{ .handle = dir.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
-}
+const atomic_store = @import("atomic_store.zig");
+pub const directory_sync_supported = atomic_store.directory_sync_supported;
+pub const syncDir = atomic_store.syncDir;
 
 pub fn equal(x: Snapshot, y: Snapshot) bool {
     if (x.entries.len != y.entries.len or x.bytes != y.bytes) return false;

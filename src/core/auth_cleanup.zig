@@ -349,6 +349,5 @@ fn checkStat(stat: Io.File.Stat) Error!void {
 }
 
 fn syncDir(dir: Dir, io: Io) !void {
-    const file: Io.File = .{ .handle = dir.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
+    try @import("atomic_store.zig").syncDir(io, dir);
 }

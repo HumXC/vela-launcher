@@ -598,8 +598,7 @@ fn checkStat(stat: Io.File.Stat) Error!void {
     if (stat.size > max_bytes) return error.JournalTooLarge;
 }
 fn syncDir(dir: Dir, io: Io) !void {
-    const file: Io.File = .{ .handle = dir.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
+    try @import("atomic_store.zig").syncDir(io, dir);
 }
 
 const ref_a: Reference = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".*;

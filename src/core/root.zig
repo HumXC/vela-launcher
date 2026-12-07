@@ -7,6 +7,7 @@ pub const install = @import("install/root.zig");
 pub const loaders = @import("loaders/root.zig");
 
 test {
+    _ = @import("atomic_store.zig");
     _ = @import("minecraft/root.zig");
     _ = install;
     _ = loaders;

@@ -457,10 +457,7 @@ pub const Store = struct {
 };
 
 fn syncDir(dir: Dir, io: std.Io) !void {
-    // Windows does not support directory fsync. File data is still flushed.
-    if (builtin.os.tag == .windows) return;
-    const file: std.Io.File = .{ .handle = dir.handle, .flags = .{ .nonblocking = false } };
-    try file.sync(io);
+    try @import("atomic_store.zig").syncDir(io, dir);
 }
 
 fn testRoot(tmp: *std.testing.TmpDir) ![]u8 {
