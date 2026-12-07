@@ -481,7 +481,6 @@ fn frameActive() !dvui.App.Result {
     if (policy.shutdown == .none) packs.syncActive(model.panel == .instances and instances_ui.mode == .packs, creationServices());
     const main_init = dvui.App.main_init orelse return error.MissingAppInit;
     runtime().tick(policy.shutdown != .canceling);
-    if (policy.shutdown == .prompt) runtime().finishAccepted();
     try @import("core/proxy_policy.zig").setDefault(main_init.io, configuration.snapshot().settings.proxy, main_init.environ_map);
     avatars.tick();
     if (policy.shutdown == .canceling) {

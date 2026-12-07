@@ -721,7 +721,7 @@ pub const Controller = struct {
         result.total = @intCast(result.details.total orelse 0);
         return result;
     }
-    /// UI finish only. A failed write is retried by an explicit popup action.
+    /// Publish the owned child result or acknowledge its reconciled configuration.
     pub fn publishOrdinary(self: *Controller, services: Services, allow_mutations: bool) !void {
         if (!allow_mutations) return error.MutationsDisabled;
         const core = self.core;
@@ -741,6 +741,16 @@ pub const Controller = struct {
         core.job.?.task.?.reportDetails(services.instances.snapshot().details);
         core.phase = .cleaning;
     }
+    /// The ordinary coordinator owns the first attempt. Extended creations have
+    /// their own publisher, and shutdown retains committed results for recovery.
+    pub fn tickOrdinary(self: *Controller, services: Services, allow_mutations: bool) void {
+        self.tickWithMutations(services, allow_mutations);
+        if (!allow_mutations or self.core.phase != .awaiting_publication or self.core.failure != null) return;
+        self.publishOrdinary(services, true) catch |err| {
+            self.core.failure = err;
+        };
+    }
+
     pub fn tick(self: *Controller, services: Services) void {
         self.tickWithMutations(services, true);
     }
@@ -825,13 +835,13 @@ pub const Controller = struct {
                     core.beginCleanup();
                     return;
                 }
-                if (core.phase == .awaiting_reconciliation) return;
+                if (core.phase == .awaiting_publication or core.phase == .awaiting_reconciliation) return;
                 core.phase = .awaiting_publication;
                 core.captureCreated() catch |err| {
                     core.failure = err;
                     return;
                 };
-                // Publication belongs to finish after all widgets close.
+                // Only the owning ordinary or pack publisher may advance this result.
                 return;
             } else {
                 core.instance_owned = false;
@@ -1033,7 +1043,7 @@ const Fixture = struct {
         errdefer a.free(owned_path);
         return .{ .path = owned_path, .major = self.probe_major, .architecture = self.probe_architecture, .vendor = try a.dupe(u8, "Fixture") };
     }
-    fn install(raw: ?*anyopaque, a: A, io: Io, install_request: instances_manager.CreateRequest, _: instances_manager.Control) !instances_manager.Installed {
+    fn install(raw: ?*anyopaque, a: A, io: Io, install_request: instances_manager.CreateRequest, control: instances_manager.Control) !instances_manager.Installed {
         const self: *Fixture = @ptrCast(@alignCast(raw.?));
         self.create_count += 1;
         const prepared = switch (install_request.metadata) {
@@ -1041,7 +1051,13 @@ const Fixture = struct {
             else => return error.FixtureMissingVanillaProof,
         };
         try prepared.owner.validateBinding(a, io, try preparation.existingVanillaTarget(install_request.root, install_request.instance, prepared.generation));
-        try self.tmp.dir.createDirPath(io, ".minecraft/versions/Display Name");
+        if (install_request.precommit) |hook| {
+            try self.tmp.dir.createDirPath(io, ".minecraft/versions/pack-stage");
+            const stage = try self.tmp.dir.realPathFileAlloc(io, ".minecraft/versions/pack-stage", a);
+            defer a.free(stage);
+            try hook.run(hook.context, a, io, stage, control.cancel);
+            try self.tmp.dir.renamePreserve(".minecraft/versions/pack-stage", self.tmp.dir, ".minecraft/versions/Display Name", io);
+        } else try self.tmp.dir.createDirPath(io, ".minecraft/versions/Display Name");
         try self.tmp.dir.writeFile(io, .{ .sub_path = ".minecraft/versions/Display Name/committed.marker", .data = "committed" });
         try self.tmp.dir.createDirPath(io, ".vela/jdks");
         try self.tmp.dir.writeFile(io, .{ .sub_path = ".vela/jdks/retained.marker", .data = "retained" });
@@ -1229,7 +1245,12 @@ test "ordinary creation prepares exact runtime without pack policy or content ad
     try std.testing.expectEqual(task_id, value.creationSnapshot().task_id.?);
     try std.testing.expect(value.creationSnapshot().instance.?.java_path == null);
     try std.testing.expectError(error.MutationsDisabled, value.publishOrdinary(fixture.services(), false));
-    try value.publishOrdinary(fixture.services(), true);
+    const owners = value.ownership();
+    try std.testing.expect(!owners.tickInstances(&fixture.instances, &fixture.store, true));
+    value.tickOrdinary(fixture.services(), false);
+    try std.testing.expectEqual(@as(usize, 0), fixture.store.snapshot().instances.len);
+    value.tickOrdinary(fixture.services(), true);
+    try std.testing.expect(!value.ownership().instances_publication);
     try fixture.until(&value, .complete);
     try std.testing.expectEqual(@as(usize, 1), fixture.create_count);
     try std.testing.expect(fixture.store.snapshot().instances[0].origin == null);
@@ -2151,5 +2172,58 @@ test "creation discovery registers one atomic batch and preserves failure and ca
                 try std.testing.expectEqualStrings(json, saved);
             }
         }
+    }
+}
+
+test "pack publication runs without a page and retries only on request" {
+    const pack_install = @import("pack_install_controller.zig");
+    const archives = @import("../pack_install_fixture.zig");
+    const io = std.testing.io;
+    const Case = enum { accepted, retry, shutdown };
+    for ([_]Case{ .accepted, .retry, .shutdown }) |case| {
+        const fixture = try Fixture.init();
+        defer fixture.deinit();
+        try fixture.registerRuntime(17);
+        const index = try std.mem.replaceOwned(u8, fixture.a, archives.index, "1.21.1", fixture.row.minecraft_version);
+        defer fixture.a.free(index);
+        try archives.zip(fixture.tmp.dir, "pack.mrpack", &.{.{ .path = "modrinth.index.json", .bytes = index }});
+        const archive = try fixture.tmp.dir.realPathFileAlloc(io, "pack.mrpack", fixture.a);
+        defer fixture.a.free(archive);
+        const services = fixture.services();
+        var pack = try pack_install.Controller.init(fixture.a, io, &fixture.paths, .{ .creation_options = .{ .task_registry = &fixture.registry, .runner = .{ .context = fixture, .manifest = Fixture.catalogue, .fetcher = .{ .context = fixture, .fetch = Fixture.fetch }, .probe = Fixture.probe } } });
+        defer pack.deinit(services);
+        try pack.inspectLocal(archive);
+        pack.core.job.?.thread.?.join();
+        pack.core.job.?.thread = null;
+        pack.tick(services);
+        try pack.start(fixture.row, services);
+        try fixture.until(&pack.core.creation, .awaiting_publication);
+        try std.testing.expectError(error.NoPendingPublication, pack.retryPublication(services));
+
+        if (case == .shutdown) {
+            pack.cancel(services);
+            pack.tickWithMutations(services, false);
+            try std.testing.expectEqual(@as(usize, 0), fixture.store.snapshot().instances.len);
+            try fixture.tmp.dir.access(io, ".minecraft/versions/Display Name/.vela/pack-content.json", .{});
+            continue;
+        }
+        const receipt = ".minecraft/versions/Display Name/.vela/pack-content.json";
+        if (case == .retry) try fixture.tmp.dir.renamePreserve(receipt, fixture.tmp.dir, "held-receipt", io);
+        pack.tick(services);
+        if (case == .retry) {
+            try std.testing.expectEqual(error.FileNotFound, pack.snapshot().failure.?);
+            try fixture.tmp.dir.renamePreserve("held-receipt", fixture.tmp.dir, receipt, io);
+            pack.tick(services);
+            try std.testing.expectEqual(@as(usize, 0), fixture.store.snapshot().instances.len);
+            try std.testing.expect(pack.ownership().instances_publication);
+            try pack.retryPublication(services);
+        }
+        try fixture.until(&pack.core.creation, .complete);
+        pack.tick(services);
+        try std.testing.expectEqual(pack_install.Phase.complete, pack.snapshot().phase);
+        try std.testing.expectEqual(@as(usize, 1), fixture.store.snapshot().instances.len);
+        try std.testing.expectEqualStrings(fixture.row.id, fixture.store.snapshot().instances[0].id);
+        try std.testing.expect(fixture.store.snapshot().instances[0].origin != null);
+        try std.testing.expect(!fixture.leased and !fixture.registry.hasActive());
     }
 }

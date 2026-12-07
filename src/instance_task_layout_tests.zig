@@ -16,7 +16,6 @@ const Installer = struct {
     held: std.atomic.Value(bool) = .init(false),
     releases: usize = 0,
     succeed: bool = false,
-    delete_failure: ?anyerror = null,
     cancel_observed: std.atomic.Value(bool) = .init(false),
 
     fn acquire(raw: ?*anyopaque, _: []const u8) !void {
@@ -95,7 +94,6 @@ const Installer = struct {
         try recheck(raw, id);
         self.ready.store(true, .release);
         while (!self.finish.load(.acquire)) try io.sleep(.fromMilliseconds(1), .awake);
-        if (self.delete_failure) |err| return err;
     }
 
     fn waitReady(self: *Installer) !void {
@@ -195,6 +193,8 @@ const Frame = struct {
             win.render_target.rendering = previous_rendering;
             commands.deinit(win.arena());
         }
+        const owners: @import("application/creation_runtime.zig").Ownership = .{};
+        _ = owners.tickInstances(manager, store, true);
         // Root synchronization remains active even when instance-page rendering is absent.
         view.syncTaskSnapshot(ui, manager.snapshot());
         {
@@ -576,7 +576,7 @@ fn completed(installer: *Installer, registry: *tasks.Registry) !void {
     const task_id = Frame.manager.snapshot().task_id.?;
     installer.finish.store(true, .release);
     try join(Frame.manager);
-    // finish publishes at the end of one frame; the following frame paints complete.
+    // The next application tick publishes before the frame observes the result.
     _ = try dvui.testing.step(Frame.draw);
     try dvui.testing.settle(Frame.draw);
     try std.testing.expectEqual(manager_module.Phase.complete, Frame.manager.snapshot().phase);
@@ -709,7 +709,7 @@ fn deleteBodyReach(key: []const u8) !void {
     return error.DeleteTaskContentCannotScrollIntoView;
 }
 
-fn atDeleteSizes(comptime scenario: fn (*Installer, *tasks.Registry, *dvui.testing, std.Io.Dir) anyerror!void) !void {
+fn atDeleteSizes(comptime scenario: fn (*Installer, *tasks.Registry, *dvui.testing, std.Io.Dir) anyerror!void, worker_io: std.Io) !void {
     if (dvui.Backend.kind != .testing) return error.SkipZigTest;
     for ([_]dvui.Size{ .{ .w = 640, .h = 400 }, .{ .w = 1280, .h = 720 } }) |size| {
         var tmp = std.testing.tmpDir(.{});
@@ -726,7 +726,7 @@ fn atDeleteSizes(comptime scenario: fn (*Installer, *tasks.Registry, *dvui.testi
         var registry = tasks.Registry.init(a);
         defer registry.deinit();
         var worker: Installer = .{};
-        var manager = try manager_module.Manager.init(a, io, &paths, &registry, .{}, worker.lease());
+        var manager = try manager_module.Manager.init(a, worker_io, &paths, &registry, .{}, worker.lease());
         defer manager.deinit();
         // Always release the worker gate before Manager.deinit joins it, including failures.
         defer worker.finish.store(true, .release);
@@ -820,7 +820,6 @@ fn deleteRetry(worker: *Installer, registry: *tasks.Registry, _: *dvui.testing, 
     try std.testing.expect(Frame.ui.task.visible and Frame.manager.pending != null);
     try deleteBodyReach("instance-task-retry");
     _ = try Frame.nativeButton("instance-task-retry");
-    Frame.store.publication_uncertain = false;
     try Frame.click("instance-task-retry");
     try deleteBodyReach("instance-task-status");
     try deleteLayout(false, true);
@@ -838,7 +837,6 @@ fn deleteRetry(worker: *Installer, registry: *tasks.Registry, _: *dvui.testing, 
 }
 
 fn deleteFailed(worker: *Installer, _: *tasks.Registry, _: *dvui.testing, dir: std.Io.Dir) !void {
-    worker.delete_failure = error.PermanentDeletionIncomplete;
     worker.finish.store(true, .release);
     try join(Frame.manager);
     try dvui.testing.settle(Frame.draw);
@@ -852,8 +850,8 @@ fn deleteFailed(worker: *Installer, _: *tasks.Registry, _: *dvui.testing, dir: s
     try Frame.click("instance-task-close");
     try assertClosed();
     try std.testing.expectEqual(@as(usize, 1), Frame.store.snapshot().instances.len);
-    // This injected pre-mutation failure checks UI handling without erasing fixture data.
-    try dir.access(io, ".minecraft/versions/Task fixture/saves/World/level.dat", .{});
+    // The worker erased the save before its directory removal failed.
+    try std.testing.expectError(error.FileNotFound, dir.access(io, ".minecraft/versions/Task fixture/saves/World/level.dat", .{}));
 }
 
 fn deleteRecovery(worker: *Installer, _: *tasks.Registry, _: *dvui.testing, _: std.Io.Dir) !void {
@@ -877,17 +875,25 @@ fn deleteRecovery(worker: *Installer, _: *tasks.Registry, _: *dvui.testing, _: s
 }
 
 test "instance deletion compact task stays centered through resize ignores dragging and cancels a real worker" {
-    try atDeleteSizes(deleteCanceled);
+    try atDeleteSizes(deleteCanceled, io);
 }
 
 test "instance deletion compact task retains config failure and retries saving before manual close" {
-    try atDeleteSizes(deleteRetry);
+    try atDeleteSizes(deleteRetry, io);
 }
 
 test "instance deletion compact task preserves partial deletion failure and retained safety lease" {
-    try atDeleteSizes(deleteFailed);
+    const Fault = struct {
+        fn deleteDir(context: ?*anyopaque, dir: std.Io.Dir, path: []const u8) std.Io.Dir.DeleteDirError!void {
+            if (std.mem.eql(u8, path, "World")) return error.FileSystem;
+            return io.vtable.dirDeleteDir(context, dir, path);
+        }
+    };
+    var vtable = io.vtable.*;
+    vtable.dirDeleteDir = Fault.deleteDir;
+    try atDeleteSizes(deleteFailed, .{ .userdata = io.userdata, .vtable = &vtable });
 }
 
 test "instance deletion compact task keeps uncertain durability and recovery path reachable" {
-    try atDeleteSizes(deleteRecovery);
+    try atDeleteSizes(deleteRecovery, io);
 }

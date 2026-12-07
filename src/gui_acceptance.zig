@@ -592,8 +592,8 @@ const Fixture = struct {
         f.servers.tick();
         f.worlds.tick();
         f.accounts.tick(&f.configuration);
-        if (creation_owners.tickInstances(&f.instance_manager)) f.ticks.instances += 1;
-        f.creation_core.tick(f.creationServices());
+        if (creation_owners.tickInstances(&f.instance_manager, &f.configuration, true)) f.ticks.instances += 1;
+        f.creation_core.tickOrdinary(f.creationServices(), true);
         f.ticks.creation_core += 1;
         f.content.tick();
         f.mods.tick(&f.content);
@@ -2040,7 +2040,6 @@ fn testWaitFixture(f: *Fixture, wanted: FixtureWait) !void {
     const deadline = std.Io.Clock.awake.now(f.io).nanoseconds + 10 * std.time.ns_per_s;
     while (std.Io.Clock.awake.now(f.io).nanoseconds < deadline) {
         try f.tickServices();
-        if (f.creation_core.snapshot().phase == .awaiting_publication) try f.creation_core.publishOrdinary(f.creationServices(), true);
         const core = f.creation_core.snapshot();
         if (core.phase == .failed and wanted != .failed) return core.failure orelse error.FixtureCreationFailed;
         const done = switch (wanted) {

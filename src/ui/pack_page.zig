@@ -29,7 +29,6 @@ pub const Page = struct {
     pending_loader: usize = 0,
     pending_provider: usize = 0,
     pending_offset: u32 = 0,
-    publication_attempted: bool = false,
     download_connections: u16 = 8,
     download_budget: *@import("../core/downloader.zig").Budget,
     pub fn init(a: A, io: std.Io, paths: *const paths_mod.Paths, registry: *tasks.Registry, download_budget: *@import("../core/downloader.zig").Budget) !Page {
@@ -81,7 +80,6 @@ pub const Page = struct {
         self.inspection_policy = self.policy;
         self.opening = false;
         self.ui.task_visible = false;
-        self.publication_attempted = false;
     }
     fn readArchive(self: *Page, services: install.Services) !void {
         try self.resetInstaller(services);
@@ -252,12 +250,6 @@ pub const Page = struct {
             self.ui.pending = null;
             return;
         }
-        if (self.installer.snapshot().creation.phase == .awaiting_publication and !self.publication_attempted) {
-            self.publication_attempted = true;
-            self.installer.publish(services, true) catch |err| {
-                self.ui.failure = err;
-            };
-        }
         const intent = self.ui.pending orelse return;
         self.ui.pending = null;
         self.ui.failure = null;
@@ -342,7 +334,6 @@ pub const Page = struct {
                 const id = try std.fmt.allocPrint(self.allocator, "instance-{s}", .{std.fmt.bytesToHex(random, .lower)});
                 defer self.allocator.free(id);
                 try self.installer.start(.{ .id = id, .name = name, .minecraft_version = "", .java_path = null }, services);
-                self.publication_attempted = false;
                 self.ui.task_visible = true;
             },
             .cancel => self.installer.cancel(services),
@@ -350,11 +341,7 @@ pub const Page = struct {
                 self.ui.task_visible = false;
                 self.ui.route = self.ui.return_route;
             },
-            .retry_publication => {
-                if (services.store.publicationUncertain()) try services.store.reconcile();
-                try self.installer.publish(services, true);
-                self.publication_attempted = true;
-            },
+            .retry_publication => try self.installer.retryPublication(services),
             .view_instance => {
                 const row = self.installer.snapshot().creation.instance orelse return error.MissingCreatedInstance;
                 navigation.queue(.select, row.id);
@@ -421,7 +408,7 @@ pub const Page = struct {
         const total = if (details.stage == .downloading) details.total_bytes else details.total;
         const completed = if (details.stage == .downloading) details.received else details.completed;
         const fraction: ?f32 = if (total) |count| if (count > 0) @min(1, @as(f32, @floatFromInt(completed)) / @as(f32, @floatFromInt(count))) else null else null;
-        return .{ .busy = state.busy or self.browser.snapshot().busy, .curseforge_available = self.browser.snapshot().curseforge_available, .pack = pack, .manual = manual.items, .ready = state.phase == .ready and state.blocker == null, .failure = state.failure, .stage = stage, .details = details, .fraction = fraction, .publication_pending = phase == .awaiting_publication or phase == .awaiting_reconciliation, .task = if (!self.ui.task_visible) .none else switch (state.phase) {
+        return .{ .busy = state.busy or self.browser.snapshot().busy, .curseforge_available = self.browser.snapshot().curseforge_available, .pack = pack, .manual = manual.items, .ready = state.phase == .ready and state.blocker == null, .failure = state.failure, .stage = stage, .details = details, .fraction = fraction, .publication_pending = state.failure != null and (phase == .awaiting_publication or phase == .awaiting_reconciliation), .task = if (!self.ui.task_visible) .none else switch (state.phase) {
             .complete => .complete,
             .failed => .failed,
             .canceled => .canceled,

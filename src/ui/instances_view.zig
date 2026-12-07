@@ -153,7 +153,6 @@ pub const Ui = struct {
     task_can_cancel: bool = false,
     task_can_retry: bool = false,
     settings_failure_scroll_pending: bool = false,
-    publication_failed: bool = false,
     submitted: bool = false,
     /// The shared prerequisite owner supplies the popup until all stages JOIN.
     creation_active: bool = false,
@@ -288,7 +287,6 @@ fn saveInstalled(ui: *Ui, store: *config.Store, manager: anytype) !void {
     if (!std.mem.eql(u8, original.name, updated.name)) {
         try manager.startRenameWithOptions(original, updated);
         ui.submitted = true;
-        ui.publication_failed = false;
         return;
     }
     var refreshed = try Draft.fromInstance(ui.allocator, updated);
@@ -412,14 +410,10 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
         },
         .retry_publication => {
             const current = manager.snapshot();
-            if (current.phase != .awaiting_publication) return error.NoPendingPublication;
+            if (current.phase != .awaiting_publication or current.failure == null) return error.NoPendingPublication;
             if (ui.task.task_id == null or ui.task.task_id != current.task_id) return error.NoPendingPublication;
-            ui.publication_failed = true;
-            if (ui.task.operation == .renaming and store.publicationUncertain()) try store.reconcile();
+            if (store.publicationUncertain() and (current.operation == .renaming or current.operation == .deleting)) try store.reconcile();
             try manager.publish(store);
-            ui.publication_failed = false;
-            if (ui.submitted) ui.reset();
-            if (ui.navigation != null) try resumeNavigation(ui, store, manager);
         },
         .next_step => {
             if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
@@ -480,7 +474,6 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
                 else => return error.InvalidAction,
             }
             ui.submitted = true;
-            ui.publication_failed = false;
         },
         .confirm => {
             if (ui.submitted or manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
@@ -498,7 +491,6 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
                 else => return error.InvalidAction,
             }
             ui.submitted = true;
-            ui.publication_failed = false;
         },
     }
 }
@@ -535,14 +527,11 @@ pub fn finishWithManager(ui: *Ui, store: *config.Store, manager: anytype) void {
             ui.navigation_prompt = true;
         }
     }
-    if (snapshot.phase == .awaiting_publication and !ui.publication_failed) {
-        manager.publish(store) catch |err| {
-            ui.publication_failed = true;
-            ui.failure = err;
-            return;
-        };
+    if (snapshot.phase == .awaiting_publication) {
+        if (snapshot.failure) |err| ui.failure = err;
+    } else if (ui.submitted and snapshot.phase == .complete) {
         ui.failure = null;
-        if (ui.submitted) ui.reset();
+        ui.reset();
         if (ui.navigation != null) resumeNavigation(ui, store, manager) catch |err| {
             ui.failure = err;
             ui.navigation_prompt = true;
@@ -599,23 +588,25 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
                 ui.task.visible = false;
             },
             .retry_publication => {
-                if (current and snapshot.phase == .awaiting_publication) {
-                    ui.publication_failed = false;
-                } else {
+                if (!current or snapshot.phase != .awaiting_publication or snapshot.failure == null) {
                     ui.failure = error.NoPendingPublication;
+                    return;
                 }
+                if (store.publicationUncertain()) store.reconcile() catch |err| {
+                    ui.failure = err;
+                    return;
+                };
+                controller.publishOrdinary(services, allow_mutations) catch |err| {
+                    ui.failure = err;
+                    return;
+                };
+                ui.failure = null;
+                return;
             },
             else => {},
         }
     }
-    if (snapshot.phase == .awaiting_publication and !ui.publication_failed) {
-        controller.publishOrdinary(services, allow_mutations) catch |err| {
-            ui.failure = err;
-            ui.publication_failed = true;
-            return;
-        };
-        ui.failure = null;
-    }
+    if (snapshot.phase == .awaiting_publication) ui.failure = snapshot.failure;
     if (snapshot.phase == .complete) {
         ui.creation_active = false;
         ui.reset();
@@ -639,7 +630,6 @@ fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: a
     };
     ui.submitted = true;
     ui.creation_active = true;
-    ui.publication_failed = false;
     ui.failure = null;
 }
 
@@ -1387,8 +1377,7 @@ pub fn syncTaskSnapshot(ui: *Ui, snapshot: manager_module.Snapshot) void {
     };
     const current = ui.task.task_id != null and ui.task.task_id == snapshot.task_id;
     ui.task_can_cancel = current and snapshot.phase == .working;
-    ui.task_can_retry = current and snapshot.phase == .awaiting_publication and ui.publication_failed;
-    if (current and snapshot.phase == .awaiting_publication and ui.publication_failed) ui.task.failure = ui.failure;
+    ui.task_can_retry = current and snapshot.phase == .awaiting_publication and snapshot.failure != null;
     // Renaming stays in its form; task identity still guards publication retries.
     if (ui.task.operation == .renaming) ui.task.visible = false;
 }
@@ -1410,7 +1399,7 @@ fn taskStatus(ui: *const Ui) []const u8 {
     return switch (ui.task.phase) {
         .idle => "等待开始",
         .working => if (ui.task.operation == .deleting) "正在永久删除实例。" else "处理中",
-        .awaiting_publication => if (ui.task.operation == .deleting) (if (ui.publication_failed) "实例文件已删除，保存配置失败。" else "实例文件已删除，等待保存配置。") else if (ui.publication_failed) "文件操作已完成，保存配置失败。" else "文件操作已完成，等待保存配置。",
+        .awaiting_publication => if (ui.task.operation == .deleting) (if (ui.task.failure != null) "实例文件已删除，保存配置失败。" else "实例文件已删除，等待保存配置。") else if (ui.task.failure != null) "文件操作已完成，保存配置失败。" else "文件操作已完成，等待保存配置。",
         .failed => if (ui.task.admission_failure) "任务未能启动。" else "任务失败。",
         .canceled => "操作已取消。",
         .complete => switch (ui.task.operation) {

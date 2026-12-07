@@ -1,5 +1,4 @@
-//! UI-thread owner; workers own requests, filesystem results and cancellation.
-//! Publication belongs to the parent finish hook, after every widget is closed.
+//! Main-thread owner of publication. Workers own requests, filesystem results and cancellation.
 const std = @import("std");
 const config = @import("../core/config.zig");
 const instances = @import("../core/instances.zig");
@@ -472,11 +471,8 @@ pub const Manager = struct {
     pub fn finishShutdown(self: *Manager, store: *config.Store) void {
         if (self.active != null or self.shutdown_retained) return;
         const job = self.pending orelse return;
-        if (job.failure == null and job.operation != .creating) {
-            if (self.publish(store)) |_| return else |err| {
-                self.failure = err;
-            }
-        }
+        if (job.operation != .creating) self.publishIfReady(store);
+        if (self.pending == null) return;
         const failure: anyerror = if (self.failure) |err| err else if (job.failure) |err| err else error.ConfigurationNotPublished;
         self.finishTask(job, .{ .failed = failure });
         self.shutdown_retained = true;
@@ -760,6 +756,15 @@ pub const Manager = struct {
         const job = if (self.active) |j| (if (j.operation == .loading_loaders) j else self.loader_data) else self.loader_data;
         return .{ .phase = self.loader_phase, .base = if (job) |j| j.request.minecraft_version else null, .kind = if (job) |j| j.request.loader else .vanilla, .entries = if (self.loader_phase == .complete and job != null and job.?.catalogue != null) job.?.catalogue.?.entries else &.{}, .failure = self.loader_failure };
     }
+    /// The scheduler attempts each joined result once. A failed attempt stays
+    /// visible in the snapshot until an explicit retry or shutdown.
+    pub fn publishIfReady(self: *Manager, store: *config.Store) void {
+        if (self.phase != .awaiting_publication or self.failure != null or self.shutdown_retained) return;
+        self.publish(store) catch |err| {
+            std.log.warn("无法发布实例操作结果：{s}", .{@errorName(err)});
+        };
+    }
+
     /// No widget may retain Store strings when calling this function.
     /// An uncertain publication binds its pending job to this Store. Its address
     /// and root must remain stable, and it must outlive acknowledgment or teardown.

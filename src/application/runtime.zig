@@ -41,8 +41,8 @@ pub const Runtime = struct {
         self.servers.tick();
         self.worlds.tick();
         self.accounts.tick(self.store);
-        _ = owners.tickInstances(self.instances);
-        self.ordinary_creation.tickWithMutations(self.creationServices(), allow_mutations);
+        _ = owners.tickInstances(self.instances, self.store, allow_mutations);
+        self.ordinary_creation.tickOrdinary(self.creationServices(), allow_mutations);
         self.pack_creation.tickWithMutations(self.creationServices(), allow_mutations);
         self.content.tick();
         self.mods.tick(self.content);
@@ -82,24 +82,6 @@ pub const Runtime = struct {
         if (self.proxy_settings) |controller| {
             const phase = controller.snapshot().phase;
             if (phase == .testing or phase == .detecting) controller.cancel();
-        }
-    }
-
-    /// A confirmation blocks new UI intents, not completion of accepted work.
-    pub fn finishAccepted(self: Runtime) void {
-        const services = self.creationServices();
-        const ordinary = self.ordinary_creation.snapshot();
-        if (ordinary.phase == .awaiting_publication and ordinary.failure == null) {
-            self.ordinary_creation.publishOrdinary(services, true) catch {};
-        }
-        const pack = self.pack_creation.snapshot();
-        if (pack.creation.phase == .awaiting_publication and pack.failure == null) {
-            self.pack_creation.publish(services, true) catch {};
-        }
-        const owners = self.ordinary_creation.ownership().merge(self.pack_creation.ownership());
-        const instance = self.instances.snapshot();
-        if (!owners.instances_publication and instance.phase == .awaiting_publication and instance.failure == null) {
-            self.instances.publish(self.store) catch {};
         }
     }
 

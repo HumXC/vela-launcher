@@ -556,7 +556,8 @@ const editable: config.Instance = .{ .id = "stable-editable", .name = "Play", .m
 
 test "shutdown publishes a joined rename and terminates failed publication without replay" {
     try requireSyncFaults();
-    for ([_]bool{ false, true }) |fail_publication| {
+    const cases = enum { success, failure_on_shutdown, failure_before_shutdown };
+    for ([_]cases{ .success, .failure_on_shutdown, .failure_before_shutdown }) |scenario| {
         var env = try Environment.init();
         defer env.deinit();
         defer writableFixture(env.tmp.dir);
@@ -576,13 +577,21 @@ test "shutdown publishes a joined rename and terminates failed publication witho
         var fault: PublicationFaultIo = .{ .require_namespace = true };
         env.store.io = fault.start();
         defer fault.stop();
-        if (fail_publication) fault.fail_sync = 1;
+        if (scenario != .success) fault.fail_sync = 1;
+        if (scenario == .failure_before_shutdown) {
+            manager.publishIfReady(&env.store);
+            try std.testing.expectEqual(error.InputOutput, manager.snapshot().failure.?);
+            // Reconciliation would permit another write. Shutdown must retain the failure.
+            try env.store.reconcile();
+        }
+        const before_shutdown = fault.counts();
         manager.finishShutdown(&env.store);
         try std.testing.expect(!manager.isBusy() and !registry.hasActive());
         const writes = fault.writes;
         manager.finishShutdown(&env.store);
         try std.testing.expectEqual(writes, fault.writes);
-        if (fail_publication) {
+        if (scenario != .success) {
+            if (scenario == .failure_before_shutdown) try std.testing.expectEqualDeep(before_shutdown, fault.counts());
             try std.testing.expect(manager.pending != null);
             try std.testing.expectEqual(error.InputOutput, manager.snapshot().failure.?);
             try std.testing.expect(fixture.held.load(.acquire));
@@ -595,7 +604,7 @@ test "shutdown publishes a joined rename and terminates failed publication witho
     }
 }
 
-test "combined rename options publishes one complete config update after JOIN and retries as one result" {
+test "headless instance ticks publish a joined rename once and wait for explicit retry after failure" {
     try requireSyncFaults();
     for ([_]bool{ false, true }) |fail_first| {
         var env = try Environment.init();
@@ -630,9 +639,11 @@ test "combined rename options publishes one complete config update after JOIN an
         var fault: PublicationFaultIo = .{ .require_namespace = true };
         env.store.io = fault.start();
         defer fault.stop();
+        const owners: @import("application/creation_runtime.zig").Ownership = .{};
+        if (fail_first) fault.fail_sync = 1;
+        try std.testing.expect(owners.tickInstances(&manager, &env.store, true));
         if (fail_first) {
-            fault.fail_sync = 1;
-            try std.testing.expectError(error.InputOutput, manager.publish(&env.store));
+            try std.testing.expectEqual(error.InputOutput, manager.snapshot().failure.?);
             try std.testing.expect(module.sameInstance(editable, env.store.snapshot().instances[0]));
             try expectRetained(&manager, &fixture, &registry);
             try fault.expectPublicationProtected();
@@ -641,8 +652,14 @@ test "combined rename options publishes one complete config update after JOIN an
             try env.store.reconcile();
             try std.testing.expect(module.sameInstance(editable, env.store.snapshot().instances[0]));
             fault.reset();
+            for (0..4) |_| _ = owners.tickInstances(&manager, &env.store, true);
+            try std.testing.expectEqual(@as(usize, 0), fault.writes);
+            try std.testing.expect(manager.pending == job);
+            try manager.publish(&env.store);
         }
-        try manager.publish(&env.store);
+        const finished = fault.counts();
+        for (0..4) |_| _ = owners.tickInstances(&manager, &env.store, true);
+        try std.testing.expectEqualDeep(finished, fault.counts());
         try std.testing.expectEqual(module.Phase.complete, manager.snapshot().phase);
         try std.testing.expect(manager.pending == null and !registry.hasActive());
         try std.testing.expect(module.sameInstance(updated, env.store.snapshot().instances[0]));
@@ -2186,7 +2203,8 @@ test "permanent deletion detaches bound servers only after JOIN and preserves re
         try std.testing.expectEqual(@as(usize, 2), env.store.snapshot().instances.len);
         try std.testing.expectEqual(@as(usize, 3), env.store.snapshot().servers.len);
         try expectRetained(&manager, &fixture, &registry);
-        try manager.publish(&env.store);
+        const owners: @import("application/creation_runtime.zig").Ownership = .{};
+        try std.testing.expect(owners.tickInstances(&manager, &env.store, true));
         try expectDeletedConfiguration(&env.store);
         if (select_other) {
             try std.testing.expectEqualStrings(delete_other.id, env.store.snapshot().selected_instance.?);

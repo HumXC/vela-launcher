@@ -95,7 +95,10 @@ const FixtureManager = struct {
     }
     pub fn publish(self: *FixtureManager, store: *config.Store) !void {
         self.publishes += 1;
-        if (self.fail_publish) return error.DiskFailure;
+        if (self.fail_publish) {
+            self.failure = error.DiskFailure;
+            return error.DiskFailure;
+        }
         if (self.rename_pending) {
             for (@constCast(store.state.value.instances)) |*entry| if (std.mem.eql(u8, entry.id, string(&self.captured_id))) {
                 entry.name = try store.state.arena.allocator().dupe(u8, string(&self.captured_name));
@@ -108,6 +111,7 @@ const FixtureManager = struct {
             self.rename_pending = false;
         }
         self.phase = .complete;
+        self.failure = null;
     }
     pub fn loadLoaders(self: *FixtureManager, base: []const u8, kind: config.Loader) !void {
         self.loads += 1;
@@ -303,8 +307,10 @@ test "failed publication is latched until explicit retry without per frame disk 
     var ui = view.Ui.init(std.testing.allocator);
     defer ui.deinit();
     var manager: FixtureManager = .{ .phase = .awaiting_publication, .task_id = 39, .fail_publish = true };
+    try std.testing.expectError(error.DiskFailure, manager.publish(&store));
     var snapshot = taskSnapshot(39);
     snapshot.phase = .awaiting_publication;
+    snapshot.failure = manager.failure;
     view.syncTaskSnapshot(&ui, snapshot);
     ui.draft.id = try std.testing.allocator.dupe(u8, "stable-id");
     ui.mode = .create;
@@ -366,6 +372,7 @@ test "settings rename publication retry stays in form and retains exact task ide
     manager.task_id = 100;
     manager.phase = .awaiting_publication;
     manager.fail_publish = true;
+    try std.testing.expectError(error.DiskFailure, manager.publish(&store));
     view.syncTaskSnapshot(&ui, manager.snapshot());
     view.finishWithManager(&ui, &store, &manager);
     view.syncTaskSnapshot(&ui, manager.snapshot());
@@ -435,8 +442,10 @@ test "awaiting publication preserves the draft even when manager is not busy" {
     manager.phase = .awaiting_publication;
     manager.task_id = 40;
     manager.fail_publish = true;
+    try std.testing.expectError(error.DiskFailure, manager.publish(&store));
     var snapshot = taskSnapshot(40);
     snapshot.phase = .awaiting_publication;
+    snapshot.failure = manager.failure;
     view.syncTaskSnapshot(&ui, snapshot);
     try std.testing.expect(!manager.isBusy());
     ui.queue(.create, null);
@@ -445,7 +454,7 @@ test "awaiting publication preserves the draft even when manager is not busy" {
     try std.testing.expectEqualStrings("first", ui.draft.id.?);
     try std.testing.expectEqual(@as(anyerror, error.Busy), ui.failure.?);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expect(ui.publication_failed);
+    try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
     try std.testing.expectEqual(@as(usize, 1), manager.publishes);
     ui.queue(.edit, "second");
     view.finishWithManager(&ui, &store, &manager);
@@ -453,7 +462,7 @@ test "awaiting publication preserves the draft even when manager is not busy" {
     try std.testing.expectEqual(@as(usize, 1), manager.publishes);
     ui.queue(.retry_publication, null);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expect(ui.publication_failed);
+    try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
     try std.testing.expectEqual(@as(usize, 2), manager.publishes);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(@as(usize, 2), manager.publishes);
@@ -616,11 +625,14 @@ test "combined rename and options save navigates only after successful publicati
     manager.phase = .awaiting_publication;
     manager.task_id = 42;
     manager.fail_publish = true;
+    try std.testing.expectError(error.DiskFailure, manager.publish(&store));
     var snapshot = taskSnapshot(42);
     snapshot.phase = .awaiting_publication;
+    snapshot.failure = manager.failure;
     view.syncTaskSnapshot(&ui, snapshot);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expect(ui.publication_failed and ui.navigation != null);
+    try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
+    try std.testing.expect(ui.navigation != null);
     try std.testing.expectEqualStrings("Renamed first", string(&ui.draft.name));
     try std.testing.expectEqualStrings("/combined/java", string(&ui.draft.java_path));
     try std.testing.expectEqualStrings("2048", string(&ui.draft.min_memory));
@@ -878,6 +890,9 @@ test "installed footer Save combines name Java minimum maximum and debug and ret
     try std.testing.expectEqual(@as(usize, 1), manager.renames);
     manager.phase = .awaiting_publication;
     view.finishWithManager(&ui, &store, &manager);
+    try std.testing.expectEqual(@as(usize, 0), manager.publishes);
+    try manager.publish(&store);
+    view.finishWithManager(&ui, &store, &manager);
     const saved = store.snapshot().instances[0];
     try std.testing.expectEqualStrings("Saved together", saved.name);
     try std.testing.expectEqualStrings("/combined/java", saved.java_path.?);
@@ -1046,9 +1061,11 @@ test "publication failure waits in front until explicit retry and completion ack
     var ui = view.Ui.init(std.testing.allocator);
     defer ui.deinit();
     var manager: FixtureManager = .{ .phase = .awaiting_publication, .task_id = 41, .fail_publish = true };
+    try std.testing.expectError(error.DiskFailure, manager.publish(&store));
     view.finishWithManager(&ui, &store, &manager);
     var snapshot = taskSnapshot(41);
     snapshot.phase = .awaiting_publication;
+    snapshot.failure = manager.failure;
     view.syncTaskSnapshot(&ui, snapshot);
     try std.testing.expect(ui.task_can_retry);
     try std.testing.expectEqual(error.DiskFailure, ui.task.failure.?);
@@ -1062,8 +1079,9 @@ test "publication failure waits in front until explicit retry and completion ack
     ui.queue(.retry_publication, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(@as(usize, 2), manager.publishes);
-    try std.testing.expect(!ui.publication_failed);
+    try std.testing.expect(ui.failure == null);
     snapshot.phase = .complete;
+    snapshot.failure = null;
     view.syncTaskSnapshot(&ui, snapshot);
     try std.testing.expect(ui.task.visible and ui.task.failure == null and !ui.task_can_retry);
     ui.queue(.close_task, null);
@@ -1134,7 +1152,7 @@ test "queued cancel after worker completion keeps publication error and acknowle
     defer ui.deinit();
     var manager: FixtureManager = .{ .phase = .awaiting_publication, .task_id = 81, .fail_publish = true };
     view.syncTaskSnapshot(&ui, taskSnapshot(81));
-    ui.publication_failed = true;
+    manager.failure = error.DiskFailure;
     ui.failure = error.DiskFailure;
     ui.queue(.cancel, null);
     view.finishWithManager(&ui, &store, &manager);
@@ -1142,6 +1160,7 @@ test "queued cancel after worker completion keeps publication error and acknowle
     try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
     var snapshot = taskSnapshot(81);
     snapshot.phase = .awaiting_publication;
+    snapshot.failure = manager.failure;
     view.syncTaskSnapshot(&ui, snapshot);
     try std.testing.expect(ui.task_can_retry and ui.task.visible);
     try std.testing.expectEqual(error.DiskFailure, ui.task.failure.?);
@@ -1149,6 +1168,7 @@ test "queued cancel after worker completion keeps publication error and acknowle
     ui.queue(.cancel, null);
     view.finishWithManager(&ui, &store, &manager);
     snapshot.phase = .complete;
+    snapshot.failure = null;
     view.syncTaskSnapshot(&ui, snapshot);
     try std.testing.expect(ui.task.visible and manager.cancellations == 0);
 }
@@ -1194,7 +1214,8 @@ test "publication retry rejects stale task identity and finishes from a hidden s
     var manager: FixtureManager = .{ .phase = .awaiting_publication, .task_id = 92 };
     var snapshot = taskSnapshot(91);
     snapshot.phase = .awaiting_publication;
-    ui.publication_failed = true;
+    manager.failure = error.DiskFailure;
+    snapshot.failure = manager.failure;
     ui.failure = error.DiskFailure;
     view.syncTaskSnapshot(&ui, snapshot);
     ui.mode = .none;
@@ -1213,8 +1234,9 @@ test "publication retry rejects stale task identity and finishes from a hidden s
     ui.queue(.retry_publication, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(@as(usize, 1), manager.publishes);
-    try std.testing.expect(!ui.publication_failed);
+    try std.testing.expect(ui.failure == null);
     snapshot.phase = .complete;
+    snapshot.failure = null;
     view.syncTaskSnapshot(&ui, snapshot);
     try std.testing.expect(ui.task.visible);
     try std.testing.expectEqual(view.Mode.none, ui.mode);
@@ -1244,8 +1266,12 @@ const FixturePreflight = struct {
     pub fn publishOrdinary(self: *FixturePreflight, _: void, allowed: bool) !void {
         if (!allowed) return error.MutationsDisabled;
         self.publishes += 1;
-        if (self.fail_publish) return error.DiskFailure;
+        if (self.fail_publish) {
+            self.value.failure = error.DiskFailure;
+            return error.DiskFailure;
+        }
         self.value.phase = .complete;
+        self.value.failure = null;
     }
 };
 
@@ -1282,7 +1308,8 @@ test "ordinary preflight keeps one foreground identity through Java and artifact
     try std.testing.expectEqual(@as(u64, 4096), ui.task.details.received);
     controller.value.phase = .awaiting_publication;
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, true);
-    try std.testing.expectEqual(@as(usize, 1), controller.publishes);
+    try std.testing.expectEqual(@as(usize, 0), controller.publishes);
+    try controller.publishOrdinary({}, true);
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, true);
     try std.testing.expect(!ui.creation_active and !ui.submitted);
     try std.testing.expect(ui.task.visible and ui.task.phase == .complete);
@@ -1332,10 +1359,12 @@ test "ordinary publication waits for explicit matching retry and never publishes
     controller.value.phase = .awaiting_publication;
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, false);
     try std.testing.expectEqual(@as(usize, 0), controller.publishes);
+    try std.testing.expectError(error.DiskFailure, controller.publishOrdinary({}, true));
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, true);
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, true);
     try std.testing.expectEqual(@as(usize, 1), controller.publishes);
-    try std.testing.expect(ui.publication_failed and ui.task.visible and ui.task_can_retry);
+    try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
+    try std.testing.expect(ui.task.visible and ui.task_can_retry);
     controller.value.task_id = 103;
     ui.queue(.retry_publication, null);
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, true);
@@ -1345,7 +1374,7 @@ test "ordinary publication waits for explicit matching retry and never publishes
     ui.queue(.retry_publication, null);
     view.finishWithPreflight(&ui, &store, &manager, &controller, {}, true);
     try std.testing.expectEqual(@as(usize, 2), controller.publishes);
-    try std.testing.expect(!ui.publication_failed and ui.failure == null);
+    try std.testing.expect(ui.failure == null and controller.value.failure == null);
 }
 
 test "ordinary form failures stay local and admission failures keep original error" {

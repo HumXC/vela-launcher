@@ -44,9 +44,10 @@ pub const Ownership = struct {
         return true;
     }
 
-    pub fn tickInstances(self: Ownership, manager: anytype) bool {
+    pub fn tickInstances(self: Ownership, manager: anytype, store: anytype, allow_mutations: bool) bool {
         if (self.instances_publication) return false;
         manager.tick();
+        if (allow_mutations) manager.publishIfReady(store);
         return true;
     }
 };
@@ -55,6 +56,10 @@ test "creation ownership keeps draining work owned even when presentation is ter
     const held: Ownership = .{ .java_download = true, .instances_publication = true };
     const Counter = struct {
         count: usize = 0,
+        publications: usize = 0,
+        pub fn publishIfReady(self: *@This(), _: void) void {
+            self.publications += 1;
+        }
         pub fn tick(self: *@This()) void {
             self.count += 1;
         }
@@ -70,15 +75,18 @@ test "creation ownership keeps draining work owned even when presentation is ter
     var download: Download = .{};
     try std.testing.expect(held.tickJava(&java));
     try std.testing.expect(!held.tickJavaDownload(&download, &java));
-    try std.testing.expect(!held.tickInstances(&instances));
+    try std.testing.expect(!held.tickInstances(&instances, {}, true));
     const gates = held.gates(true);
     try std.testing.expect(gates.java and gates.instances and !gates.content);
     const released: Ownership = .{};
     try std.testing.expect(released.tickJavaDownload(&download, &java));
-    try std.testing.expect(released.tickInstances(&instances));
+    try std.testing.expect(released.tickInstances(&instances, {}, false));
+    try std.testing.expectEqual(@as(usize, 0), instances.publications);
+    try std.testing.expect(released.tickInstances(&instances, {}, true));
     try std.testing.expectEqual(@as(usize, 1), java.count);
     try std.testing.expectEqual(@as(usize, 1), download.count);
-    try std.testing.expectEqual(@as(usize, 1), instances.count);
+    try std.testing.expectEqual(@as(usize, 2), instances.count);
+    try std.testing.expectEqual(@as(usize, 1), instances.publications);
 }
 
 test "creation admission combines owners and shutdown without stopping generic cleanup" {

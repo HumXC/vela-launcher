@@ -243,6 +243,11 @@ pub const Controller = struct {
         if (core.started) {
             core.creation.tickWithMutations(services, allow_mutations);
             const state = core.creation.snapshot();
+            if (allow_mutations and state.phase == .awaiting_publication and state.failure == null and core.failure == null) {
+                core.creation.publishOrdinary(services, true) catch |err| {
+                    core.failure = err;
+                };
+            }
             core.phase = switch (state.phase) {
                 .complete => .complete,
                 .failed => .failed,
@@ -259,12 +264,15 @@ pub const Controller = struct {
             }
         }
     }
-    pub fn publish(self: *Controller, services: Services, allow_mutations: bool) !void {
-        if (!allow_mutations) return error.MutationsDisabled;
+    pub fn retryPublication(self: *Controller, services: Services) !void {
         const core = self.core;
         const state = core.creation.snapshot();
-        if (!core.started or (state.phase != .awaiting_publication and state.phase != .awaiting_reconciliation)) return error.NoPendingPublication;
-        core.creation.publishOrdinary(services, allow_mutations) catch |err| {
+        if (!core.started or core.failure == null or (state.phase != .awaiting_publication and state.phase != .awaiting_reconciliation)) return error.NoPendingPublication;
+        if (services.store.publicationUncertain()) services.store.reconcile() catch |err| {
+            core.failure = err;
+            return err;
+        };
+        core.creation.publishOrdinary(services, true) catch |err| {
             core.failure = err;
             return err;
         };
