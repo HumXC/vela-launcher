@@ -11,7 +11,7 @@ const Allocator = std.mem.Allocator;
 const Manager = accounts_manager.Manager;
 const R = dvui.Rect;
 
-const Action = enum { add, edit, save, close_editor, select, ask_delete, ask_sign_out, confirm, close_confirm, start, cancel, close_login, copy_code, open_verification, open_uri, retry_cleanup, retry_publication, recover_config, refresh };
+const Action = enum { add, edit, save, close_editor, select, ask_delete, ask_sign_out, confirm, close_confirm, start, cancel, close_login, copy_code, open_verification, open_uri, retry_cleanup, retry_publication, refresh };
 const Pending = struct {
     action: Action,
     id: ?[]u8 = null,
@@ -42,7 +42,6 @@ pub const Ui = struct {
     confirmation: ?Confirmation = null,
     login_open: bool = false,
     verification_open: bool = false,
-    config_recovery_required: bool = false,
     failure: ?anyerror = null,
     open_url: *const fn ([]const u8) bool = nativeOpenUrl,
 
@@ -142,7 +141,6 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
     const doc = store.snapshot();
     const snapshot = manager.snapshot();
     const controls_busy = !enabled or snapshot.busy or snapshot.publication_pending;
-    ui.config_recovery_required = false;
     {
         const header = components.toolbar(@src());
         defer header.deinit();
@@ -159,7 +157,6 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
         defer scroll.deinit();
         if (!ui.editor_open and !ui.login_open and ui.confirmation == null) {
             if (activeFailure(ui.failure, snapshot.failure)) |err| components.text(@src(), errorText(err), theme.colors.danger);
-            drawConfigRecovery(ui, controls_busy);
         }
         if (snapshot.busy) {
             components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
@@ -221,10 +218,6 @@ pub fn drawDialogs(ui: *Ui, doc: *const config.Document, snapshot: accounts_mana
     if (ui.login_open) drawLogin(ui, snapshot, now_ms);
 }
 
-fn drawConfigRecovery(ui: *Ui, busy: bool) void {
-    if (ui.config_recovery_required and components.button(@src(), "恢复账户配置", .{ .enabled = !busy, .tag = "account-recover-config" })) ui.queue(.recover_config, null, null);
-}
-
 fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.Snapshot) void {
     const busy = snapshot.busy or snapshot.publication_pending;
     const adding = ui.draft.id == null;
@@ -278,7 +271,6 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
         }
         if (!current) components.text(@src(), "所选账户已更改，请关闭后重新编辑", theme.colors.danger);
     } else components.text(@src(), "账户不存在，请关闭后重新选择", theme.colors.danger);
-    if (ui.confirmation == null) drawConfigRecovery(ui, busy);
     // Footer layout runs first; copy only after the field handles this frame’s events.
     if (save_clicked) ui.queue(.save, ui.draft.id, std.mem.sliceTo(&ui.draft.name, 0));
     if (displayed_failure) |err| {
@@ -305,7 +297,6 @@ fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
         if (value.kind == .microsoft) components.text(@src(), if (confirmation.sign_out) "退出将清除本机登录凭据，保留账户和当前选择。" else "删除将移除本机账户和登录凭据，并清空当前选择。", theme.colors.muted);
     } else components.text(@src(), "账户不存在", theme.colors.danger);
     if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
-    drawConfigRecovery(ui, busy);
 }
 fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
     const window = components.modal(@src(), if (ui.verification_open) "微软登录 · 等待授权" else "微软登录 · 验证码", if (ui.verification_open) theme.style.dialogs.device_wait_height else theme.style.dialogs.device_code_height);
@@ -337,7 +328,6 @@ fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
         }
     }
     if (snapshot.publication_pending and components.button(@src(), "重试保存账户", .{ .enabled = !snapshot.busy, .tag = "account-login-retry-save" })) ui.queue(.retry_publication, null, null);
-    drawConfigRecovery(ui, snapshot.busy or snapshot.publication_pending);
     if (activeFailure(ui.failure, snapshot.failure)) |err| components.text(@src(), errorText(err), theme.colors.danger);
     const unconfigured = if (ui.failure) |err| err == error.Unconfigured else false;
     if (!snapshot.busy and !snapshot.publication_pending and (snapshot.phase == .failed or snapshot.phase == .expired or snapshot.phase == .cancelled or unconfigured)) {
@@ -478,10 +468,6 @@ fn apply(ui: *Ui, store: *config.Store, manager: *Manager, pending: Pending) !vo
         },
         .retry_cleanup => try manager.retryCleanup(store),
         .retry_publication => try manager.retryPublication(store),
-        .recover_config => {
-            const snapshot = manager.snapshot();
-            if (snapshot.busy or snapshot.publication_pending) return error.Busy;
-        },
         .refresh => {
             if (!selected(store.snapshot(), pending.id.?)) return error.SelectionChanged;
             try manager.refreshSelected(store);

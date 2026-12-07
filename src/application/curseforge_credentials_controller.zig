@@ -17,7 +17,6 @@ pub const Snapshot = struct {
     publication_pending: bool,
     recovery_required: bool,
     committed: bool,
-    commit_uncertain: bool,
     cleanup_pending: bool,
     failure: ?anyerror,
     task_id: ?u64,
@@ -41,7 +40,6 @@ pub const Controller = struct {
     publication_pending: bool = false,
     recovery_required: bool = false,
     committed: bool = false,
-    commit_uncertain: bool = false,
     reconcile_required: bool = false,
     last_task_id: ?u64 = null,
     // Local thread-failure seam; jobs never borrow the movable GUI controller.
@@ -84,7 +82,7 @@ pub const Controller = struct {
 
     pub fn snapshot(self: *const Controller) Snapshot {
         // Never inspect the mutable core manager while its worker owns it.
-        return .{ .phase = self.phase, .busy = self.isBusy(), .worker_active = self.active != null, .publication_pending = self.publication_pending, .recovery_required = self.recovery_required, .committed = self.committed, .commit_uncertain = self.commit_uncertain, .cleanup_pending = self.committed and self.frozen, .failure = self.failure, .task_id = self.last_task_id };
+        return .{ .phase = self.phase, .busy = self.isBusy(), .worker_active = self.active != null, .publication_pending = self.publication_pending, .recovery_required = self.recovery_required, .committed = self.committed, .cleanup_pending = self.committed and self.frozen, .failure = self.failure, .task_id = self.last_task_id };
     }
 
     /// Consumes the caller's Secret on EVERY path, including Busy and preflight
@@ -94,7 +92,6 @@ pub const Controller = struct {
         try self.requireReady();
         self.beginCommand();
         const prior = core.prepareConfig(self.core_manager, store) catch |err| {
-            self.commit_uncertain = false;
             return self.enqueueFailure(err);
         };
         var random: [16]u8 = undefined;
@@ -113,7 +110,6 @@ pub const Controller = struct {
         try self.requireReady();
         self.beginCommand();
         const prior = core.prepareConfig(self.core_manager, store) catch |err| {
-            self.commit_uncertain = false;
             return self.enqueueFailure(err);
         };
         if (prior.active == null) return self.enqueueFailure(error.NoCredential);
@@ -131,17 +127,9 @@ pub const Controller = struct {
         self.reconcile_required = true;
         self.failure = null;
         const confirmed = core.reconcileConfig(store) catch |err| {
-            self.commit_uncertain = false;
             return self.enqueueFailure(err);
         };
         self.reconcile_required = false;
-        if (self.commit_uncertain) {
-            if (self.core_manager.pending()) |pending| {
-                const expected: ?credentials.Reference = if (pending.action == .set) pending.new_ref else null;
-                if (std.meta.eql(expected, confirmed.active)) self.committed = true;
-            }
-        }
-        self.commit_uncertain = false;
         const job = self.newJob(.recover, confirmed, .{ .enabled = false, .terms_approved = false }) catch |err| return self.enqueueFailure(err);
         errdefer job.destroy();
         self.launch(job, .recovering) catch |err| return self.enqueueFailure(err);
@@ -174,13 +162,11 @@ pub const Controller = struct {
                 }
                 self.phase = .publishing;
                 const publication = core.publish(self.core_manager, store, job.receipt.?, job.policy) catch |err| {
-                    self.commit_uncertain = false;
-                    self.finishJoined(job, err);
+                            self.finishJoined(job, err);
                     return;
                 };
                 self.committed = true;
-                self.commit_uncertain = false;
-                job.publication = publication;
+                    job.publication = publication;
                 job.action = .acknowledge;
                 core.validatePublication(self.core_manager, store, publication) catch |err| {
                     self.finishJoined(job, err);
@@ -206,7 +192,6 @@ pub const Controller = struct {
     fn beginCommand(self: *Controller) void {
         self.frozen = true;
         self.committed = false;
-        self.commit_uncertain = false;
         self.failure = null;
         self.last_task_id = null;
     }
@@ -253,7 +238,7 @@ pub const Controller = struct {
 
     fn refreshDebt(self: *Controller) void {
         self.publication_pending = self.core_manager.pending() != null;
-        self.recovery_required = self.core_manager.needsRecovery() or self.publication_pending or self.reconcile_required or self.commit_uncertain;
+        self.recovery_required = self.core_manager.needsRecovery() or self.publication_pending or self.reconcile_required;
         self.frozen = self.recovery_required;
     }
 

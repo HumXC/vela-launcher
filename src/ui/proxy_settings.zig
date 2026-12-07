@@ -80,10 +80,9 @@ pub const Draft = struct {
         try proxy.validate(next);
         return next;
     }
-    pub fn preflight(self: *const Draft, active: ?*controller.Controller, settings: config.Settings, uncertain: bool) !void {
+    pub fn preflight(self: *const Draft, active: ?*controller.Controller, settings: config.Settings) !void {
         if (!self.needsSave()) return;
         if (active) |worker| if (worker.isBusy()) return error.Busy;
-        if (uncertain) return error.ConfigPublicationUncertain;
         if (settings.proxy_pending_credential_ref != null) return error.RecoveryRequired;
         const next = try self.value(settings.proxy);
         if (self.mode != .manual) return;
@@ -97,7 +96,7 @@ pub const Draft = struct {
     pub fn save(self: *Draft, active: ?*controller.Controller, store: *config.Store) !void {
         if (!self.needsSave()) return;
         if (self.mode != .manual) return self.autosave(active, store);
-        try self.preflight(active, store.snapshot().settings, false);
+        try self.preflight(active, store.snapshot().settings);
         const next = try self.value(store.snapshot().settings.proxy);
         try self.submit(active, store, next, try self.password.borrow(), self.remove_password);
         if (self.submitted_revision != null) self.submitted_secret = self.secretPending();
@@ -219,7 +218,7 @@ pub const Draft = struct {
     }
 };
 
-pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Settings, uncertain: bool) void {
+pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Settings) void {
     draft.sync(active);
     draft.frame_time_ns = dvui.currentWindow().frame_time_ns;
     const prior_focus = draft.edit_focus;
@@ -299,7 +298,7 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
         if (draft.mode == .system and components.button(@src(), "重新检测", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .detect;
         if (busy and components.button(@src(), "取消代理操作", .{ .expand = true })) draft.command = .cancel;
     }
-    if (settings.proxy_pending_credential_ref != null or uncertain) {
+    if (settings.proxy_pending_credential_ref != null) {
         components.text(@src(), "凭据更新尚待确认；恢复会保留当前密码并清理未使用的凭据。", theme.colors.danger);
         if (components.button(@src(), "恢复代理凭据状态", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .recover;
     }
@@ -333,7 +332,7 @@ pub fn failureText(failure: anyerror) []const u8 {
         error.ProxyCredentialsNeedUpdate => "代理端点或用户名已更改；请重新输入并更新密码，或勾选移除已存密码后点击更新密码。",
         error.InvalidProxyPassword => "密码无效或超过 512 字节，请重新输入。",
         error.Busy => "代理操作进行中，请稍候或取消。",
-        error.RecoveryRequired, error.ConfigPublicationUncertain => "请先恢复代理凭据状态，再保存设置。",
+        error.RecoveryRequired => "请先恢复代理凭据状态，再保存设置。",
         error.Unavailable, error.ProxyControllerUnavailable => "系统凭据库或代理服务不可用，密码未保存。",
         error.Denied => "系统凭据库拒绝访问，密码未保存。",
         error.NotFound => "已保存的代理密码不存在，请重新输入。",
@@ -648,7 +647,7 @@ test "proxy mode autosave ignores hidden invalid fields and preserves manual dra
         draft.mode = mode;
         draft.edited();
         draft.flush();
-        try draft.preflight(null, store.snapshot().settings, false);
+        try draft.preflight(null, store.snapshot().settings);
         draft.finish(null, &store);
         try std.testing.expectEqual(mode, store.snapshot().settings.proxy.mode);
         try std.testing.expectEqual(@as(u16, 7890), store.snapshot().settings.proxy.port);
@@ -681,5 +680,5 @@ test "proxy autosave without controller cannot rebind a saved secret" {
     draft.finish(null, &store);
     try std.testing.expectEqual(error.ProxyCredentialsNeedUpdate, draft.failure.?);
     try std.testing.expectEqualStrings("127.0.0.1", store.snapshot().settings.proxy.host);
-    try std.testing.expectError(error.ProxyCredentialsNeedUpdate, draft.preflight(null, store.snapshot().settings, false));
+    try std.testing.expectError(error.ProxyCredentialsNeedUpdate, draft.preflight(null, store.snapshot().settings));
 }

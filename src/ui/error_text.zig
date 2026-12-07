@@ -7,7 +7,6 @@ pub fn common(err: anyerror) ?[]const u8 {
         error.Cancelled, error.Canceled => "操作已取消。",
         error.OutOfMemory => "内存不足，操作未完成。",
         error.Busy => "当前正在处理其他操作，请稍后重试。",
-        error.ConfigPublicationUncertain => "配置保存状态不确定，请先恢复配置后再试。",
         error.FilePickerUnavailable => "文件选择器暂不可用。",
         error.ProviderDisabled => "CurseForge 尚未配置，请在设置中配置后使用。",
         error.TimedOut, error.Timeout, error.DeadlineExceeded, error.RequestTimeout => "连接或传输等待超时，请检查网络后重试。",

@@ -670,7 +670,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         .versions => drawGameSelection(model, launcher.snapshot(), pending, services),
         .more => switch (model.category) {
             .settings => if (services.cf_credentials) |controller|
-                try settings_view.drawWithCredentials(services.settings, controller, services.configuration.snapshot().settings, gates.content or if (services.content) |content_service| content_service.isBusy() else false, false)
+                try settings_view.drawWithCredentials(services.settings, controller, services.configuration.snapshot().settings, gates.content or if (services.content) |content_service| content_service.isBusy() else false)
             else if (services.cf_credentials_failure) |failure|
                 try settings_view.drawUnavailable(services.settings, services.configuration.snapshot().settings, failure)
             else

@@ -37,16 +37,8 @@ pub fn build(b: *std.Build) void {
     @import("build-support/sdl_software.zig").apply(b, dvui);
     @import("build-support/webp.zig").link(b, target, optimize, dvui);
     const core = dependencies.Core.init(b, target, optimize);
-    const server_probe = b.addExecutable(.{ .name = "vela-server-probe", .root_module = core.createModule(b.path("src/server_probe.zig")) });
-    const server_probe_run = b.addRunArtifact(server_probe);
-    server_probe_run.addPassthruArgs();
-    b.step("probe-server", "Query explicit Java server host/port pairs without reading configuration").dependOn(&server_probe_run.step);
     const cache_hash_tests = b.addTest(.{ .root_module = core.cache_hash });
     b.step("test-cache-hash", "Test optimized digest kernels against standard SHA").dependOn(&b.addRunArtifact(cache_hash_tests).step);
-    const cache_benchmark = b.addExecutable(.{ .name = "vela-cache-benchmark", .root_module = core.createModule(b.path("src/cache_benchmark.zig")) });
-    const cache_benchmark_run = b.addRunArtifact(cache_benchmark);
-    cache_benchmark_run.addArg(b.option([]const u8, "cache-bench-dir", "Fresh temporary directory for cache benchmark") orelse "/tmp/vela-cache-benchmark");
-    b.step("bench-cache", "Benchmark local cache hashing and verified copying").dependOn(&cache_benchmark_run.step);
     const curl_dep = core.curl_dep;
     const nbt_dep = core.nbt_dep;
     const nbt_module = nbt_dep.module("nbt");

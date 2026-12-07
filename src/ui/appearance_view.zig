@@ -434,7 +434,6 @@ fn drawFailure(err: anyerror) void {
         error.BackgroundImageTooLarge, error.StreamTooLong => "图片过大：请使用不超过 32 MiB、2400 万像素、单边 8192 像素的图片",
         error.InvalidBackgroundImage, error.UnsupportedBackgroundFormat => "无法读取图片，请选择有效的 PNG、JPEG 或 WebP 文件",
         error.FileNotFound => "图片文件不存在，请重新选择",
-        error.ConfigPublicationUncertain => "请先重新加载已保存配置",
         error.AccessDenied => "无法保存，请检查启动器目录的写入权限",
         error.NoSpaceLeft, error.DiskQuota => "磁盘空间不足，草稿已保留",
         error.ShutdownInProgress => "正在关闭启动器，暂时不能保存主题",

@@ -90,7 +90,7 @@ pub const Ui = struct {
         if (self.key_discard_queued) self.clearKey();
     }
 
-    pub fn requestKey(self: *Ui, command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool, store_uncertain: bool) !void {
+    pub fn requestKey(self: *Ui, command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool) !void {
         self.saved = false;
         errdefer self.clearKey();
         var owned: ?credentials.Secret = null;
@@ -102,7 +102,7 @@ pub const Ui = struct {
         }
         self.key_editor.reset();
         if (self.key_pending != null) return error.Busy;
-        try requireKeyCommand(command, snapshot, content_busy, store_uncertain);
+        try requireKeyCommand(command, snapshot, content_busy);
         if (command == .remove_key and !self.confirm_remove) return error.ConfirmationRequired;
         self.key_pending = .{ .command = command, .policy = .{ .enabled = command == .save_key and self.curseforge_enabled, .terms_approved = self.curseforge_terms_approved }, .secret = owned };
         owned = null;
@@ -157,31 +157,30 @@ fn failureText(failure: anyerror) []const u8 {
     };
 }
 
-fn requireKeyCommand(command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool, store_uncertain: bool) !void {
+fn requireKeyCommand(command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool) !void {
     if (content_busy or snapshot.worker_active) return error.Busy;
     // A joined recovery job may start while a retained publication freezes the lease.
     if (command == .recover_key) {
-        if (!snapshot.recovery_required and !snapshot.cleanup_pending and !snapshot.commit_uncertain and !snapshot.publication_pending and !store_uncertain) return error.NoRecoveryRequired;
+        if (!snapshot.recovery_required and !snapshot.cleanup_pending and !snapshot.publication_pending) return error.NoRecoveryRequired;
         return;
     }
     if (snapshot.publication_pending) return error.Busy;
-    if (store_uncertain or snapshot.commit_uncertain) return error.PublicationUncertain;
     if (snapshot.recovery_required or snapshot.cleanup_pending) return error.RecoveryRequired;
     if (snapshot.busy) return error.Busy;
 }
 
-fn keyAllowed(command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool, store_uncertain: bool) bool {
-    requireKeyCommand(command, snapshot, content_busy, store_uncertain) catch return false;
+fn keyAllowed(command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool) bool {
+    requireKeyCommand(command, snapshot, content_busy) catch return false;
     return true;
 }
 
-fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: config.Settings, content_busy: bool, store_uncertain: bool) void {
+fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: config.Settings, content_busy: bool) void {
     const configured = settings.curseforge_credential_ref != null;
     if (!configured) ui.confirm_remove = false;
     const editor = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0) });
     defer editor.deinit();
     components.fieldLabel(@src(), "CurseForge API 密钥");
-    const action = components.formActions(@src(), .{ .save_label = "保存密钥", .save_enabled = ui.key_pending == null and keyAllowed(.save_key, snapshot, content_busy, store_uncertain) and ui.key_editor.readyForSave() });
+    const action = components.formActions(@src(), .{ .save_label = "保存密钥", .save_enabled = ui.key_pending == null and keyAllowed(.save_key, snapshot, content_busy) and ui.key_editor.readyForSave() });
     if (action == .cancel) ui.key_discard_queued = true;
     components.text(@src(), if (configured) "已配置" else "未配置", theme.colors.muted);
     const result = result: {
@@ -190,16 +189,16 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
         const drawn = ui.key_editor.draw(@src(), components.entryOptions("CurseForge API 密钥", .{ .gap_after = 0 }));
         if (drawn.edited) ui.key_failure = null;
         if (drawn.cancel) ui.key_discard_queued = true;
-        if (!ui.key_discard_queued and (action == .save or drawn.submit)) ui.requestKey(.save_key, snapshot, content_busy, store_uncertain) catch |err| {
+        if (!ui.key_discard_queued and (action == .save or drawn.submit)) ui.requestKey(.save_key, snapshot, content_busy) catch |err| {
             ui.key_failure = err;
         };
         _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.row_gap) });
-        const remove_allowed = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy, store_uncertain);
+        const remove_allowed = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy);
         if (components.iconButton(@src(), "移除 API 密钥", dvui.entypo.trash, .{ .enabled = remove_allowed })) {
             ui.clearKey();
             ui.confirm_remove = true;
         }
-        if (components.iconButton(@src(), "恢复凭据状态", dvui.entypo.cw, .{ .enabled = ui.key_pending == null and keyAllowed(.recover_key, snapshot, content_busy, store_uncertain) })) ui.requestKey(.recover_key, snapshot, content_busy, store_uncertain) catch |err| {
+        if (components.iconButton(@src(), "恢复凭据状态", dvui.entypo.cw, .{ .enabled = ui.key_pending == null and keyAllowed(.recover_key, snapshot, content_busy) })) ui.requestKey(.recover_key, snapshot, content_busy) catch |err| {
             ui.key_failure = err;
         };
         break :result drawn;
@@ -211,17 +210,15 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
     }
     if (ui.confirm_remove) {
         components.text(@src(), "确认移除 CurseForge API 密钥？", theme.colors.danger);
-        switch (components.formActions(@src(), .{ .save_label = "确认移除 API 密钥", .cancel_label = "取消移除", .save_enabled = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy, store_uncertain) })) {
-            .save => ui.requestKey(.remove_key, snapshot, content_busy, store_uncertain) catch |err| {
+        switch (components.formActions(@src(), .{ .save_label = "确认移除 API 密钥", .cancel_label = "取消移除", .save_enabled = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy) })) {
+            .save => ui.requestKey(.remove_key, snapshot, content_busy) catch |err| {
                 ui.key_failure = err;
             },
             .cancel => ui.clearKey(),
             .none => {},
         }
     }
-    if (store_uncertain or snapshot.commit_uncertain) {
-        components.text(@src(), "配置持久化状态待确认", theme.colors.danger);
-    } else if (snapshot.cleanup_pending) {
+    if (snapshot.cleanup_pending) {
         components.text(@src(), "凭据变更已保存，清理尚未完成", theme.colors.danger);
     } else if (snapshot.recovery_required) {
         components.text(@src(), "凭据状态需要恢复", theme.colors.danger);
@@ -242,21 +239,21 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
 
 /// Draw queues commands; call finish only after all parent/page widgets close.
 pub fn draw(ui: *Ui) !void {
-    try drawPage(ui, null, .{}, false, false, null);
+    try drawPage(ui, null, .{}, false, null);
 }
 
-pub fn drawWithCredentials(ui: *Ui, controller: *credential_controller.Controller, settings: config.Settings, content_busy: bool, store_uncertain: bool) !void {
-    try drawPage(ui, controller, settings, content_busy, store_uncertain, null);
+pub fn drawWithCredentials(ui: *Ui, controller: *credential_controller.Controller, settings: config.Settings, content_busy: bool) !void {
+    try drawPage(ui, controller, settings, content_busy, null);
 }
 
 pub fn drawUnavailable(ui: *Ui, settings: config.Settings, failure: anyerror) !void {
     ui.clearKey();
     ui.curseforge_enabled = settings.curseforge_enabled;
     ui.curseforge_terms_approved = settings.curseforge_terms_approved;
-    try drawPage(ui, null, settings, false, false, failure);
+    try drawPage(ui, null, settings, false, failure);
 }
 
-fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: config.Settings, content_busy: bool, store_uncertain: bool, credential_failure: ?anyerror) !void {
+fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: config.Settings, content_busy: bool, credential_failure: ?anyerror) !void {
     const page = dvui.box(@src(), .{}, .{ .expand = .both, .padding = R.all(0), .margin = R.all(0) });
     defer page.deinit();
     components.title(@src(), "设置");
@@ -336,7 +333,7 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             const policy_enabled = credential_failure == null and (if (controller) |active| !active.lease() and !content_busy else true);
             if (components.toggle(@src(), &ui.curseforge_enabled, "CurseForge", policy_enabled)) ui.edited(.cf_enabled, false);
             if (components.checkbox(@src(), &ui.curseforge_terms_approved, "已确认 CurseForge 接入条款", policy_enabled)) ui.edited(.cf_terms, false);
-            if (controller) |active| drawCredentials(ui, active.snapshot(), settings, content_busy, store_uncertain);
+            if (controller) |active| drawCredentials(ui, active.snapshot(), settings, content_busy);
             if (credential_failure) |err| {
                 components.fieldLabel(@src(), "CurseForge API 密钥");
                 var buffer: [256]u8 = undefined;
@@ -344,7 +341,7 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
                 components.text(@src(), message, theme.colors.danger);
             }
         }
-        proxy_ui.draw(&ui.proxy, ui.proxy_controller, settings, store_uncertain);
+        proxy_ui.draw(&ui.proxy, ui.proxy_controller, settings);
         const status = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .height(104), .max_size_content = .height(104) });
         defer status.deinit();
         const message = if (ui.failure) |err| try std.fmt.allocPrint(dvui.currentWindow().arena(), "设置未保存（{s}），请重试", .{@errorName(err)}) else if (ui.dirty()) "部分修改尚未保存，请检查输入或等待当前操作完成" else "有效修改将自动保存";
@@ -371,7 +368,7 @@ pub fn finishWithCredentials(ui: *Ui, store: *config.Store, controller: *credent
     ui.key_editor.reset();
     ui.confirm_remove = false;
     defer request.deinit();
-    requireKeyCommand(request.command, controller.snapshot(), content_busy, false) catch |err| {
+    requireKeyCommand(request.command, controller.snapshot(), content_busy) catch |err| {
         ui.key_failure = err;
         return;
     };
@@ -732,7 +729,7 @@ const SettingsSyncFault = struct {
 };
 
 fn keyTestSnapshot() credential_controller.Snapshot {
-    return .{ .phase = .idle, .busy = false, .worker_active = false, .publication_pending = false, .recovery_required = false, .committed = false, .commit_uncertain = false, .cleanup_pending = false, .failure = null, .task_id = null };
+    return .{ .phase = .idle, .busy = false, .worker_active = false, .publication_pending = false, .recovery_required = false, .committed = false, .cleanup_pending = false, .failure = null, .task_id = null };
 }
 
 fn setTestKey(ui: *Ui, value: []const u8) void {
@@ -784,15 +781,15 @@ test "settings rejected draft cannot enqueue retained key bytes and rejection wi
         ui.key_editor.status = status;
         probe.fail = true;
         try std.testing.expect(!ui.key_editor.readyForSave());
-        try std.testing.expectError(error.InvalidKey, ui.requestKey(.save_key, keyTestSnapshot(), false, false));
+        try std.testing.expectError(error.InvalidKey, ui.requestKey(.save_key, keyTestSnapshot(), false));
         try std.testing.expect(ui.key_pending == null);
         try expectKeyCleared(&ui);
     }
-    try std.testing.expectError(error.InvalidKey, ui.requestKey(.save_key, keyTestSnapshot(), false, false));
+    try std.testing.expectError(error.InvalidKey, ui.requestKey(.save_key, keyTestSnapshot(), false));
     try std.testing.expect(ui.key_pending == null);
     probe.fail = false;
     setTestKey(&ui, "FreshCanary!");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     try expectKeyCleared(&ui);
     try std.testing.expectEqualStrings("FreshCanary!", ui.key_pending.?.secret.?.bytes);
     ui.clearKey();
@@ -807,7 +804,7 @@ test "settings credential editor never preloads and queued save owns only a copi
     try std.testing.expect(ui.key_editor.address == null and ui.key_pending == null);
     const address = @intFromPtr(&ui.key_editor);
     setTestKey(&ui, "fixture-key");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     try expectKeyCleared(&ui);
     try std.testing.expectEqual(address, ui.key_editor.address.?);
     try std.testing.expectEqualStrings("fixture-key", ui.key_pending.?.secret.?.bytes);
@@ -823,7 +820,7 @@ test "settings clear and deinit wipe all inline bytes and pending secret before 
     var probe: KeyWipeAllocator = .{ .backing = std.testing.allocator };
     var ui = try Ui.init(probe.allocator(), .{ .microsoft_client_id = "" });
     setTestKey(&ui, "fixture-key");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     @memset(&ui.key_editor.bytes, 0xa5);
     ui.clearKey();
     try expectKeyCleared(&ui);
@@ -831,7 +828,7 @@ test "settings clear and deinit wipe all inline bytes and pending secret before 
     try std.testing.expectEqual(@as(usize, 1), probe.frees);
     try std.testing.expect(probe.all_zero);
     setTestKey(&ui, "second-fixture");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     ui.deinit();
     try expectKeyCleared(&ui);
     try std.testing.expect(ui.key_pending == null);
@@ -847,23 +844,20 @@ test "settings key enqueue failures wipe borrowed input owned copy and tails" {
     var busy = keyTestSnapshot();
     busy.busy = true;
     setTestKey(&ui, "fixture-key");
-    try std.testing.expectError(error.Busy, ui.requestKey(.save_key, busy, false, false));
+    try std.testing.expectError(error.Busy, ui.requestKey(.save_key, busy, false));
     try expectKeyCleared(&ui);
     try std.testing.expect(ui.key_pending == null and probe.all_zero);
     try std.testing.expectEqual(@as(usize, 1), probe.frees);
     try std.testing.expectEqual(address, ui.key_editor.address.?);
     setTestKey(&ui, "fixture-key");
     probe.fail = true;
-    try std.testing.expectError(error.OutOfMemory, ui.requestKey(.save_key, keyTestSnapshot(), false, false));
+    try std.testing.expectError(error.OutOfMemory, ui.requestKey(.save_key, keyTestSnapshot(), false));
     try expectKeyCleared(&ui);
     try std.testing.expect(ui.key_pending == null);
     probe.fail = false;
     setTestKey(&ui, "fixture-key");
     ui.key_editor.bytes[0] = 0x7f;
-    try std.testing.expectError(error.InvalidKey, ui.requestKey(.save_key, keyTestSnapshot(), false, false));
-    try expectKeyCleared(&ui);
-    setTestKey(&ui, "fixture-key");
-    try std.testing.expectError(error.PublicationUncertain, ui.requestKey(.save_key, keyTestSnapshot(), false, true));
+    try std.testing.expectError(error.InvalidKey, ui.requestKey(.save_key, keyTestSnapshot(), false));
     try expectKeyCleared(&ui);
     try std.testing.expect(ui.key_pending == null and probe.all_zero);
 }
@@ -872,27 +866,27 @@ test "settings credential remove requires confirmation and recovery is explicit 
     var ui = try Ui.init(std.testing.allocator, .{ .microsoft_client_id = "", .curseforge_enabled = true, .curseforge_terms_approved = true });
     defer ui.deinit();
     setTestKey(&ui, "fixture-key");
-    try std.testing.expectError(error.ConfirmationRequired, ui.requestKey(.remove_key, keyTestSnapshot(), false, false));
+    try std.testing.expectError(error.ConfirmationRequired, ui.requestKey(.remove_key, keyTestSnapshot(), false));
     try expectKeyCleared(&ui);
     ui.confirm_remove = true;
-    try ui.requestKey(.remove_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.remove_key, keyTestSnapshot(), false);
     try std.testing.expect(!ui.key_pending.?.policy.enabled and ui.key_pending.?.policy.terms_approved);
     try std.testing.expect(ui.key_pending.?.secret == null and !ui.dirty());
     ui.clearKey();
-    try std.testing.expectError(error.NoRecoveryRequired, ui.requestKey(.recover_key, keyTestSnapshot(), false, false));
+    try std.testing.expectError(error.NoRecoveryRequired, ui.requestKey(.recover_key, keyTestSnapshot(), false));
     var recovery = keyTestSnapshot();
     recovery.busy = true;
     recovery.recovery_required = true;
     recovery.worker_active = true;
-    try std.testing.expectError(error.Busy, ui.requestKey(.recover_key, recovery, false, false));
+    try std.testing.expectError(error.Busy, ui.requestKey(.recover_key, recovery, false));
     try std.testing.expect(ui.key_pending == null);
     recovery.worker_active = false;
     recovery.publication_pending = true;
-    try ui.requestKey(.recover_key, recovery, false, false);
+    try ui.requestKey(.recover_key, recovery, false);
     try std.testing.expectEqual(KeyCommand.recover_key, ui.key_pending.?.command);
     try std.testing.expect(ui.key_pending.?.secret == null);
     ui.clearKey();
-    try std.testing.expectError(error.Busy, ui.requestKey(.recover_key, recovery, true, false));
+    try std.testing.expectError(error.Busy, ui.requestKey(.recover_key, recovery, true));
 }
 
 test "key form Cancel defers wiping and preserves unrelated settings draft" {
@@ -900,7 +894,7 @@ test "key form Cancel defers wiping and preserves unrelated settings draft" {
     defer ui.deinit();
     setNumber(&ui.memory_buffer, "8192");
     setTestKey(&ui, "fixture-key");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     setTestKey(&ui, "uncommitted-key");
     ui.key_failure = error.InvalidKey;
     ui.key_discard_queued = true;
@@ -936,7 +930,7 @@ test "settings leased policy save preserves latest CF bits and reference while u
     try std.testing.expect(store.snapshot().settings.curseforge_enabled and store.snapshot().settings.curseforge_terms_approved);
     try std.testing.expectEqualStrings("0123456789abcdef0123456789abcdef", store.snapshot().settings.curseforge_credential_ref.?);
     setTestKey(&ui, "fixture-key");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     finish(&ui, &store);
     try expectKeyCleared(&ui);
     try std.testing.expect(ui.key_pending == null);
@@ -960,7 +954,7 @@ test "settings unavailable credentials clears secrets preserves latest policy an
     latest.settings.curseforge_credential_ref = "0123456789abcdef0123456789abcdef";
     try store.update(latest);
     setTestKey(&ui, "fixture-key");
-    try ui.requestKey(.save_key, keyTestSnapshot(), false, false);
+    try ui.requestKey(.save_key, keyTestSnapshot(), false);
     setNumber(&ui.memory_buffer, "4096");
     ui.edited(.memory, false);
     finishUnavailable(&ui, &store);
@@ -1018,7 +1012,7 @@ test "settings public key recovery accepts joined controller publication debt an
     try std.testing.expect(snapshot.busy and snapshot.publication_pending and !snapshot.worker_active);
     var ui = try Ui.init(a, store.snapshot().settings);
     defer ui.deinit();
-    try ui.requestKey(.recover_key, snapshot, false, false);
+    try ui.requestKey(.recover_key, snapshot, false);
     try std.testing.expectEqual(KeyCommand.recover_key, ui.key_pending.?.command);
     ui.clearKey();
     var latest = store.snapshot().*;
@@ -1054,7 +1048,7 @@ test "settings public credential finish rechecks fresh content busy and wipes re
     var ui = try Ui.init(probe.allocator(), .{ .microsoft_client_id = "" });
     defer ui.deinit();
     setTestKey(&ui, "fixture-key");
-    try ui.requestKey(.save_key, controller.snapshot(), false, false);
+    try ui.requestKey(.save_key, controller.snapshot(), false);
     finishWithCredentials(&ui, &store, &controller, true);
     try expectKeyCleared(&ui);
     try std.testing.expect(ui.key_pending == null and !ui.saved);
