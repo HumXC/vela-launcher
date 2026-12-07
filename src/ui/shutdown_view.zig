@@ -6,23 +6,8 @@ const theme = @import("theme.zig");
 const components = @import("components.zig");
 const R = dvui.Rect;
 
-/// Geometry from this draw, in physical pixels; absent widgets stay null.
-pub const Layout = struct {
-    viewport: ?dvui.Rect.Physical = null,
-    modal: ?dvui.Rect.Physical = null,
-    clip: ?dvui.Rect.Physical = null,
-    cancel_and_quit: ?dvui.Rect.Physical = null,
-    keep_open: ?dvui.Rect.Physical = null,
-};
-
 /// Call only while Policy.shutdown == .prompt; the caller applies the choice.
 pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
-    return drawWithLayout(summary, null);
-}
-
-/// Reports actual widget rectangles without applying any application policy.
-pub fn drawWithLayout(summary: shutdown.Summary, layout: ?*Layout) ?lifecycle.CloseChoice {
-    if (layout) |report| report.* = .{ .viewport = dvui.windowRectPixels() };
     var open = true;
     var choice: ?lifecycle.CloseChoice = null;
     {
@@ -30,7 +15,6 @@ pub fn drawWithLayout(summary: shutdown.Summary, layout: ?*Layout) ?lifecycle.Cl
         defer modal.deinit();
         const previous_clip = dvui.clip(modal.data().rectScale().r);
         defer dvui.clipSet(previous_clip);
-        if (layout) |report| report.modal = modal.data().rectScale().r;
         // Reserve the entire footer before the text takes the remaining space.
         {
             const actions = dvui.box(@src(), .{}, .{
@@ -41,13 +25,12 @@ pub fn drawWithLayout(summary: shutdown.Summary, layout: ?*Layout) ?lifecycle.Cl
                 .margin = .{ .y = theme.style.dialogs.footer_gap },
             });
             defer actions.deinit();
-            if (layout) |report| report.clip = dvui.clipGet();
-            if (components.button(@src(), "不退出", .{ .tag = "shutdown-keep-open", .expand = true, .primary = true, .placement = .footer, .rect_out = if (layout) |report| &report.keep_open else null })) choice = .keep_open;
+            if (components.button(@src(), "不退出", .{ .tag = "shutdown-keep-open", .expand = true, .primary = true, .placement = .footer })) choice = .keep_open;
             if (dvui.firstFrame(modal.data().id)) {
                 if (dvui.tagGet("shutdown-keep-open")) |button| dvui.focusWidget(button.id, null, null);
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
-            if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .placement = .footer, .rect_out = if (layout) |report| &report.cancel_and_quit else null })) choice = .cancel_and_quit;
+            if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .placement = .footer })) choice = .cancel_and_quit;
         }
         {
             const content = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{

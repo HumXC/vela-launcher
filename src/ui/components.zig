@@ -467,11 +467,6 @@ pub fn disclosurePanel(src: std.builtin.SourceLocation, key: []const u8, name: [
     return panel;
 }
 
-/// A full-width section header. Toggles only the caller's expansion state.
-pub fn disclosure(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, content_gap: f32) void {
-    disclosureHeader(src, key, name, expanded, content_gap, false);
-}
-
 fn disclosureHeader(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, content_gap: f32, embedded: bool) void {
     var control: dvui.ButtonWidget = undefined;
     const font = if (embedded) theme.headingFont() else theme.bodyFont();

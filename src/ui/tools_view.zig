@@ -1,7 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const state = @import("model.zig");
-const games = @import("../application/game_library.zig");
 const components = @import("components.zig");
 const card_grid = @import("card_grid.zig");
 const theme = @import("theme.zig");
@@ -74,13 +73,3 @@ pub fn utilityMenuFooter(model: *const state.Model, pending: *?state.Msg) void {
     footer(model, pending, true);
 }
 
-pub fn utilityMenu(model: *const state.Model, pending: *?state.Msg, name: []const u8) void {
-    const side = beginUtilityMenu(name);
-    defer side.deinit();
-    utilityMenuFooter(model, pending);
-}
-
-pub fn hasInstalled(snapshot: games.Snapshot, id: []const u8) bool {
-    for (snapshot.installed) |entry| if (std.mem.eql(u8, entry.id, id)) return true;
-    return false;
-}

@@ -12,7 +12,6 @@ const loader = @import("minecraft/metadata_loader.zig");
 const metadata = @import("minecraft/metadata/version.zig");
 const A = std.mem.Allocator;
 const Dir = std.Io.Dir;
-const Stat = std.Io.File.Stat;
 
 const readMetadata = inst_receipt.readMetadata;
 const ClientProof = inst_receipt.ClientProof;
@@ -137,12 +136,6 @@ fn owned(a: A, instance: config.Instance) !config.Instance {
     return result;
 }
 
-pub fn directoryStat(io: std.Io, dir: Dir) !Stat {
-    const stat = try dir.statFile(io, ".", .{ .follow_symlinks = false });
-    if (stat.kind != .directory) return error.UnsafeFileType;
-    return stat;
-}
-
 const Root = struct {
     root: Dir,
     minecraft: Dir,
@@ -245,11 +238,6 @@ fn canonicalVanilla(a: A, io: std.Io, root: []const u8, source: Dir, instance: c
         return .{ .id = instance.name, .sha1 = download.download.sha1 orelse return error.MissingClientHash, .size = download.download.size orelse return error.MissingClientSize };
     }
     return error.MissingClientDownload;
-}
-
-/// Proves local base/loader identity and the resolved client JAR.
-pub fn inspectInstalled(a: A, io: std.Io, root: []const u8, instance: config.Instance, options: Options) !Result {
-    return inspectExisting(a, io, root, instance, options);
 }
 
 pub fn inspectInstalledLeased(a: A, io: std.Io, root: []const u8, instance: config.Instance, options: Options, lease: LeaseCheck) !Result {

@@ -118,15 +118,6 @@ fn viewportSize(total: usize, height: f32, options: Options) struct { min: f32, 
     return .{ .min = @as(f32, @floatFromInt(@min(total, budget))) * height, .max = @as(f32, @floatFromInt(budget)) * height };
 }
 
-/// Reserve the same metrics used by the heading and bounded task viewport.
-pub fn sectionHeight(registry: *tasks.Registry, options: Options) f32 {
-    const count = counts(registry.tasks());
-    const total = count.active + count.recent;
-    const heading = theme.headingFont();
-    const content_height = if (total == 0) dvui.themeGet().font_body.textHeight() else viewportSize(total, rowHeight(options), options).min;
-    return (if (options.compact) theme.spacing.row_gap + theme.spacing.detail_gap else theme.spacing.group_gap + theme.spacing.row_gap) + heading.textHeight() + content_height;
-}
-
 /// Main thread only. Draw all active tasks and the three newest terminal entries.
 pub fn draw(registry: *tasks.Registry) !void {
     try drawWithOptions(registry, .{});
