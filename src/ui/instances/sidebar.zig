@@ -14,7 +14,7 @@ const selectedInstance = inst_state.selectedInstance;
 const wizardButtonEvents = wizard.wizardButtonEvents;
 
 fn sidebarEnabled(ui: *const Ui, busy: bool, enabled: bool) bool {
-    return enabled and !busy and ui.mode != .delete_confirm and !ui.submitted and ui.pending == null and ui.navigation == null;
+    return enabled and !busy and ui.mode != .delete_confirm and !ui.submitted and ui.pending == null and !ui.navigation.isActive();
 }
 
 fn queueSidebarAction(ui: *Ui, action: Action, id: ?[]const u8, busy: bool, enabled: bool) void {

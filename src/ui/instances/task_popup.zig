@@ -25,7 +25,7 @@ fn fmt(comptime format: []const u8, args: anytype) []const u8 {
 
 fn deleteDismissalAllowed(ui: *const Ui) bool {
     return ui.mode == .delete_confirm and !ui.delete_confirmation_locked and
-        !ui.submitted and ui.pending == null and ui.navigation == null;
+        !ui.submitted and ui.pending == null and !ui.navigation.isActive();
 }
 
 fn deleteConfirmationAllowed(ui: *const Ui, enabled: bool) bool {
@@ -355,12 +355,12 @@ pub fn drawModal(ui: *Ui, enabled: bool) void {
         drawTaskPopup(ui, enabled);
         return;
     }
-    if (ui.restore_form_focus) {
-        ui.restore_form_focus = false;
-        if (ui.form_subwindow) |id| dvui.focusSubwindow(@fromBackingInt(@intCast(id)), null);
-        if (ui.form_focus) |id| dvui.focusWidget(@fromBackingInt(@intCast(id)), if (ui.form_subwindow) |s| @fromBackingInt(@intCast(s)) else null, null);
+    if (ui.focus.pending) {
+        ui.focus.pending = false;
+        if (ui.focus.subwindow) |id| dvui.focusSubwindow(@fromBackingInt(@intCast(id)), null);
+        if (ui.focus.widget) |id| dvui.focusWidget(@fromBackingInt(@intCast(id)), if (ui.focus.subwindow) |s| @fromBackingInt(@intCast(s)) else null, null);
     }
-    if (!ui.navigation_prompt) {
+    if (!ui.navigation.isPrompting()) {
         if (ui.mode == .delete_confirm and !ui.submitted) drawDeleteConfirmation(ui, enabled);
         return;
     }
@@ -392,17 +392,17 @@ test "deletion confirmation dismissal preserves dirty draft ownership and form f
     try setText(&ui.draft.memory, "4096");
     ui.draft.debug_launch = true;
     ui.mode = .delete_confirm;
-    ui.form_focus = 41;
-    ui.form_subwindow = 7;
+    ui.focus.widget = 41;
+    ui.focus.subwindow = 7;
     const before = ui.draft;
     try std.testing.expect(ui.draft.dirty());
     try std.testing.expect(settingsMode(ui.mode));
     closeDeleteConfirmation(&ui);
     try std.testing.expectEqual(Mode.options, ui.mode);
     try std.testing.expectEqualDeep(before, ui.draft);
-    try std.testing.expectEqual(@as(?u64, 41), ui.form_focus);
-    try std.testing.expectEqual(@as(?u64, 7), ui.form_subwindow);
-    try std.testing.expect(ui.restore_form_focus);
+    try std.testing.expectEqual(@as(?u64, 41), ui.focus.widget);
+    try std.testing.expectEqual(@as(?u64, 7), ui.focus.subwindow);
+    try std.testing.expect(ui.focus.pending);
     try std.testing.expect(ui.draft.dirty());
     try std.testing.expect(ui.pending == null and !ui.submitted);
     try std.testing.expectEqualStrings("Saved name", text(&ui.draft.original_name));
@@ -439,9 +439,9 @@ test "deletion confirmation admission guards busy submitted pending and navigati
     try std.testing.expectEqual(Action.confirm, ui.pending.?.action);
     try std.testing.expect(ui.pending.?.text == null);
     ui.pending = null;
-    ui.navigation = .{ .action = .leave };
+    ui.navigation = .{ .prompting = .{ .action = .leave } };
     try std.testing.expect(!deleteConfirmationAllowed(&ui, true));
-    ui.navigation = null;
+    ui.navigation = .none;
     ui.mode = .options;
     try std.testing.expect(!deleteConfirmationAllowed(&ui, true));
     try std.testing.expect(settingsMode(ui.mode));

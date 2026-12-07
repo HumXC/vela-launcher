@@ -144,9 +144,9 @@ test "deferred loader retry refreshes only its owned pending intent" {
     defer ui.deinit();
     var manager: FixtureManager = .{};
     ui.mode = .create;
-    ui.create_step = .loader;
+    ui.wizard.step = .loader;
     ui.draft.base = try std.testing.allocator.dupe(u8, "1.21.1");
-    ui.browse_loader = .neoforge;
+    ui.wizard.browse_loader = .neoforge;
 
     ui.queue(.load_loaders, null);
     try std.testing.expect(ui.pending != null);
@@ -256,10 +256,10 @@ test "secure 128 bit stable draft id is retained across installation retries" {
     view.finishWithManager(&ui, &store, &manager);
     ui.queue(.next_step, null);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expectEqual(view.CreateStep.loader, ui.create_step);
+    try std.testing.expectEqual(view.CreateStep.loader, ui.wizard.step);
     ui.queue(.next_step, null);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expectEqual(view.CreateStep.confirm, ui.create_step);
+    try std.testing.expectEqual(view.CreateStep.confirm, ui.wizard.step);
     ui.queue(.submit, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(error.InstallAdapterUnavailable, ui.failure.?);
@@ -501,12 +501,12 @@ test "create draft jumps directly to installed selection and clean installed dra
     try std.testing.expect(store.snapshot().selected_instance == null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqualStrings("first", store.snapshot().selected_instance.?);
-    try std.testing.expect(ui.navigation == null and !ui.navigation_prompt);
+    try std.testing.expect(!ui.navigation.isActive());
     try std.testing.expectEqual(view.Mode.options, ui.mode);
     ui.queue(.select, "second");
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqualStrings("second", ui.draft.id.?);
-    try std.testing.expect(ui.navigation == null and manager.saves == 0);
+    try std.testing.expect(!ui.navigation.isActive() and manager.saves == 0);
 }
 
 test "dirty installed navigation prompts before mutation and Cancel retains draft focus and selection" {
@@ -521,20 +521,20 @@ test "dirty installed navigation prompts before mutation and Cancel retains draf
         capture(&ui.draft.name, "Changed first");
         capture(&ui.draft.java_path, "/edited/java");
         capture(&ui.draft.min_memory, "512");
-        ui.form_focus = 42;
-        ui.form_subwindow = 7;
+        ui.focus.widget = 42;
+        ui.focus.subwindow = 7;
         const serial = ui.navigation_serial;
         ui.queue(action, if (action == .select) "second" else null);
         view.finishWithManager(&ui, &store, &manager);
-        try std.testing.expect(ui.navigation_prompt and ui.navigation != null);
+        try std.testing.expect(ui.navigation.isPrompting());
         try std.testing.expectEqualStrings("first", store.snapshot().selected_instance.?);
         try std.testing.expect(manager.saves == 0 and manager.renames == 0 and manager.selects == 1);
         try std.testing.expectEqual(serial, ui.navigation_serial);
         ui.queue(.cancel_navigation, null);
         view.finishWithManager(&ui, &store, &manager);
-        try std.testing.expect(ui.navigation == null and !ui.navigation_prompt and ui.restore_form_focus);
-        try std.testing.expectEqual(@as(?u64, 42), ui.form_focus);
-        try std.testing.expectEqual(@as(?u64, 7), ui.form_subwindow);
+        try std.testing.expect(!ui.navigation.isActive() and ui.focus.pending);
+        try std.testing.expectEqual(@as(?u64, 42), ui.focus.widget);
+        try std.testing.expectEqual(@as(?u64, 7), ui.focus.subwindow);
         try std.testing.expectEqualStrings("Changed first", string(&ui.draft.name));
         try std.testing.expectEqualStrings("/edited/java", string(&ui.draft.java_path));
         try std.testing.expectEqualStrings("512", string(&ui.draft.min_memory));
@@ -543,7 +543,7 @@ test "dirty installed navigation prompts before mutation and Cancel retains draf
         view.finishWithManager(&ui, &store, &manager);
         ui.queue(.discard_navigation, null);
         view.finishWithManager(&ui, &store, &manager);
-        try std.testing.expect(ui.navigation == null and !ui.navigation_prompt);
+        try std.testing.expect(!ui.navigation.isActive());
         try std.testing.expectEqual(serial + 1, ui.navigation_serial);
         try std.testing.expect(manager.saves == 0 and manager.renames == 0);
         switch (action) {
@@ -575,8 +575,8 @@ test "Save before navigation failure retains destination and draft then success 
     ui.queue(.save_navigation, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
-    try std.testing.expect(ui.navigation_prompt and ui.navigation != null);
-    try std.testing.expectEqualStrings("second", ui.navigation.?.text.?);
+    try std.testing.expect(ui.navigation.isPrompting());
+    try std.testing.expectEqualStrings("second", ui.navigation.target().?.text.?);
     try std.testing.expectEqualStrings("first", store.snapshot().selected_instance.?);
     try std.testing.expect(store.snapshot().instances[0].java_path == null);
     try std.testing.expectEqualStrings("/updated/java", string(&ui.draft.java_path));
@@ -587,7 +587,7 @@ test "Save before navigation failure retains destination and draft then success 
     manager.fail_save = false;
     ui.queue(.save_navigation, null);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expect(ui.failure == null and ui.navigation == null);
+    try std.testing.expect(ui.failure == null and !ui.navigation.isActive());
     try std.testing.expectEqualStrings("second", store.snapshot().selected_instance.?);
     try std.testing.expectEqualStrings("/updated/java", store.snapshot().instances[0].java_path.?);
     try std.testing.expectEqual(@as(?u32, 1024), store.snapshot().instances[0].min_memory_mb);
@@ -619,7 +619,7 @@ test "combined rename and options save navigates only after successful publicati
     try std.testing.expectEqual(@as(?u32, 2048), manager.captured_min_memory);
     try std.testing.expectEqual(@as(?u32, 8192), manager.captured_memory);
     try std.testing.expect(manager.captured_debug);
-    try std.testing.expect(ui.submitted and ui.saving_navigation and ui.navigation != null);
+    try std.testing.expect(ui.submitted and ui.navigation.isSaving());
     try std.testing.expectEqualStrings("First", store.snapshot().instances[0].name);
     try std.testing.expectEqualStrings("first", store.snapshot().selected_instance.?);
     manager.phase = .awaiting_publication;
@@ -632,7 +632,7 @@ test "combined rename and options save navigates only after successful publicati
     view.syncTaskSnapshot(&ui, snapshot);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(error.DiskFailure, ui.failure.?);
-    try std.testing.expect(ui.navigation != null);
+    try std.testing.expect(ui.navigation.isActive());
     try std.testing.expectEqualStrings("Renamed first", string(&ui.draft.name));
     try std.testing.expectEqualStrings("/combined/java", string(&ui.draft.java_path));
     try std.testing.expectEqualStrings("2048", string(&ui.draft.min_memory));
@@ -645,7 +645,7 @@ test "combined rename and options save navigates only after successful publicati
     manager.fail_publish = false;
     ui.queue(.retry_publication, null);
     view.finishWithManager(&ui, &store, &manager);
-    try std.testing.expect(ui.navigation == null and ui.failure == null);
+    try std.testing.expect(!ui.navigation.isActive() and ui.failure == null);
     try std.testing.expectEqualStrings("second", store.snapshot().selected_instance.?);
     const saved = store.snapshot().instances[0];
     try std.testing.expectEqualStrings("Renamed first", saved.name);
@@ -673,7 +673,7 @@ test "external options edit invalidates original draft and keeps queued navigati
     ui.queue(.save_navigation, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(error.InstanceChanged, ui.failure.?);
-    try std.testing.expect(ui.navigation_prompt and ui.navigation != null);
+    try std.testing.expect(ui.navigation.isPrompting());
     try std.testing.expect(manager.saves == 0 and manager.renames == 0);
     try std.testing.expectEqualStrings("4096", string(&ui.draft.memory));
 }
@@ -919,8 +919,8 @@ test "external minimum memory edit invalidates the saved baseline and retains qu
     ui.queue(.save_navigation, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(error.InstanceChanged, ui.failure.?);
-    try std.testing.expect(ui.navigation_prompt and ui.navigation != null);
-    try std.testing.expectEqual(view.Action.leave, ui.navigation.?.action);
+    try std.testing.expect(ui.navigation.isPrompting());
+    try std.testing.expectEqual(view.Action.leave, ui.navigation.target().?.action);
     try std.testing.expectEqual(view.Mode.options, ui.mode);
     try std.testing.expectEqualStrings("768", string(&ui.draft.min_memory));
     try std.testing.expectEqual(@as(?u32, 512), ui.draft.original_min_memory);
@@ -1035,7 +1035,7 @@ test "form validation stays in the form while attempted slow-operation admission
     var manager: FixtureManager = .{};
     ui.queue(.create, null);
     view.finishWithManager(&ui, &store, &manager);
-    ui.create_step = .confirm;
+    ui.wizard.step = .confirm;
     ui.draft.base = try ui.allocator.dupe(u8, "1.21.1");
     capture(&ui.draft.name, "First");
     ui.queue(.submit, null);
@@ -1278,7 +1278,7 @@ const FixturePreflight = struct {
 fn prepareOrdinaryUi(ui: *view.Ui, store: *config.Store, manager: *FixtureManager) !void {
     ui.queue(.create, null);
     view.finishWithManager(ui, store, manager);
-    ui.create_step = .confirm;
+    ui.wizard.step = .confirm;
     ui.draft.base = try ui.allocator.dupe(u8, "1.21.1");
     capture(&ui.draft.name, "Ordinary instance");
 }
@@ -1404,16 +1404,16 @@ test "catalogue navigation waits for cancellation and retains the pending destin
     defer ui.deinit();
     var manager: FixtureManager = .{ .phase = .working, .operation = .loading_loaders };
     ui.mode = .create;
-    ui.create_step = .loader;
+    ui.wizard.step = .loader;
     ui.draft.base = try std.testing.allocator.dupe(u8, "1.21.1");
     ui.queue(.previous_step, null);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expectEqual(@as(usize, 1), manager.cancellations);
     try std.testing.expect(ui.pending != null);
-    try std.testing.expectEqual(view.CreateStep.loader, ui.create_step);
+    try std.testing.expectEqual(view.CreateStep.loader, ui.wizard.step);
     view.finishWithManager(&ui, &store, &manager);
     try std.testing.expect(ui.pending == null);
-    try std.testing.expectEqual(view.CreateStep.version, ui.create_step);
+    try std.testing.expectEqual(view.CreateStep.version, ui.wizard.step);
 }
 
 test "submitted worker failures retain the draft and restore unsaved navigation" {
@@ -1430,12 +1430,12 @@ test "submitted worker failures retain the draft and restore unsaved navigation"
         view.finishWithManager(&ui, &store, &manager);
         ui.queue(.save_navigation, null);
         view.finishWithManager(&ui, &store, &manager);
-        try std.testing.expect(ui.submitted and ui.saving_navigation and ui.navigation != null);
+        try std.testing.expect(ui.submitted and ui.navigation.isSaving());
         manager.phase = phase;
         manager.failure = if (phase == .failed) error.WorkerUnavailable else error.Canceled;
         view.finishWithManager(&ui, &store, &manager);
-        try std.testing.expect(!ui.submitted and !ui.saving_navigation);
-        try std.testing.expect(ui.navigation != null and ui.navigation_prompt);
+        try std.testing.expect(!ui.submitted and !ui.navigation.isSaving());
+        try std.testing.expect(ui.navigation.isPrompting());
         try std.testing.expectEqual(manager.failure.?, ui.failure.?);
         try std.testing.expectEqualStrings("Updated name", string(&ui.draft.name));
         try std.testing.expectEqual(@as(usize, 0), manager.selects);

@@ -612,8 +612,8 @@ fn deleteDraftUnchanged(draft: view.Draft, navigation_serial: u64) !void {
     try std.testing.expectEqualDeep(draft, Frame.ui.draft);
     try std.testing.expect(Frame.ui.draft.dirty());
     try std.testing.expect(Frame.ui.pending == null);
-    try std.testing.expect(Frame.ui.navigation == null);
-    try std.testing.expect(!Frame.ui.navigation_prompt);
+    try std.testing.expect(!Frame.ui.navigation.isActive());
+    try std.testing.expect(!Frame.ui.navigation.isPrompting());
     try std.testing.expectEqual(navigation_serial, Frame.ui.navigation_serial);
     try std.testing.expect(!Frame.ui.submitted);
     try Frame.savedUnchanged();
@@ -640,7 +640,7 @@ fn deleteConfirmation() !void {
     const background = try DeleteBackground.capture();
     const draft = Frame.ui.draft;
     const navigation_serial = Frame.ui.navigation_serial;
-    try std.testing.expectEqual(@backingInt(name_focus), Frame.ui.form_focus.?);
+    try std.testing.expectEqual(@backingInt(name_focus), Frame.ui.focus.widget.?);
     const delete_trigger = (try dvui.testing.tagGet("instance-settings-delete")).id;
     const form_focus: u64 = @backingInt(delete_trigger);
     const form_subwindow: u64 = @backingInt(dvui.focusedSubwindowId());
@@ -697,8 +697,8 @@ fn deleteConfirmation() !void {
     try Frame.absent("instance-delete-confirm-modal");
     try background.unchanged(true);
     try deleteDraftUnchanged(draft, navigation_serial);
-    try std.testing.expectEqual(form_focus, Frame.ui.form_focus.?);
-    try std.testing.expectEqual(form_subwindow, Frame.ui.form_subwindow.?);
+    try std.testing.expectEqual(form_focus, Frame.ui.focus.widget.?);
+    try std.testing.expectEqual(form_subwindow, Frame.ui.focus.subwindow.?);
     try std.testing.expectEqual(delete_trigger, dvui.focusedWidgetId().?);
     try std.testing.expectEqual(form_subwindow, @backingInt(dvui.focusedSubwindowId()));
 
@@ -707,7 +707,7 @@ fn deleteConfirmation() !void {
     try Frame.click("instance-settings-name");
     try std.testing.expectEqual(name_focus, dvui.focusedWidgetId().?);
     try Frame.wheel(-100000);
-    try std.testing.expectEqual(@backingInt(name_focus), Frame.ui.form_focus.?);
+    try std.testing.expectEqual(@backingInt(name_focus), Frame.ui.focus.widget.?);
     try background.unchanged(true);
     try deleteDraftUnchanged(draft, navigation_serial);
     try Frame.click("instance-settings-delete");
@@ -720,8 +720,8 @@ fn deleteConfirmation() !void {
     try Frame.absent("instance-delete-confirm-modal");
     try background.unchanged(true);
     try deleteDraftUnchanged(draft, navigation_serial);
-    try std.testing.expectEqual(form_focus, Frame.ui.form_focus.?);
-    try std.testing.expectEqual(form_subwindow, Frame.ui.form_subwindow.?);
+    try std.testing.expectEqual(form_focus, Frame.ui.focus.widget.?);
+    try std.testing.expectEqual(form_subwindow, Frame.ui.focus.subwindow.?);
     try std.testing.expectEqual(delete_trigger, dvui.focusedWidgetId().?);
     try std.testing.expectEqual(form_subwindow, @backingInt(dvui.focusedSubwindowId()));
 }

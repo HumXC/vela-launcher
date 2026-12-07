@@ -127,7 +127,7 @@ pub const Context = struct {
                 self.account_ui.login_open = true;
                 self.account_ui.verification_open = scene == .@"account-wait";
             },
-            .@"instance-unsaved" => self.instance_ui.navigation_prompt = true,
+            .@"instance-unsaved" => self.instance_ui.navigation = .{ .prompting = .{ .action = .leave } },
             .@"instance-task" => try self.seedTask(name),
             else => {},
         }

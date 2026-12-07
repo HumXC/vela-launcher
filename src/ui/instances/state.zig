@@ -30,6 +30,72 @@ pub const CreateStep = enum { version, loader, confirm };
 pub const VersionFilter = enum { release, snapshot, old };
 pub const Action = enum { create, packs, edit, ask_delete, select, submit, confirm, close, cancel, close_task, retry_publication, choose_base, choose_loader_kind, choose_loader, load_loaders, next_step, previous_step, save_navigation, discard_navigation, cancel_navigation, leave };
 pub const Pending = struct { action: Action, text: ?[]u8 = null, kind: config.Loader = .vanilla, force_refresh: bool = false };
+
+/// Mutually exclusive dirty-navigation state; makes prompt-without-target impossible.
+pub const NavigationState = union(enum) {
+    none,
+    prompting: Pending,
+    saving: Pending,
+
+    pub fn deinit(self: *NavigationState, a: Allocator) void {
+        switch (self.*) {
+            .none => {},
+            .prompting, .saving => |p| if (p.text) |s| a.free(s),
+        }
+        self.* = .none;
+    }
+    pub fn isActive(self: NavigationState) bool {
+        return self != .none;
+    }
+    pub fn isPrompting(self: NavigationState) bool {
+        return self == .prompting;
+    }
+    pub fn isSaving(self: NavigationState) bool {
+        return self == .saving;
+    }
+    pub fn target(self: NavigationState) ?Pending {
+        return switch (self) {
+            .none => null,
+            .prompting, .saving => |p| p,
+        };
+    }
+    pub fn take(self: *NavigationState) ?Pending {
+        const result = self.target();
+        self.* = .none;
+        return result;
+    }
+    pub fn beginSaving(self: *NavigationState) void {
+        switch (self.*) {
+            .prompting => |p| self.* = .{ .saving = p },
+            else => {},
+        }
+    }
+    pub fn reopenPrompt(self: *NavigationState) void {
+        switch (self.*) {
+            .saving => |p| self.* = .{ .prompting = p },
+            else => {},
+        }
+    }
+};
+
+pub const FocusRestore = struct {
+    widget: ?u64 = null,
+    subwindow: ?u64 = null,
+    pending: bool = false,
+};
+
+pub const NameFocus = enum { idle, pending, layout_seen, done };
+
+pub const WizardState = struct {
+    step: CreateStep = .version,
+    filter: VersionFilter = .release,
+    search: [64]u8 = @splat(0),
+    loader_search: [64]u8 = @splat(0),
+    browse_loader: config.Loader = .fabric,
+    generated_name: [201]u8 = @splat(0),
+    name_custom: bool = false,
+    name_focus: NameFocus = .idle,
+};
 pub const Draft = struct {
     id: ?[]u8 = null,
     name: [201]u8 = @splat(0),
@@ -131,12 +197,8 @@ pub const Ui = struct {
     mode: Mode = .none,
     pending: ?Pending = null,
     pending_deferred: bool = false,
-    navigation: ?Pending = null,
-    navigation_prompt: bool = false,
-    saving_navigation: bool = false,
-    form_focus: ?u64 = null,
-    form_subwindow: ?u64 = null,
-    restore_form_focus: bool = false,
+    navigation: NavigationState = .none,
+    focus: FocusRestore = .{},
     /// Recomputed by the page renderer; drawModal has no manager dependency.
     delete_confirmation_locked: bool = false,
     /// Incremented only after an admitted navigation executes; modal clicks do not count.
@@ -154,16 +216,7 @@ pub const Ui = struct {
     /// Recomputed per frame; avoid observing the underlying artifact task twice.
     creation_presented: bool = false,
     catalogue_requested: bool = false,
-    create_step: CreateStep = .version,
-    version_filter: VersionFilter = .release,
-    search: [64]u8 = @splat(0),
-    loader_search: [64]u8 = @splat(0),
-    browse_loader: config.Loader = .fabric,
-    generated_name: [201]u8 = @splat(0),
-    name_custom: bool = false,
-    name_focus_pending: bool = false,
-    name_focus_layout_seen: bool = false,
-    name_focus_requested: bool = false,
+    wizard: WizardState = .{},
     /// Reassigned by page integration before drawing; never dereference between frames.
     java_preview: @import("../../application/version_preview_types.zig").Snapshot = .{},
 
@@ -190,30 +243,18 @@ pub const Ui = struct {
     }
     pub fn blocksPackWorkflow(self: *const Ui) bool {
         return (self.mode != .none and self.mode != .options) or self.pending != null or
-            self.navigation != null or self.submitted;
+            self.navigation.isActive() or self.submitted;
     }
     fn clearNavigation(self: *Ui) void {
-        if (self.navigation) |p| if (p.text) |s| self.allocator.free(s);
-        self.navigation = null;
-        self.navigation_prompt = false;
-        self.saving_navigation = false;
+        self.navigation.deinit(self.allocator);
     }
     fn reset(self: *Ui) void {
         self.draft.deinit(self.allocator);
         self.mode = .none;
         self.submitted = false;
         self.settings_failure_scroll_pending = false;
-        self.create_step = .version;
         self.catalogue_requested = false;
-        self.version_filter = .release;
-        self.search = @splat(0);
-        self.loader_search = @splat(0);
-        self.browse_loader = .fabric;
-        self.generated_name = @splat(0);
-        self.name_custom = false;
-        self.name_focus_pending = false;
-        self.name_focus_layout_seen = false;
-        self.name_focus_requested = false;
+        self.wizard = .{};
     }
 };
 
@@ -263,7 +304,7 @@ fn isNavigation(action: Action) bool {
 }
 
 pub fn syncSelected(ui: *Ui, store: *config.Store) !void {
-    if (ui.submitted or ui.navigation != null or ui.exit_requested) return;
+    if (ui.submitted or ui.navigation.isActive() or ui.exit_requested) return;
     const instance = selectedInstance(store.snapshot()) orelse return;
     if (ui.mode == .options) {
         if (ui.draft.dirty()) return;
@@ -295,9 +336,7 @@ fn saveInstalled(ui: *Ui, store: *config.Store, manager: anytype) !void {
 }
 
 fn resumeNavigation(ui: *Ui, store: *config.Store, manager: anytype) anyerror!void {
-    const destination = ui.navigation orelse return;
-    ui.navigation_prompt = false;
-    ui.saving_navigation = false;
+    const destination = ui.navigation.target() orelse return;
     // A completed save or explicit discard authorizes this destination only.
     try performDirect(ui, store, manager, destination);
     ui.navigation_serial +%= 1;
@@ -308,7 +347,7 @@ fn perform(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !void {
     if (isNavigation(p.action)) {
         if (ui.mode == .delete_confirm) return error.Busy;
         if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
-        if (ui.navigation != null) return error.NavigationPending;
+        if (ui.navigation.isActive()) return error.NavigationPending;
         const same_row = (p.action == .select or p.action == .edit) and ui.mode == .options and
             if (p.text) |id| if (ui.draft.id) |current| std.mem.eql(u8, id, current) else false else false;
         if (same_row) {
@@ -317,8 +356,7 @@ fn perform(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !void {
         }
         if (ui.draft.installed and ui.draft.dirty()) {
             const owned = if (p.text) |s| try ui.allocator.dupe(u8, s) else null;
-            ui.navigation = .{ .action = p.action, .text = owned, .kind = p.kind };
-            ui.navigation_prompt = true;
+            ui.navigation = .{ .prompting = .{ .action = p.action, .text = owned, .kind = p.kind } };
             return;
         }
     }
@@ -346,7 +384,7 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
         },
         .edit, .ask_delete => {
             if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
-            if (p.action == .ask_delete and (ui.submitted or ui.navigation != null)) return error.Busy;
+            if (p.action == .ask_delete and (ui.submitted or ui.navigation.isActive())) return error.Busy;
             if (p.action == .ask_delete and ui.mode == .options) {
                 if (ui.draft.id) |id| if (std.mem.eql(u8, id, p.text orelse return error.InvalidId)) {
                     ui.mode = .delete_confirm;
@@ -368,21 +406,20 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
             ui.mode = .options;
         },
         .save_navigation => {
-            if (ui.navigation == null) return error.NoPendingNavigation;
+            if (!ui.navigation.isActive()) return error.NoPendingNavigation;
             try saveInstalled(ui, store, manager);
             if (ui.submitted) {
-                ui.saving_navigation = true;
-                ui.navigation_prompt = false;
+                ui.navigation.beginSaving();
             } else try resumeNavigation(ui, store, manager);
         },
         .discard_navigation => {
-            if (ui.navigation == null) return error.NoPendingNavigation;
+            if (!ui.navigation.isActive()) return error.NoPendingNavigation;
             if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
             try resumeNavigation(ui, store, manager);
         },
         .cancel_navigation => {
             ui.clearNavigation();
-            ui.restore_form_focus = true;
+            ui.focus.pending = true;
         },
         .leave => {
             ui.reset();
@@ -414,10 +451,10 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
         },
         .next_step => {
             if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
-            const before = ui.create_step;
+            const before = ui.wizard.step;
             try advanceCreateStep(ui);
             if (before == .version) {
-                try manager.loadLoaders(ui.draft.base.?, ui.browse_loader);
+                try manager.loadLoaders(ui.draft.base.?, ui.wizard.browse_loader);
             } else try refreshGeneratedName(ui, doc);
         },
         .previous_step => {
@@ -429,17 +466,17 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
             try chooseBase(ui, doc, p.text orelse return error.MinecraftVersionRequired);
         },
         .choose_loader_kind => {
-            if (ui.mode != .create or ui.create_step != .loader) return error.InvalidAction;
+            if (ui.mode != .create or ui.wizard.step != .loader) return error.InvalidAction;
             if (p.kind == .vanilla) {
                 if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
                 clearLoader(ui);
                 try refreshGeneratedName(ui, doc);
             } else {
-                ui.browse_loader = p.kind;
-                ui.loader_search = @splat(0);
+                ui.wizard.browse_loader = p.kind;
+                ui.wizard.loader_search = @splat(0);
                 clearLoader(ui);
                 try refreshGeneratedName(ui, doc);
-                try manager.loadLoaders(ui.draft.base orelse return error.MinecraftVersionRequired, ui.browse_loader);
+                try manager.loadLoaders(ui.draft.base orelse return error.MinecraftVersionRequired, ui.wizard.browse_loader);
             }
         },
         .choose_loader => {
@@ -447,11 +484,11 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
         },
         .load_loaders => {
             const base = ui.draft.base orelse return error.MinecraftVersionRequired;
-            if (p.force_refresh) try manager.refreshLoaders(base, ui.browse_loader) else try manager.loadLoaders(base, ui.browse_loader);
+            if (p.force_refresh) try manager.refreshLoaders(base, ui.wizard.browse_loader) else try manager.loadLoaders(base, ui.wizard.browse_loader);
         },
         .submit => {
             if (manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
-            if (ui.mode == .create and ui.create_step != .confirm) return error.WizardStepRequired;
+            if (ui.mode == .create and ui.wizard.step != .confirm) return error.WizardStepRequired;
             if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
             if (ui.mode != .create and ui.mode != .options) return error.InvalidAction;
             try ui.draft.ensureId(ui.allocator, store.io);
@@ -496,7 +533,7 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
 pub fn finishWithManager(ui: *Ui, store: *config.Store, manager: anytype) void {
     if (ui.pending) |p| {
         // Keep the user intent until tick has joined the canceled catalogue worker.
-        const can_skip_catalogue = ui.mode == .create and ui.create_step == .loader and (p.action == .next_step or p.action == .previous_step or (p.action == .choose_loader_kind and p.kind == .vanilla));
+        const can_skip_catalogue = ui.mode == .create and ui.wizard.step == .loader and (p.action == .next_step or p.action == .previous_step or (p.action == .choose_loader_kind and p.kind == .vanilla));
         if (can_skip_catalogue and manager.isBusy()) {
             const state = manager.snapshot();
             if (state.operation == .loading_loaders) {
@@ -511,7 +548,7 @@ pub fn finishWithManager(ui: *Ui, store: *config.Store, manager: anytype) void {
         perform(ui, store, manager, p) catch |err| {
             ui.failure = err;
             if (p.action == .submit and ui.mode == .options) ui.settings_failure_scroll_pending = true;
-            if (ui.navigation != null and !ui.submitted) ui.navigation_prompt = true;
+            if (ui.navigation.isActive() and !ui.submitted) ui.navigation.reopenPrompt();
             return;
         };
         if (p.action == .close_task or p.action == .cancel) return;
@@ -521,19 +558,16 @@ pub fn finishWithManager(ui: *Ui, store: *config.Store, manager: anytype) void {
     if (ui.submitted and (snapshot.phase == .failed or snapshot.phase == .canceled)) {
         ui.submitted = false;
         ui.failure = snapshot.failure;
-        if (ui.navigation != null) {
-            ui.saving_navigation = false;
-            ui.navigation_prompt = true;
-        }
+        ui.navigation.reopenPrompt();
     }
     if (snapshot.phase == .awaiting_publication) {
         if (snapshot.failure) |err| ui.failure = err;
     } else if (ui.submitted and snapshot.phase == .complete) {
         ui.failure = null;
         ui.reset();
-        if (ui.navigation != null) resumeNavigation(ui, store, manager) catch |err| {
+        if (ui.navigation.isActive()) resumeNavigation(ui, store, manager) catch |err| {
             ui.failure = err;
-            ui.navigation_prompt = true;
+            ui.navigation.reopenPrompt();
             return;
         };
     }
@@ -619,7 +653,7 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
 
 fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: anytype, services: anytype) !void {
     if (ui.submitted or manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
-    if (ui.create_step != .confirm) return error.WizardStepRequired;
+    if (ui.wizard.step != .confirm) return error.WizardStepRequired;
     if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
     try ui.draft.ensureId(ui.allocator, store.io);
     const instance = try ui.draft.value(.create, store.snapshot());
@@ -637,14 +671,13 @@ pub fn advanceCreateStep(ui: *Ui) !void {
     if (ui.mode != .create) return error.InvalidAction;
     const base = ui.draft.base orelse return error.MinecraftVersionRequired;
     if (!validText(base, false) or !supportedMinecraft(base)) return error.InvalidMinecraftVersion;
-    switch (ui.create_step) {
-        .version => ui.create_step = .loader,
+    switch (ui.wizard.step) {
+        .version => ui.wizard.step = .loader,
         .loader => {
             if (ui.draft.loader != .vanilla and ui.draft.loader_version == null) return error.LoaderVersionRequired;
-            ui.create_step = .confirm;
-            if (!ui.name_focus_requested and !ui.name_custom) {
-                ui.name_focus_pending = true;
-                ui.name_focus_layout_seen = false;
+            ui.wizard.step = .confirm;
+            if (ui.wizard.name_focus == .idle and !ui.wizard.name_custom) {
+                ui.wizard.name_focus = .pending;
             }
         },
         .confirm => return error.InvalidAction,
@@ -653,12 +686,12 @@ pub fn advanceCreateStep(ui: *Ui) !void {
 
 pub fn previousCreateStep(ui: *Ui) !void {
     if (ui.mode != .create) return error.InvalidAction;
-    ui.create_step = switch (ui.create_step) {
+    ui.wizard.step = switch (ui.wizard.step) {
         .version => return error.InvalidAction,
         .loader => .version,
         .confirm => .loader,
     };
-    ui.name_focus_pending = false;
+    if (ui.wizard.name_focus == .pending or ui.wizard.name_focus == .layout_seen) ui.wizard.name_focus = .idle;
 }
 
 pub fn loaderTitle(kind: config.Loader) []const u8 {
@@ -689,19 +722,19 @@ pub fn defaultName(buffer: []u8, doc: *const config.Document, base: []const u8, 
 }
 
 pub fn observeNameEdit(ui: *Ui) void {
-    if (!std.mem.eql(u8, text(&ui.draft.name), text(&ui.generated_name))) {
-        ui.name_custom = true;
-        ui.name_focus_pending = false;
+    if (!std.mem.eql(u8, text(&ui.draft.name), text(&ui.wizard.generated_name))) {
+        ui.wizard.name_custom = true;
+        if (ui.wizard.name_focus != .done) ui.wizard.name_focus = .idle;
     }
 }
 
 pub fn refreshGeneratedName(ui: *Ui, doc: *const config.Document) !void {
     observeNameEdit(ui);
-    if (ui.name_custom) return;
+    if (ui.wizard.name_custom) return;
     var buffer: [200]u8 = undefined;
     const generated = try defaultName(&buffer, doc, ui.draft.base orelse return error.MinecraftVersionRequired, ui.draft.loader);
     try setText(&ui.draft.name, generated);
-    try setText(&ui.generated_name, generated);
+    try setText(&ui.wizard.generated_name, generated);
 }
 
 fn clearLoader(ui: *Ui) void {
@@ -711,7 +744,7 @@ fn clearLoader(ui: *Ui) void {
 }
 
 pub fn chooseBase(ui: *Ui, doc: *const config.Document, base: []const u8) !void {
-    if (ui.mode != .create or ui.create_step != .version) return error.InvalidAction;
+    if (ui.mode != .create or ui.wizard.step != .version) return error.InvalidAction;
     if (!supportedMinecraft(base)) return error.InvalidMinecraftVersion;
     if (ui.draft.base) |current| if (std.mem.eql(u8, current, base)) return;
     try replaceOwned(ui.allocator, &ui.draft.base, base);
@@ -720,8 +753,8 @@ pub fn chooseBase(ui: *Ui, doc: *const config.Document, base: []const u8) !void 
 }
 
 pub fn chooseLoader(ui: *Ui, doc: *const config.Document, kind: config.Loader, version: []const u8) !void {
-    if (ui.mode != .create or ui.create_step != .loader) return error.InvalidAction;
-    if (kind == .vanilla or kind != ui.browse_loader or !validText(version, false)) return error.InvalidLoaderVersion;
+    if (ui.mode != .create or ui.wizard.step != .loader) return error.InvalidAction;
+    if (kind == .vanilla or kind != ui.wizard.browse_loader or !validText(version, false)) return error.InvalidLoaderVersion;
     const selected = ui.draft.loader == kind and if (ui.draft.loader_version) |current| std.mem.eql(u8, current, version) else false;
     if (selected) {
         clearLoader(ui);
@@ -759,7 +792,7 @@ pub fn settingsMode(mode: Mode) bool {
 
 pub fn closeDeleteConfirmation(ui: *Ui) void {
     ui.mode = .options;
-    ui.restore_form_focus = true;
+    ui.focus.pending = true;
 }
 
 pub fn catalogueMatches(kind: []const u8, filter: VersionFilter) bool {
@@ -860,21 +893,21 @@ test "wizard requires a base and traverses all three steps without selecting a l
     try std.testing.expectError(error.MinecraftVersionRequired, advanceCreateStep(&ui));
     try chooseBase(&ui, &.{}, "26.3");
     try advanceCreateStep(&ui);
-    try std.testing.expectEqual(CreateStep.loader, ui.create_step);
-    try std.testing.expectEqual(config.Loader.fabric, ui.browse_loader);
+    try std.testing.expectEqual(CreateStep.loader, ui.wizard.step);
+    try std.testing.expectEqual(config.Loader.fabric, ui.wizard.browse_loader);
     try std.testing.expectEqual(config.Loader.vanilla, ui.draft.loader);
     try std.testing.expect(ui.draft.loader_version == null);
     try advanceCreateStep(&ui);
-    try std.testing.expectEqual(CreateStep.confirm, ui.create_step);
-    try std.testing.expect(ui.name_focus_pending);
+    try std.testing.expectEqual(CreateStep.confirm, ui.wizard.step);
+    try std.testing.expectEqual(NameFocus.pending, ui.wizard.name_focus);
     try std.testing.expectError(error.InvalidAction, advanceCreateStep(&ui));
     try previousCreateStep(&ui);
-    try std.testing.expectEqual(CreateStep.loader, ui.create_step);
+    try std.testing.expectEqual(CreateStep.loader, ui.wizard.step);
     try previousCreateStep(&ui);
-    try std.testing.expectEqual(CreateStep.version, ui.create_step);
+    try std.testing.expectEqual(CreateStep.version, ui.wizard.step);
     try std.testing.expectError(error.InvalidAction, previousCreateStep(&ui));
     ui.reset();
-    try std.testing.expect(ui.mode == .none and ui.create_step == .version and !ui.name_focus_pending);
+    try std.testing.expect(ui.mode == .none and ui.wizard.step == .version and ui.wizard.name_focus == .idle);
     try std.testing.expect(ui.draft.base == null and ui.draft.loader_version == null);
 }
 
@@ -896,7 +929,7 @@ test "wizard loader rows toggle explicit selection and preserve selection on bac
     try std.testing.expectEqual(config.Loader.vanilla, ui.draft.loader);
     try std.testing.expect(ui.draft.loader_version == null);
     try std.testing.expectEqualStrings("26.3", text(&ui.draft.name));
-    ui.browse_loader = .quilt;
+    ui.wizard.browse_loader = .quilt;
     try std.testing.expectError(error.InvalidLoaderVersion, chooseLoader(&ui, &.{}, .forge, "1"));
     try chooseLoader(&ui, &.{}, .quilt, "0.28.0");
     try std.testing.expectEqualStrings("26.3-Quilt", text(&ui.draft.name));
@@ -933,11 +966,11 @@ test "wizard preserves custom invalid and duplicate input through base and loade
     try setText(&ui.draft.name, "My World");
     try advanceCreateStep(&ui);
     try chooseLoader(&ui, &doc, .fabric, "0.19.1");
-    try std.testing.expect(ui.name_custom);
+    try std.testing.expect(ui.wizard.name_custom);
     try std.testing.expectEqualStrings("My World", text(&ui.draft.name));
     try std.testing.expectError(error.DuplicateInstanceName, validateName(&doc, text(&ui.draft.name), null));
     try advanceCreateStep(&ui);
-    try std.testing.expect(!ui.name_focus_pending);
+    try std.testing.expect(ui.wizard.name_focus != .pending and ui.wizard.name_focus != .layout_seen);
     try setText(&ui.draft.name, "../outside");
     try previousCreateStep(&ui);
     try previousCreateStep(&ui);
@@ -959,8 +992,7 @@ test "wizard refreshes defaults on back changes and selects a generated name onl
     try chooseBase(&ui, &.{}, "26.3");
     try advanceCreateStep(&ui);
     try advanceCreateStep(&ui);
-    ui.name_focus_requested = true;
-    ui.name_focus_pending = false;
+    ui.wizard.name_focus = .done;
     try previousCreateStep(&ui);
     try previousCreateStep(&ui);
     try chooseBase(&ui, &.{}, "1.21.1");
@@ -970,7 +1002,7 @@ test "wizard refreshes defaults on back changes and selects a generated name onl
     try advanceCreateStep(&ui);
     try refreshGeneratedName(&ui, &.{});
     try std.testing.expectEqualStrings("1.21.1-Fabric", text(&ui.draft.name));
-    try std.testing.expect(!ui.name_focus_pending);
+    try std.testing.expect(ui.wizard.name_focus != .pending and ui.wizard.name_focus != .layout_seen);
 }
 
 test "official acquisition filters retain supported older releases and reject pre 1.7.10" {

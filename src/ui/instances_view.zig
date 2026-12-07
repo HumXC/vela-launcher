@@ -19,6 +19,10 @@ pub const CreateStep = state.CreateStep;
 pub const VersionFilter = state.VersionFilter;
 pub const Action = state.Action;
 pub const Draft = state.Draft;
+pub const NavigationState = state.NavigationState;
+pub const FocusRestore = state.FocusRestore;
+pub const NameFocus = state.NameFocus;
+pub const WizardState = state.WizardState;
 pub const Ui = state.Ui;
 pub const parseMemory = state.parseMemory;
 pub const validateName = state.validateName;
@@ -63,7 +67,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
     }
     // Reserve the fixed footer before the settings body consumes the remaining height.
     if (state.settingsMode(ui.mode)) {
-        options_view.drawSettingsFooter(ui, ui.mode != .delete_confirm and !busy and !ui.submitted and ui.navigation == null and ui.pending == null);
+        options_view.drawSettingsFooter(ui, ui.mode != .delete_confirm and !busy and !ui.submitted and !ui.navigation.isActive() and ui.pending == null);
         // Validation belongs beside Save and must remain visible even when the form is scrolled.
         if (ui.mode == .options and !state.taskFailureOwned(ui) and ui.failure != null) {
             const validation = dvui.box(@src(), .{}, .{ .tag = "instance-settings-validation-region", .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 1, .padding = R.all(0), .margin = R.all(0), .background = false });

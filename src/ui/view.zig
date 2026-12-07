@@ -63,7 +63,7 @@ fn guardInstanceLeave(model: *state.Model, ui: *instances_view.Ui, pending: *?st
             model.instance_leave = null;
             pending.* = destination;
             consumed_leave = true;
-        } else if (ui.navigation == null and ui.pending == null and !ui.submitted) {
+        } else if (!ui.navigation.isActive() and ui.pending == null and !ui.submitted) {
             model.instance_leave = null;
         }
     }
@@ -95,16 +95,14 @@ test "instance exits remain deferred during save and failed publication and cons
 
     // The instance finish seam moves the owned leave intent into its dirty prompt.
     ui.pending = null;
-    ui.navigation = .{ .action = .leave, .text = null };
-    ui.navigation_prompt = true;
+    ui.navigation = .{ .prompting = .{ .action = .leave, .text = null } };
     pending = .open_mods;
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expect(pending == null and ui.pending == null);
     try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
 
     // Save-and-continue hides the prompt while the rename/JOIN/publication runs.
-    ui.navigation_prompt = false;
-    ui.saving_navigation = true;
+    ui.navigation.beginSaving();
     ui.submitted = true;
     pending = .open_mods;
     guardInstanceLeave(&model, &ui, &pending);
@@ -117,8 +115,7 @@ test "instance exits remain deferred during save and failed publication and cons
     try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
 
     // Only accepted navigation emits the original destination; it cannot requeue.
-    ui.navigation = null;
-    ui.saving_navigation = false;
+    ui.navigation = .none;
     ui.submitted = false;
     ui.exit_requested = true;
     guardInstanceLeave(&model, &ui, &pending);
@@ -157,13 +154,11 @@ test "instances back defers dirty instance exit until navigation acknowledges th
     try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
     try std.testing.expectEqual(instances_view.Action.leave, ui.pending.?.action);
     ui.pending = null;
-    ui.navigation = .{ .action = .leave, .text = null };
-    ui.navigation_prompt = true;
+    ui.navigation = .{ .prompting = .{ .action = .leave, .text = null } };
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expectEqual(state.Panel.instances, model.panel);
     try std.testing.expect(model.instance_leave != null and pending == null);
-    ui.navigation = null;
-    ui.navigation_prompt = false;
+    ui.navigation = .none;
     ui.exit_requested = true;
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expectEqual(state.Msg.back, pending.?);

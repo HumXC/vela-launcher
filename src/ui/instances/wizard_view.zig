@@ -174,14 +174,13 @@ fn wizardName(ui: *Ui, enabled: bool) void {
     defer input.deinit();
     if (enabled) input.processEvents();
     observeNameEdit(ui);
-    if (ui.name_focus_pending and enabled) {
-        if (ui.name_focus_layout_seen and dvui.minSizeGet(input.data().id) != null and input.data().rect.w > 0 and input.data().rect.h > 0) {
+    if ((ui.wizard.name_focus == .pending or ui.wizard.name_focus == .layout_seen) and enabled) {
+        if (ui.wizard.name_focus == .layout_seen and dvui.minSizeGet(input.data().id) != null and input.data().rect.w > 0 and input.data().rect.h > 0) {
             dvui.focusWidget(input.data().id, null, null);
             input.textLayout.selection.selectAll();
-            ui.name_focus_pending = false;
-            ui.name_focus_requested = true;
+            ui.wizard.name_focus = .done;
         } else {
-            ui.name_focus_layout_seen = true;
+            ui.wizard.name_focus = .layout_seen;
             dvui.refresh(null, @src(), input.data().id);
         }
     }
@@ -227,7 +226,7 @@ fn drawWizardFooter(ui: *Ui, doc: *const config.Document, locked: bool) void {
         .background = false,
     });
     defer footer.deinit();
-    const first = ui.create_step == .version;
+    const first = ui.wizard.step == .version;
     const previous_label = if (first) "取消" else "上一步";
     const button_width = theme.footerButtonWidth(footer.data().contentRect().w);
     if (wizardFooterButton(@src(), previous_label, if (first) "instance-wizard-cancel" else "instance-wizard-previous", !locked, false, button_width)) ui.queue(if (first) .close else .previous_step, null);
@@ -235,30 +234,30 @@ fn drawWizardFooter(ui: *Ui, doc: *const config.Document, locked: bool) void {
         validateName(doc, text(&ui.draft.name), null) catch break :valid false;
         break :valid true;
     };
-    const ready = !locked and ui.draft.base != null and (ui.draft.loader == .vanilla or ui.draft.loader_version != null) and (ui.create_step != .confirm or valid_name);
-    const label = switch (ui.create_step) {
+    const ready = !locked and ui.draft.base != null and (ui.draft.loader == .vanilla or ui.draft.loader_version != null) and (ui.wizard.step != .confirm or valid_name);
+    const label = switch (ui.wizard.step) {
         .version => "下一步",
         .loader => if (ui.draft.loader == .vanilla) "使用原版" else fmt("使用 {s}", .{loaderTitle(ui.draft.loader)}),
         .confirm => "安装",
     };
-    if (wizardFooterButton(@src(), label, if (ui.create_step == .confirm) "instance-wizard-install" else "instance-wizard-next", ready, true, button_width)) ui.queue(if (ui.create_step == .confirm) .submit else .next_step, null);
+    if (wizardFooterButton(@src(), label, if (ui.wizard.step == .confirm) "instance-wizard-install" else "instance-wizard-next", ready, true, button_width)) ui.queue(if (ui.wizard.step == .confirm) .submit else .next_step, null);
 }
 
 pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_module.Manager, catalogue: library.Snapshot, enabled: bool) void {
     const state = manager.snapshot();
-    const catalogue_busy = ui.create_step == .loader and manager.isBusy() and state.operation == .loading_loaders;
-    const footer_locked = !enabled or ui.submitted or ui.navigation != null or (manager.isBusy() and !catalogue_busy) or state.phase == .awaiting_publication or ui.pending != null;
+    const catalogue_busy = ui.wizard.step == .loader and manager.isBusy() and state.operation == .loading_loaders;
+    const footer_locked = !enabled or ui.submitted or ui.navigation.isActive() or (manager.isBusy() and !catalogue_busy) or state.phase == .awaiting_publication or ui.pending != null;
     const locked = footer_locked or catalogue_busy;
     {
         const header = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "instance-wizard-header", .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.page_title_gap }, .background = false });
         defer header.deinit();
-        dvui.labelNoFmt(@src(), switch (ui.create_step) {
+        dvui.labelNoFmt(@src(), switch (ui.wizard.step) {
             .version => "1/3",
             .loader => "2/3",
             .confirm => "3/3",
         }, .{}, .{ .tag = "instance-wizard-prefix", .role = .label, .tab_index = 0, .font = theme.titleFont(), .color_text = .{ .color = theme.colors.muted }, .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .background = false });
         const title = dvui.textLayout(@src(), .{ .break_lines = true, .process_events_in_deinit = false }, .{ .tag = "instance-wizard-title", .role = .label, .tab_index = 0, .font = theme.titleFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
-        title.addText(switch (ui.create_step) {
+        title.addText(switch (ui.wizard.step) {
             .version => "选择 Minecraft 版本",
             .loader => "选择 Mod 加载器",
             .confirm => "创建实例",
@@ -271,7 +270,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
         drawFormFailure(ui, "instance-wizard-validation");
         validation.deinit();
     }
-    switch (ui.create_step) {
+    switch (ui.wizard.step) {
         .version => {
             {
                 const filters = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .tag = "instance-version-filters", .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
@@ -279,18 +278,18 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 const compact = filters.data().contentRect().w < 360;
                 const filter_geometry = theme.filterGeometry(@max(0, filters.data().contentRect().w - metrics.loading_diameter), if (compact) &.{ "正式", "快照", "远古" } else &.{ "正式版", "快照版", "远古版" });
                 inline for (.{ VersionFilter.release, VersionFilter.snapshot, VersionFilter.old }, .{ "正式版", "快照版", "远古版" }, .{ "正式", "快照", "远古" }) |filter, label, short_label| {
-                    if (wizardTab(@src(), if (compact) short_label else label, "instance-version-filter-" ++ @tagName(filter), ui.version_filter == filter, !locked, filter_geometry.padding_x, filter_geometry.gap)) ui.version_filter = filter;
+                    if (wizardTab(@src(), if (compact) short_label else label, "instance-version-filter-" ++ @tagName(filter), ui.wizard.filter == filter, !locked, filter_geometry.padding_x, filter_geometry.gap)) ui.wizard.filter = filter;
                 }
                 wizardLoading(@src(), "instance-version-loading", "正在获取官方版本列表", catalogue.phase == .loading);
             }
-            wizardSearch(@src(), "搜索版本", "instance-version-search", &ui.search, !locked);
+            wizardSearch(@src(), "搜索版本", "instance-version-search", &ui.wizard.search, !locked);
             const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-version-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             if (catalogue.failure) |err| {
                 components.text(@src(), fmt("版本列表：{s}", .{@errorName(err)}), theme.colors.muted);
                 if (components.button(@src(), "重试", .{ .standalone = true, .enabled = !locked })) ui.catalogue_requested = true;
             }
-            if (ui.version_filter == .old) for (catalogue.available) |version| {
+            if (ui.wizard.filter == .old) for (catalogue.available) |version| {
                 if (std.mem.startsWith(u8, version.kind, "old_") and !supportedMinecraft(version.id)) {
                     components.hint(@src(), "远古版列出受支持的历史正式版；支持 Minecraft 1.7.10 及以上，早期 Alpha / Beta 版本暂不支持。");
                     break;
@@ -303,8 +302,8 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
             };
             var count: usize = 0;
             for (catalogue.available) |version| {
-                if (!catalogueMatches(version.kind, ui.version_filter) or !supportedMinecraft(version.id) or !searchMatches(version.id, text(&ui.search))) continue;
-                if (ui.version_filter == .old) if (latest) |id| if (std.mem.eql(u8, id, version.id)) continue;
+                if (!catalogueMatches(version.kind, ui.wizard.filter) or !supportedMinecraft(version.id) or !searchMatches(version.id, text(&ui.wizard.search))) continue;
+                if (ui.wizard.filter == .old) if (latest) |id| if (std.mem.eql(u8, id, version.id)) continue;
                 count += 1;
                 const selected = if (ui.draft.base) |base| std.mem.eql(u8, base, version.id) else false;
                 const key = fmt("instance-version-{s}", .{version.id});
@@ -315,20 +314,20 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
         },
         .loader => {
             const loaders = manager.loaderSnapshot();
-            const matches = if (loaders.base) |base| ui.draft.base != null and std.mem.eql(u8, base, ui.draft.base.?) and loaders.kind == ui.browse_loader else false;
+            const matches = if (loaders.base) |base| ui.draft.base != null and std.mem.eql(u8, base, ui.draft.base.?) and loaders.kind == ui.wizard.browse_loader else false;
             {
                 const kinds = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .tag = "instance-loader-kinds", .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
                 defer kinds.deinit();
                 const filter_geometry = theme.filterGeometry(@max(0, kinds.data().contentRect().w - metrics.loading_diameter), &.{ "Fabric", "Forge", "NeoForge", "Quilt" });
                 inline for (.{ config.Loader.fabric, config.Loader.forge, config.Loader.neoforge, config.Loader.quilt }) |kind| {
-                    if (wizardTab(@src(), loaderTitle(kind), "instance-loader-kind-" ++ @tagName(kind), ui.browse_loader == kind, !locked, filter_geometry.padding_x, filter_geometry.gap)) {
+                    if (wizardTab(@src(), loaderTitle(kind), "instance-loader-kind-" ++ @tagName(kind), ui.wizard.browse_loader == kind, !locked, filter_geometry.padding_x, filter_geometry.gap)) {
                         ui.queue(.choose_loader_kind, null);
                         if (ui.pending) |*p| p.kind = kind;
                     }
                 }
                 wizardLoading(@src(), "instance-loader-loading", "正在读取加载器版本", matches and loaders.phase == .working);
             }
-            wizardSearch(@src(), "搜索加载器版本", "instance-loader-search", &ui.loader_search, !locked);
+            wizardSearch(@src(), "搜索加载器版本", "instance-loader-search", &ui.wizard.loader_search, !locked);
             const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-loader-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             if (matches) if (loaders.failure) |err| {
@@ -342,13 +341,13 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
             };
             var count: usize = 0;
             if (matches) for (loaders.entries) |loader| {
-                if (!searchMatches(loader.id, text(&ui.loader_search))) continue;
+                if (!searchMatches(loader.id, text(&ui.wizard.loader_search))) continue;
                 count += 1;
-                const selected = ui.draft.loader == ui.browse_loader and if (ui.draft.loader_version) |version| std.mem.eql(u8, version, loader.id) else false;
-                const key = fmt("instance-loader-{s}-{s}", .{ @tagName(ui.browse_loader), loader.id });
+                const selected = ui.draft.loader == ui.wizard.browse_loader and if (ui.draft.loader_version) |version| std.mem.eql(u8, version, loader.id) else false;
+                const key = fmt("instance-loader-{s}-{s}", .{ @tagName(ui.wizard.browse_loader), loader.id });
                 if (wizardVersionRow(@src(), key, loader.id, loader.release_time, selected, !locked)) {
                     ui.queue(.choose_loader, loader.id);
-                    if (ui.pending) |*p| p.kind = ui.browse_loader;
+                    if (ui.pending) |*p| p.kind = ui.wizard.browse_loader;
                 }
                 _ = dvui.spacer(@src(), .{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, key))), .min_size_content = .{ .h = metrics.card_gap } });
             };

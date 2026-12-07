@@ -66,8 +66,8 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
         defer picker.deinit();
         dvui.tag("instance-settings-java-control", .{ .id = picker.menuItem.data().id, .rect = picker.menuItem.data().borderRectScale().r, .visible = picker.menuItem.data().visible() });
         if (dvui.focusedWidgetId() == picker.menuItem.data().id) {
-            ui.form_focus = @backingInt(picker.menuItem.data().id);
-            ui.form_subwindow = @backingInt(dvui.focusedSubwindowId());
+            ui.focus.widget = @backingInt(picker.menuItem.data().id);
+            ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
         }
         if (picker.dropped()) {
             if (picker.addChoiceLabel("自动选择")) chooseJava(&ui.draft, registered_java, 0) catch |err| {
@@ -103,8 +103,8 @@ fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, ta
     if (numeric and enabled) input.filterIn("0123456789");
     input.draw();
     if (enabled and dvui.focusedWidgetId() == input.data().id) {
-        ui.form_focus = @backingInt(input.data().id);
-        ui.form_subwindow = @backingInt(dvui.focusedSubwindowId());
+        ui.focus.widget = @backingInt(input.data().id);
+        ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
     }
 }
 
@@ -121,8 +121,8 @@ fn installedDebug(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void 
     knob.deinit();
     track.deinit();
     if (enabled and dvui.focusedWidgetId() == control.data().id) {
-        ui.form_focus = @backingInt(control.data().id);
-        ui.form_subwindow = @backingInt(dvui.focusedSubwindowId());
+        ui.focus.widget = @backingInt(control.data().id);
+        ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
     }
 }
 
@@ -148,7 +148,7 @@ pub fn drawFormFailure(ui: *const Ui, tag: []const u8) void {
 
 pub fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *manager_module.Manager, registered_java: []const java_module.Runtime, enabled: bool) void {
     _ = doc;
-    const locked = !enabled or ui.submitted or ui.navigation != null or ui.pending != null or manager.isBusy() or manager.snapshot().phase == .awaiting_publication;
+    const locked = !enabled or ui.submitted or ui.navigation.isActive() or ui.pending != null or manager.isBusy() or manager.snapshot().phase == .awaiting_publication;
     if (settingsMode(ui.mode)) {
         const editable = !locked and ui.mode != .delete_confirm;
         {
@@ -201,8 +201,8 @@ pub fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *manager_module
         if (components.button(@src(), "删除", .{ .standalone = true, .tag = "instance-settings-delete", .expand = true, .placement = .footer, .enabled = editable, .destructive = true })) {
             // Restore the actual trigger, rather than an older entry that would scroll into view.
             if (dvui.tagGet("instance-settings-delete")) |trigger| {
-                ui.form_focus = @backingInt(trigger.id);
-                ui.form_subwindow = @backingInt(dvui.subwindowCurrentId());
+                ui.focus.widget = @backingInt(trigger.id);
+                ui.focus.subwindow = @backingInt(dvui.subwindowCurrentId());
             }
             ui.queue(.ask_delete, ui.draft.id);
         }

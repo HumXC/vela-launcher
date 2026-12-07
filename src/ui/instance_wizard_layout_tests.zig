@@ -276,7 +276,7 @@ const Frame = struct {
         try dvui.testing.click(.left);
         if (catalogue.phase == .loading or loader_render_phase == .working) {
             _ = try boundedFrames();
-            const still_animated = ui.mode == .create and switch (ui.create_step) {
+            const still_animated = ui.mode == .create and switch (ui.wizard.step) {
                 .version => catalogue.phase == .loading,
                 .loader => loader_render_phase == .working,
                 .confirm => false,
@@ -298,7 +298,7 @@ const Frame = struct {
         try expectInside((try dvui.testing.tagGet("wizard-test-sidebar")).rect, navigation.rect);
         try expectInside(navigation.rect, navigation.text);
         try expectInside(navigation.clip, navigation.text);
-        const left = try tagged(if (ui.create_step == .version) "instance-wizard-cancel" else "instance-wizard-previous", true);
+        const left = try tagged(if (ui.wizard.step == .version) "instance-wizard-cancel" else "instance-wizard-previous", true);
         const right = try tagged(primary, enabled);
         const body = (try dvui.testing.tagGet("wizard-test-body")).rect;
         const side = (try dvui.testing.tagGet("wizard-test-sidebar")).rect;
@@ -317,7 +317,7 @@ const Frame = struct {
             try std.testing.expectApproxEqAbs(width, side.w, 1);
         } else sidebar_border_width = side.w;
         try std.testing.expect(left.rect.x + left.rect.w + 16 <= right.rect.x + 0.1);
-        const left_key = if (ui.create_step == .version) "instance-wizard-cancel" else "instance-wizard-previous";
+        const left_key = if (ui.wizard.step == .version) "instance-wizard-cancel" else "instance-wizard-previous";
         const left_border = try renderedControlBounds(left_key);
         const right_border = try renderedControlBounds(primary);
         const available = (try dvui.testing.tagGet("instance-wizard-footer")).rect.w;
@@ -328,7 +328,7 @@ const Frame = struct {
         try std.testing.expectApproxEqAbs(expected_width, right_border.w, 0.1);
         try std.testing.expectApproxEqAbs(left_border.w, right_border.w, 0.1);
         try std.testing.expectApproxEqAbs(left_border.y, right_border.y, 0.1);
-        const left_label = if (ui.create_step == .version) "instance-wizard-cancel-label" else "instance-wizard-previous-label";
+        const left_label = if (ui.wizard.step == .version) "instance-wizard-cancel-label" else "instance-wizard-previous-label";
         try renderedFont(left_label, 16);
         try expectInside(left_border, try renderedTextBounds(left_label));
         var primary_label_buffer: [96]u8 = undefined;
@@ -960,11 +960,11 @@ fn versionFlow() !void {
     try std.testing.expect(Frame.ui.draft.base.?.ptr != catalogue_entries[0].id.ptr);
     try std.testing.expectEqualStrings("1.21.1-3", std.mem.sliceTo(&Frame.ui.draft.name, 0));
     try Frame.click("instance-wizard-next");
-    try std.testing.expectEqual(wizard.CreateStep.loader, Frame.ui.create_step);
+    try std.testing.expectEqual(wizard.CreateStep.loader, Frame.ui.wizard.step);
     try Frame.footers("instance-wizard-next", true);
     // With no loader selected the real footer action skips directly to vanilla confirmation.
     try Frame.click("instance-wizard-next");
-    try std.testing.expectEqual(wizard.CreateStep.confirm, Frame.ui.create_step);
+    try std.testing.expectEqual(wizard.CreateStep.confirm, Frame.ui.wizard.step);
     try std.testing.expectEqual(config.Loader.vanilla, Frame.ui.draft.loader);
     try Frame.footers("instance-wizard-install", true);
     try confirmGeometry();
@@ -974,7 +974,7 @@ fn versionFlow() !void {
     try dvui.testing.writeText("Personal world");
     try dvui.testing.settle(Frame.draw);
     try std.testing.expectEqualStrings("Personal world", std.mem.sliceTo(&Frame.ui.draft.name, 0));
-    try std.testing.expect(Frame.ui.name_custom);
+    try std.testing.expect(Frame.ui.wizard.name_custom);
     try Frame.click("instance-wizard-previous");
     try Frame.click("instance-wizard-next");
     try std.testing.expectEqualStrings("Personal world", std.mem.sliceTo(&Frame.ui.draft.name, 0));
@@ -1243,14 +1243,14 @@ fn loaderMetadataStates() !void {
     _ = try loadingFeedback(true, false);
     Frame.loader_render_phase = null;
     Frame.fetch_outcome = .empty;
-    Frame.ui.browse_loader = .quilt;
+    Frame.ui.wizard.browse_loader = .quilt;
     try Frame.manager.loadLoaders("1.21.1", .quilt);
     try dvui.testing.settle(Frame.draw);
     _ = try loadingFeedback(true, false);
     try std.testing.expect(try renderedMessage("此 Minecraft 版本暂无可用加载器版本，可继续使用原版。"));
     try Frame.footers("instance-wizard-next", true);
     Frame.fetch_outcome = .non_public_address;
-    Frame.ui.browse_loader = .neoforge;
+    Frame.ui.wizard.browse_loader = .neoforge;
     try Frame.manager.loadLoaders("1.21.1", .neoforge);
     try dvui.testing.settle(Frame.draw);
     _ = try loadingFeedback(true, false);
@@ -1261,7 +1261,7 @@ fn loaderMetadataStates() !void {
     try std.testing.expect(!try renderedMessage("重试"));
     try Frame.footers("instance-wizard-next", true);
     Frame.fetch_outcome = .failed;
-    Frame.ui.browse_loader = .forge;
+    Frame.ui.wizard.browse_loader = .forge;
     try Frame.manager.loadLoaders("1.21.1", .forge);
     try dvui.testing.settle(Frame.draw);
     _ = try loadingFeedback(true, false);
@@ -1276,7 +1276,7 @@ fn loaderMetadataStates() !void {
     _ = try loadingFeedback(true, true);
     try Frame.click("instance-wizard-previous");
     Frame.loader_render_phase = null;
-    try std.testing.expectEqual(wizard.CreateStep.version, Frame.ui.create_step);
+    try std.testing.expectEqual(wizard.CreateStep.version, Frame.ui.wizard.step);
     try std.testing.expect(dvui.tagGet("instance-loader-loading") == null);
 }
 
