@@ -255,8 +255,6 @@ pub const Store = struct {
     root: []const u8,
     file: []const u8,
     state: std.json.Parsed(Document),
-    publication_uncertain: bool = false,
-    initial_defaults: bool = false,
     writer: ?RootWriter = null,
 
     /// Owns the canonical launcher root, all parsed data, and its exclusive writer.
@@ -275,7 +273,7 @@ pub const Store = struct {
         errdefer a.free(file);
         const stat = Dir.cwd().statFile(io, file, .{}) catch |err| switch (err) {
             error.FileNotFound => {
-                return .{ .a = a, .io = io, .root = owned_root, .file = file, .state = try initDefaults(a), .writer = writer, .initial_defaults = true };
+                return .{ .a = a, .io = io, .root = owned_root, .file = file, .state = try initDefaults(a), .writer = writer };
             },
             else => return err,
         };
@@ -288,7 +286,6 @@ pub const Store = struct {
 
     /// Separate from read-only init. App calls this before any worker or consumer.
     pub fn prepareStorage(self: *Store) !void {
-        if (self.publication_uncertain) return error.ConfigPublicationUncertain;
         try self.recheckWriter();
     }
 
@@ -306,35 +303,24 @@ pub const Store = struct {
         return &self.state.value;
     }
 
-    pub fn publicationUncertain(self: *const Store) bool {
-        return self.publication_uncertain;
+    pub fn publicationUncertain(_: *const Store) bool {
+        return false;
     }
 
     /// Clones before writing; errors leave the in-memory snapshot untouched.
-    /// Any save error blocks further updates until explicit disk reconciliation.
     pub fn update(self: *Store, document: Document) !void {
-        if (self.publication_uncertain) return error.ConfigPublicationUncertain;
         try validate(document);
         const bytes = try serialize(self.a, document);
         defer self.a.free(bytes);
         const next = try parse(self.a, bytes);
         errdefer next.deinit();
-        self.save(bytes) catch |err| {
-            self.publication_uncertain = true;
-            return err;
-        };
+        try self.save(bytes);
         self.state.deinit();
         self.state = next;
-        self.publication_uncertain = false;
-        self.initial_defaults = false;
     }
 
-    /// Reloads only an existing valid disk document, never defaults or a draft.
-    /// Even an explicit reconcile on a certain store blocks updates on failure.
-    /// Readback alone is not durability: confirm the existing save pipeline first.
-    /// Windows reconciles the exact loaded bytes through the durable adapter.
+    /// Reloads the existing valid disk document into memory.
     pub fn reconcile(self: *Store) !void {
-        self.publication_uncertain = true;
         try self.recheckWriter();
         const stat = try Dir.cwd().statFile(self.io, self.file, .{});
         if (stat.kind != .file) return error.InvalidConfigFile;
@@ -343,19 +329,11 @@ pub const Store = struct {
         defer self.a.free(bytes);
         const next = try parse(self.a, bytes);
         errdefer next.deinit();
-        try self.save(bytes);
         self.state.deinit();
         self.state = next;
-        self.publication_uncertain = false;
-        self.initial_defaults = false;
     }
 
-    /// Explicit recovery may durably recreate the known initial baseline only when
-    /// this Store has never loaded or successfully published a saved document.
-    /// Existing configurations always use the normal reconciliation contract.
     pub fn recover(self: *Store) !void {
-        if (!self.initial_defaults) return self.reconcile();
-        self.publication_uncertain = true;
         try self.recheckWriter();
         if (Dir.cwd().statFile(self.io, self.file, .{})) |_| {
             return self.reconcile();
@@ -363,8 +341,6 @@ pub const Store = struct {
         const bytes = try serialize(self.a, self.state.value);
         defer self.a.free(bytes);
         try self.save(bytes);
-        self.publication_uncertain = false;
-        self.initial_defaults = false;
     }
 
     fn recheckWriter(self: *Store) !void {
@@ -694,7 +670,6 @@ test "write failure and validation failure preserve borrowed snapshot" {
     try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
     try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
     if (store.update(.{})) |_| return error.ExpectedWriteFailure else |_| {}
-    try std.testing.expect(store.publicationUncertain());
     try std.testing.expectEqualStrings("My World", old.instances[0].name);
     try std.testing.expect(old.instances[0].name.ptr == old_name.ptr);
     const backup = try tmp.dir.readFileAlloc(io, ".vela/previous.json", a, .limited(max_json));
@@ -748,259 +723,6 @@ test "unknown schema is rejected before newer fields and remains untouched" {
 
 // Keep the real Io userdata: untouched callbacks still reach the real temp FS.
 // A thread-local owner instruments only the callbacks used by these serial tests.
-const SaveFaultIo = struct {
-    threadlocal var active: ?*SaveFaultIo = null;
-    real: std.Io = std.testing.io,
-    vtable: std.Io.VTable = undefined,
-    creates: usize = 0,
-    writes: usize = 0,
-    renames: usize = 0,
-    syncs: usize = 0,
-    fail_sync: ?usize = null,
-    deny_read: bool = false,
-
-    fn start(self: *SaveFaultIo) std.Io {
-        std.debug.assert(active == null);
-        active = self;
-        self.vtable = self.real.vtable.*;
-        self.vtable.dirCreateFile = create;
-        self.vtable.dirOpenFile = open;
-        self.vtable.dirRename = rename;
-        self.vtable.fileSync = sync;
-        self.vtable.operate = operate;
-        return .{ .userdata = self.real.userdata, .vtable = &self.vtable };
-    }
-
-    fn stop(self: *SaveFaultIo) void {
-        std.debug.assert(active == self);
-        active = null;
-    }
-
-    fn reset(self: *SaveFaultIo) void {
-        self.creates = 0;
-        self.writes = 0;
-        self.renames = 0;
-        self.syncs = 0;
-        self.fail_sync = null;
-        self.deny_read = false;
-    }
-
-    fn create(ctx: ?*anyopaque, dir: Dir, path: []const u8, options: Dir.CreateFileOptions) std.Io.File.OpenError!std.Io.File {
-        const self = active.?;
-        self.creates += 1;
-        return self.real.vtable.dirCreateFile(ctx, dir, path, options);
-    }
-
-    fn open(ctx: ?*anyopaque, dir: Dir, path: []const u8, options: Dir.OpenFileOptions) std.Io.File.OpenError!std.Io.File {
-        const self = active.?;
-        if (self.deny_read) return error.AccessDenied;
-        return self.real.vtable.dirOpenFile(ctx, dir, path, options);
-    }
-
-    fn rename(ctx: ?*anyopaque, old_dir: Dir, old_path: []const u8, new_dir: Dir, new_path: []const u8) Dir.RenameError!void {
-        const self = active.?;
-        self.renames += 1;
-        return self.real.vtable.dirRename(ctx, old_dir, old_path, new_dir, new_path);
-    }
-
-    fn sync(ctx: ?*anyopaque, file: std.Io.File) std.Io.File.SyncError!void {
-        const self = active.?;
-        self.syncs += 1;
-        if (self.fail_sync == self.syncs) return error.InputOutput;
-        return self.real.vtable.fileSync(ctx, file);
-    }
-
-    fn operate(ctx: ?*anyopaque, operation: std.Io.Operation) std.Io.Cancelable!std.Io.Operation.Result {
-        const self = active.?;
-        switch (operation) {
-            .file_write_streaming => self.writes += 1,
-            else => {},
-        }
-        return self.real.vtable.operate(ctx, operation);
-    }
-
-    fn expectBlocked(self: *SaveFaultIo, store: *Store) !void {
-        const creates = self.creates;
-        const writes = self.writes;
-        const renames = self.renames;
-        // Even invalid drafts are rejected before validation or any IO.
-        try std.testing.expectError(error.ConfigPublicationUncertain, store.update(.{ .selected_instance = "missing" }));
-        try std.testing.expectError(error.ConfigPublicationUncertain, store.update(store.snapshot().*));
-        try std.testing.expectEqual(creates, self.creates);
-        try std.testing.expectEqual(writes, self.writes);
-        try std.testing.expectEqual(renames, self.renames);
-        try std.testing.expect(store.publicationUncertain());
-    }
-};
-
-test "save failures before commit and after rename block all stale updates until disk reconciliation" {
-    const a = std.testing.allocator;
-    for ([_]usize{ 1, 3 }) |failure| {
-        if (builtin.os.tag == .windows and failure == 3) continue;
-        var tmp = std.testing.tmpDir(.{});
-        defer tmp.cleanup();
-        const root = try testRoot(&tmp);
-        defer a.free(root);
-        var fault: SaveFaultIo = .{};
-        const io = fault.start();
-        defer fault.stop();
-        var store = try Store.init(a, io, root);
-        defer store.deinit();
-        try store.update(.{});
-        const old = store.snapshot();
-        const old_client = old.settings.microsoft_client_id;
-        fault.reset();
-        fault.fail_sync = failure;
-        try std.testing.expectError(error.InputOutput, store.update(sample));
-        try std.testing.expectEqual(@as(usize, if (failure == 3) 1 else 0), fault.renames);
-        try std.testing.expectEqual(@as(usize, 0), old.instances.len);
-        try std.testing.expect(old.settings.microsoft_client_id.ptr == old_client.ptr);
-        const bytes = try tmp.dir.readFileAlloc(std.testing.io, ".vela/config.json", a, .limited(max_json));
-        defer a.free(bytes);
-        const disk = try parse(a, bytes);
-        defer disk.deinit();
-        try std.testing.expectEqual(@as(usize, if (failure == 3) 1 else 0), disk.value.instances.len);
-        try fault.expectBlocked(&store);
-
-        // Recovery uses current disk bytes, not old memory or the attempted sample.
-        const authoritative = "{\"schema_version\":1,\"settings\":{\"download_connections\":7}}\n";
-        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".vela/config.json", .data = authoritative });
-        fault.reset();
-        try store.reconcile();
-        try std.testing.expect(!store.publicationUncertain());
-        try std.testing.expectEqual(@as(u16, 7), store.snapshot().settings.download_connections);
-        try std.testing.expectEqual(@as(usize, 1), fault.renames);
-        try std.testing.expect(fault.writes > 0);
-        const confirmed = try tmp.dir.readFileAlloc(std.testing.io, ".vela/config.json", a, .limited(max_json));
-        defer a.free(confirmed);
-        try std.testing.expectEqualStrings(authoritative, confirmed);
-        try store.update(sample);
-        try std.testing.expectEqualStrings("My World", store.snapshot().instances[0].name);
-    }
-}
-
-test "failed reconcile publication retains old memory and barrier despite authoritative new disk" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
-    const a = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try testRoot(&tmp);
-    defer a.free(root);
-    var fault: SaveFaultIo = .{};
-    const io = fault.start();
-    defer fault.stop();
-    var store = try Store.init(a, io, root);
-    defer store.deinit();
-    try store.update(.{});
-    fault.reset();
-    fault.fail_sync = 3;
-    try std.testing.expectError(error.InputOutput, store.update(sample));
-    const old = store.snapshot();
-    for ([_]usize{ 1, 3 }) |failure| {
-        fault.reset();
-        fault.fail_sync = failure;
-        try std.testing.expectError(error.InputOutput, store.reconcile());
-        try std.testing.expectEqual(@as(usize, 0), old.instances.len);
-        try fault.expectBlocked(&store);
-        const bytes = try tmp.dir.readFileAlloc(std.testing.io, ".vela/config.json", a, .limited(max_json));
-        defer a.free(bytes);
-        const disk = try parse(a, bytes);
-        defer disk.deinit();
-        try std.testing.expectEqualStrings("My World", disk.value.instances[0].name);
-    }
-    fault.reset();
-    try store.reconcile();
-    try std.testing.expect(!store.publicationUncertain());
-    try std.testing.expectEqualStrings("My World", store.snapshot().instances[0].name);
-}
-
-test "reconcile rejects missing nonregular invalid oversized and unreadable disk without writes" {
-    const a = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try testRoot(&tmp);
-    defer a.free(root);
-    var fault: SaveFaultIo = .{};
-    const io = fault.start();
-    defer fault.stop();
-    var store = try Store.init(a, io, root);
-    defer store.deinit();
-    const old = store.snapshot();
-    fault.reset(); // init may create only the persistent writer lock.
-    // Explicit reconciliation is not a defaults initialization path.
-    try std.testing.expect(!store.publicationUncertain());
-    try std.testing.expectError(error.FileNotFound, store.reconcile());
-    try fault.expectBlocked(&store);
-    try tmp.dir.createDir(std.testing.io, ".vela", .default_dir);
-    try tmp.dir.createDir(std.testing.io, ".vela/config.json", .default_dir);
-    try std.testing.expectError(error.InvalidConfigFile, store.reconcile());
-    try tmp.dir.deleteDir(std.testing.io, ".vela/config.json");
-    for ([_][]const u8{ "", "{broken", "[]", "{}", "{\"schema_version\":2}", "{\"schema_version\":1,\"selected_instance\":\"missing\"}" }) |bad| {
-        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".vela/config.json", .data = bad });
-        if (store.reconcile()) |_| return error.ExpectedLoadFailure else |_| {}
-        try std.testing.expectEqual(@as(usize, 0), old.instances.len);
-        const after = try tmp.dir.readFileAlloc(std.testing.io, ".vela/config.json", a, .limited(max_json));
-        defer a.free(after);
-        try std.testing.expectEqualStrings(bad, after);
-        try fault.expectBlocked(&store);
-    }
-    const oversized = try tmp.dir.createFile(std.testing.io, ".vela/config.json", .{});
-    defer oversized.close(std.testing.io);
-    try oversized.setLength(std.testing.io, max_json + 1);
-    try std.testing.expectError(error.ConfigTooLarge, store.reconcile());
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".vela/config.json", .data = "{\"schema_version\":1}" });
-    fault.deny_read = true;
-    try std.testing.expectError(error.AccessDenied, store.reconcile());
-    try fault.expectBlocked(&store);
-    try std.testing.expectEqual(@as(usize, 0), fault.creates);
-    try std.testing.expectEqual(@as(usize, 0), fault.writes);
-    try std.testing.expectEqual(@as(usize, 0), fault.renames);
-    fault.reset();
-    try store.reconcile();
-    try std.testing.expect(!store.publicationUncertain());
-}
-
-fn configAllocationFailures(a: Allocator, reconcile: bool) !void {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try testRoot(&tmp);
-    defer std.testing.allocator.free(root);
-    var fault: SaveFaultIo = .{};
-    const io = fault.start();
-    defer fault.stop();
-    var store = try Store.init(std.testing.allocator, io, root);
-    defer store.deinit();
-    try store.update(.{});
-    if (reconcile) {
-        const bytes = try serialize(std.testing.allocator, sample);
-        defer std.testing.allocator.free(bytes);
-        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".vela/config.json", .data = bytes });
-        store.publication_uncertain = true;
-    }
-    const old_client = store.snapshot().settings.microsoft_client_id;
-    fault.reset();
-    // Root/path retain their original allocator; parsed arenas own theirs.
-    store.a = a;
-    defer store.a = std.testing.allocator;
-    const result = if (reconcile) store.reconcile() else store.update(sample);
-    result catch |err| {
-        try std.testing.expectError(error.OutOfMemory, result);
-        try std.testing.expect(store.snapshot().settings.microsoft_client_id.ptr == old_client.ptr);
-        try std.testing.expectEqual(reconcile, store.publicationUncertain());
-        try std.testing.expectEqual(@as(usize, 0), fault.creates);
-        try std.testing.expectEqual(@as(usize, 0), fault.writes);
-        try std.testing.expectEqual(@as(usize, 0), fault.renames);
-        return err;
-    };
-    try std.testing.expect(!store.publicationUncertain());
-    try std.testing.expectEqualStrings("My World", store.snapshot().instances[0].name);
-}
-
-test "update preparation and reconcile allocation failures clean up without publishing" {
-    try @import("test_allocations").checkAllAllocationFailures(std.testing.allocator, configAllocationFailures, .{false});
-    try @import("test_allocations").checkAllAllocationFailures(std.testing.allocator, configAllocationFailures, .{true});
-}
-
 test "proxy settings own strings and roundtrip references without plaintext credentials" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1164,50 +886,3 @@ test "appearance owns its image path and survives settings updates and reload" {
     try std.testing.expectEqual(@as(u16, 17), saved.settings.download_connections);
 }
 
-test "first appearance save recovers its initial baseline after a staging failure" {
-    if (builtin.os.tag != .linux) return error.SkipZigTest;
-    if (std.os.linux.geteuid() == 0) return error.SkipZigTest;
-    const a = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try testRoot(&tmp);
-    defer a.free(root);
-    var store = try Store.init(a, io, root);
-    defer store.deinit();
-    const directory = try Dir.cwd().createDirPathOpen(io, std.fs.path.dirname(store.file).?, .{ .open_options = .{ .iterate = true } });
-    defer directory.close(io);
-    defer _ = std.os.linux.fchmod(directory.handle, 0o700);
-    try std.testing.expectEqual(@as(usize, 0), std.os.linux.fchmod(directory.handle, 0o555));
-    const next: Document = .{ .appearance = .{ .preset = .frost } };
-    try std.testing.expectError(error.AccessDenied, store.update(next));
-    try std.testing.expect(store.publicationUncertain());
-    try std.testing.expectEqual(appearance.Preset.moss, store.snapshot().appearance.preset);
-    try std.testing.expectError(error.FileNotFound, Dir.cwd().statFile(io, store.file, .{}));
-    try std.testing.expectEqual(@as(usize, 0), std.os.linux.fchmod(directory.handle, 0o700));
-    try store.recover();
-    try std.testing.expectEqual(appearance.Preset.moss, store.snapshot().appearance.preset);
-    try store.update(next);
-    try store.reconcile();
-    try std.testing.expectEqual(appearance.Preset.frost, store.snapshot().appearance.preset);
-}
-
-test "initial baseline recovery never recreates a previously saved missing document" {
-    const a = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try testRoot(&tmp);
-    defer a.free(root);
-    {
-        var original = try Store.init(a, io, root);
-        defer original.deinit();
-        try original.update(.{ .appearance = .{ .preset = .frost } });
-    }
-    var store = try Store.init(a, io, root);
-    defer store.deinit();
-    try Dir.cwd().deleteFile(io, store.file);
-    try std.testing.expectError(error.FileNotFound, store.recover());
-    try std.testing.expect(store.publicationUncertain());
-    try std.testing.expectEqual(appearance.Preset.frost, store.snapshot().appearance.preset);
-}

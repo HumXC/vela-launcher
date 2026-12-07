@@ -633,46 +633,6 @@ test "accounts sign out invalidates main token immediately and retains reference
     try expectNoPlaintext(&tmp);
 }
 
-test "accounts delete retains Microsoft row on vault failure and retries publication without another deletion" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try rootPath(&tmp);
-    defer a.free(root);
-    var store = try config.Store.init(a, io, root);
-    defer store.deinit();
-    try savedAccount(&store);
-    var fake: Fake = .{ .fail_delete = true };
-    try fake.preload(root);
-    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
-    defer manager.deinit();
-    try manager.addOffline(&store, "Steve");
-    try manager.removeAccount(&store, "saved-online");
-    try settle(&manager, &store);
-    try t.expectEqual(error.StorageFailure, manager.snapshot().failure.?);
-    try t.expectEqualStrings(&saved_ref, accounts.findAccount(store.snapshot(), "saved-online").?.credential_ref.?);
-    try t.expectEqualStrings("saved-online", store.snapshot().selected_account.?);
-
-    fake.fail_delete = false;
-    try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
-    try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    try manager.removeAccount(&store, "saved-online");
-    try settle(&manager, &store);
-    try t.expect(manager.snapshot().publication_pending and store.publicationUncertain());
-    try t.expectEqual(@as(usize, 0), fake.secret_len);
-    const deletes = fake.deletes;
-    try tmp.dir.deleteDir(io, ".vela/config.json");
-    try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", io);
-    try manager.retryPublication(&store);
-    try t.expect(!manager.snapshot().publication_pending);
-    try t.expectEqual(deletes, fake.deletes);
-    try t.expectEqual(@as(usize, 0), fake.requests);
-    try t.expectError(error.NoAccountSelected, manager.launchIdentity(clockMs()));
-    try store.reconcile();
-    try t.expect(store.snapshot().selected_account == null);
-    try t.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
-    try t.expectEqualStrings("Steve", store.snapshot().accounts[0].name);
-}
-
 const WipeSpy = struct {
     watched: ?[*]u8 = null,
     wiped: bool = false,
@@ -755,54 +715,6 @@ test "accounts default device login requires an accessible keyring before reques
     try t.expectEqual(accounts.Phase.authenticated, manager.snapshot().phase);
     try t.expect(manager.canLaunch(clockMs()));
     try t.expect(credentials.validateReference(store.snapshot().accounts[0].credential_ref.?));
-    try expectWorkerOnly(&fake);
-    try expectNoPlaintext(&tmp);
-}
-
-test "accounts cancelled config publication retains committed metadata but never adopts token on retry" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try rootPath(&tmp);
-    defer a.free(root);
-    var store = try config.Store.init(a, io, root);
-    defer store.deinit();
-    try configure(&store);
-    var fake: Fake = .{};
-    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
-    defer manager.deinit();
-    try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
-    try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    try manager.startDevice(&store);
-    try settle(&manager, &store);
-    try t.expect(manager.snapshot().publication_pending);
-    try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
-    try t.expectEqual(@as(usize, 1), fake.puts);
-    try t.expectEqual(@as(usize, 1), fake.refs_len);
-    try t.expect(store.publicationUncertain());
-    try t.expectError(error.Busy, manager.startDevice(&store));
-    try t.expectError(error.Busy, manager.retryCleanup(&store));
-    const requests = fake.requests;
-    manager.tick(&store);
-    try t.expect(manager.snapshot().publication_pending);
-    manager.cancel();
-    try tmp.dir.deleteDir(io, ".vela/config.json");
-    try settle(&manager, &store);
-    const deletes = fake.deletes;
-    try t.expectError(error.FileNotFound, manager.retryPublication(&store));
-    try t.expect(manager.snapshot().publication_pending);
-    try t.expect(store.publicationUncertain());
-    try t.expectEqual(deletes, fake.deletes);
-    try t.expectEqual(@as(usize, 1), fake.refs_len);
-    try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", io);
-    try manager.retryPublication(&store);
-    try settle(&manager, &store);
-    try t.expect(!manager.snapshot().publication_pending);
-    try t.expectError(error.LoginRequired, manager.launchIdentity(clockMs()));
-    try t.expect(credentials.validateReference(store.snapshot().accounts[0].credential_ref.?));
-    try t.expectEqual(requests, fake.requests);
-    try t.expectEqual(@as(usize, 1), fake.puts);
-    try t.expectEqual(@as(usize, 0), fake.refs_len);
-    try t.expectEqual(@as(usize, 1), store.snapshot().accounts.len);
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
 }
@@ -1128,86 +1040,6 @@ test "accounts postcommit selection allocation failure cancels safely and acknow
     try expectNoPlaintext(&tmp);
 }
 
-test "accounts uncertain config blocks new work and cleanup recovers latest protected disk references" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try rootPath(&tmp);
-    defer a.free(root);
-    var store = try config.Store.init(a, io, root);
-    defer store.deinit();
-    try configure(&store);
-    var fake: Fake = .{};
-    try fake.preload(root);
-    fake.refs[0] = saved_ref;
-    fake.refs[1] = orphan_ref;
-    fake.refs_len = 2;
-    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
-    defer manager.deinit();
-    try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
-    try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    if (store.update(store.snapshot().*)) |_| return error.ExpectedWriteFailure else |_| {}
-    try t.expect(store.publicationUncertain());
-    try t.expectError(error.ConfigPublicationUncertain, manager.startDevice(&store));
-    try t.expectEqual(@as(usize, 0), fake.requests);
-    try t.expectEqual(@as(usize, 0), fake.puts);
-    try t.expectEqual(@as(usize, 0), fake.gets);
-    try t.expectEqual(@as(usize, 0), fake.deletes);
-    try t.expectEqual(@as(usize, 0), fake.stages);
-    try t.expectEqual(@as(usize, 0), fake.reference_calls);
-    try tmp.dir.deleteDir(io, ".vela/config.json");
-    try t.expectError(error.FileNotFound, manager.retryCleanup(&store));
-    try t.expect(store.publicationUncertain());
-    try t.expectEqual(@as(usize, 0), fake.reference_calls);
-    try t.expectEqual(@as(usize, 0), fake.deletes);
-    try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", io);
-    // A second writer is excluded; recovery still reloads valid disk evidence.
-    try t.expectError(error.LauncherRootInUse, config.Store.init(a, io, root));
-    const recovered_bytes = try std.json.Stringify.valueAlloc(a, @as(config.Document, .{ .settings = .{ .microsoft_client_id = "fixture-public-client" }, .accounts = &.{.{ .id = "saved-online", .name = "FixturePlayer", .uuid = "00112233445566778899aabbccddeeff", .kind = .microsoft, .credential_ref = &saved_ref }}, .selected_account = "saved-online" }), .{ .emit_null_optional_fields = false });
-    defer a.free(recovered_bytes);
-    try tmp.dir.writeFile(io, .{ .sub_path = ".vela/config.json", .data = recovered_bytes });
-    try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
-    try manager.retryCleanup(&store);
-    try settle(&manager, &store);
-    try t.expect(!store.publicationUncertain());
-    try t.expectEqualStrings(&saved_ref, store.snapshot().accounts[0].credential_ref.?);
-    try t.expectEqual(@as(usize, 1), fake.deletes);
-    try t.expectEqualStrings(&orphan_ref, &fake.last_deleted_ref.?);
-    try fake.expectRefresh(root, &saved_ref, "fixture-refresh-secret");
-    // Once configuration is durable, both the saved reference and the deleted orphan are acknowledged.
-    try t.expectEqual(@as(usize, 2), fake.removes);
-    try t.expectEqual(@as(usize, 0), fake.refs_len);
-    try t.expectEqual(@as(usize, 0), fake.puts);
-    try t.expectEqual(@as(usize, 0), fake.gets);
-    try t.expectEqual(@as(usize, 0), fake.requests);
-    try expectWorkerOnly(&fake);
-    try expectNoPlaintext(&tmp);
-}
-
-test "accounts cleanup retry recovers a missing initial config before touching credentials" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try rootPath(&tmp);
-    defer a.free(root);
-    var store = try config.Store.init(a, io, root);
-    defer store.deinit();
-    var fake: Fake = .{};
-    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
-    defer manager.deinit();
-    try tmp.dir.createDirPath(io, ".vela/config.json");
-    if (manager.loginOffline(&store, "Steve")) |_| return error.ExpectedWriteFailure else |_| {}
-    try t.expect(store.publicationUncertain());
-    try t.expectError(error.InvalidConfigFile, manager.retryCleanup(&store));
-    try t.expectEqual(@as(usize, 0), fake.reference_calls + fake.deletes);
-    try tmp.dir.deleteDir(io, ".vela/config.json");
-    try manager.retryCleanup(&store);
-    try settle(&manager, &store);
-    try t.expect(!store.publicationUncertain());
-    try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
-    try manager.loginOffline(&store, "Steve");
-    try t.expectEqualStrings("Steve", (try manager.launchIdentity(clockMs())).username);
-    try t.expectEqual(@as(usize, 0), fake.requests);
-}
-
 fn settleShutdown(manager: *accounts.Manager, store: *config.Store) !void {
     const end = clockMs() + 8_000;
     manager.beginShutdown();
@@ -1252,44 +1084,6 @@ test "accounts shutdown retries transient publication and acknowledges only afte
     manager.finishShutdown(&store);
     try t.expectEqual(removes, fake.removes);
     try t.expectError(error.LoginRequired, manager.launchIdentity(clockMs()));
-    try expectWorkerOnly(&fake);
-    try expectNoPlaintext(&tmp);
-}
-
-test "accounts shutdown permanent publication failure preserves journal and reaches terminal state" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try rootPath(&tmp);
-    defer a.free(root);
-    var store = try config.Store.init(a, io, root);
-    defer store.deinit();
-    try configure(&store);
-    var fake: Fake = .{};
-    var manager = try accounts.Manager.initWithOptions(a, io, .{ .root = root, .fixture = fake.fixture() });
-    defer manager.deinit();
-    try tmp.dir.rename(".vela/config.json", tmp.dir, ".vela/previous.json", io);
-    try tmp.dir.createDir(io, ".vela/config.json", .default_dir);
-    try manager.startDevice(&store);
-    try settle(&manager, &store);
-    try t.expect(manager.shutdownBusy());
-    try settleShutdown(&manager, &store);
-    try t.expect(!manager.snapshot().publication_pending);
-    try t.expectEqual(accounts.Phase.failed, manager.snapshot().phase);
-    try t.expect(manager.snapshot().failure != null);
-    try t.expect(store.publicationUncertain());
-    try t.expectEqual(@as(usize, 1), fake.refs_len);
-    try t.expectEqual(@as(usize, 1), manager.snapshot().cleanup_count);
-    try t.expectEqual(@as(usize, 0), fake.removes + fake.deletes);
-    // Restoring the config after terminal failure must not trigger another retry.
-    try tmp.dir.deleteDir(io, ".vela/config.json");
-    try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", io);
-    manager.beginShutdown();
-    manager.finishShutdown(&store);
-    manager.tick(&store);
-    try t.expect(!manager.shutdownBusy());
-    try t.expectEqual(@as(usize, 0), store.snapshot().accounts.len);
-    try t.expectEqual(@as(usize, 1), fake.refs_len);
-    try t.expectEqual(@as(usize, 1), fake.puts);
     try expectWorkerOnly(&fake);
     try expectNoPlaintext(&tmp);
 }

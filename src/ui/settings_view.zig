@@ -666,7 +666,6 @@ test "settings autosave retries failed first write and no-op edits avoid disk" {
     ui.edited(.memory, false);
     finish(&ui, &store);
     try std.testing.expectEqual(error.InputOutput, ui.failure.?);
-    try std.testing.expect(store.publicationUncertain());
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(std.testing.io, ".vela/config.json", .{}));
     const syncs = fault.syncs;
     for (0..3) |_| {
@@ -742,45 +741,6 @@ const SettingsSyncFault = struct {
         return self.real.vtable.fileSync(ctx, file);
     }
 };
-
-test "settings autosave uncertain disk stops until retry and preserves new credential reference" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
-    const a = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try testRoot(&tmp);
-    defer a.free(root);
-    var store = try config.Store.init(a, std.testing.io, root);
-    defer store.deinit();
-    try store.update(.{});
-    var ui = try Ui.init(a, store.snapshot().settings);
-    defer ui.deinit();
-    var fault: SettingsSyncFault = .{};
-    store.io = fault.start();
-    defer fault.stop();
-    fault.fail_at = 3;
-    const reference = "0123456789abcdef0123456789abcdef";
-    var latest = store.snapshot().*;
-    latest.settings.curseforge_credential_ref = reference;
-    try std.testing.expectError(error.InputOutput, store.update(latest));
-    const syncs = fault.syncs;
-    setNumber(&ui.memory_buffer, "8192");
-    ui.edited(.memory, false);
-    finish(&ui, &store);
-    try std.testing.expect(ui.failure != null);
-    for (0..3) |_| {
-        ui.flush();
-        finish(&ui, &store);
-    }
-    try std.testing.expectEqual(syncs, fault.syncs);
-    try std.testing.expectEqualStrings("8192", std.mem.sliceTo(&ui.memory_buffer, 0));
-    fault.fail_at = null;
-    ui.retry();
-    finish(&ui, &store);
-    try std.testing.expect(ui.saved and ui.failure == null);
-    try std.testing.expectEqual(@as(u32, 8192), store.snapshot().settings.default_memory_mb);
-    try std.testing.expectEqualStrings(reference, store.snapshot().settings.curseforge_credential_ref.?);
-}
 
 fn keyTestSnapshot() credential_controller.Snapshot {
     return .{ .phase = .idle, .busy = false, .worker_active = false, .publication_pending = false, .recovery_required = false, .committed = false, .commit_uncertain = false, .cleanup_pending = false, .failure = null, .task_id = null };

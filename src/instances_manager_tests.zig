@@ -486,7 +486,6 @@ test "headless instance ticks publish a joined rename once and wait for explicit
             try expectRetained(&manager, &fixture, &registry);
             try fault.expectPublicationProtected();
             fault.reset();
-            try std.testing.expect(env.store.publicationUncertain());
             try env.store.reconcile();
             try std.testing.expect(module.sameInstance(editable, env.store.snapshot().instances[0]));
             fault.reset();

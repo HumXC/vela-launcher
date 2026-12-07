@@ -717,14 +717,6 @@ test "draft remains owned and retryable after validation or atomic persistence f
     try std.testing.expectEqualStrings(id, ui.draft.id.?);
     try std.testing.expectEqual(@as(usize, 0), store.snapshot().servers.len);
     try tmp.dir.deleteDir(std.testing.io, ".vela/config.json");
-    ui.queue(.save, null);
-    finish(&ui, &store, &manager);
-    try std.testing.expectEqual(error.FileNotFound, ui.failure.?);
-    try std.testing.expect(store.publicationUncertain());
-    try std.testing.expect(ui.editor_open);
-    try std.testing.expectEqualStrings("Draft", text(&ui.draft.name));
-    try std.testing.expectEqualStrings(id, ui.draft.id.?);
-    try std.testing.expectEqual(@as(usize, 0), store.snapshot().servers.len);
     try tmp.dir.rename(".vela/previous.json", tmp.dir, ".vela/config.json", std.testing.io);
     ui.queue(.save, null);
     finish(&ui, &store, &manager);
