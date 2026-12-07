@@ -6,32 +6,28 @@ const paths_module = @import("../core/instances.zig");
 const content = @import("content_manager.zig");
 const presentation = @import("mods_snapshot.zig");
 const logicalPath = @import("mods_logical_path.zig").logicalPath;
+const SingleWorker = @import("single_worker.zig").SingleWorker;
 const A = std.mem.Allocator;
 const Io = std.Io;
 const worker_allocator = std.heap.page_allocator;
 
-const Job = struct {
+const ScanJob = struct {
     io: Io,
     directory: []u8,
     kind: local.Kind,
     generation: u64,
-    thread: ?std.Thread = null,
-    canceled: std.atomic.Value(bool) = .init(false),
-    done: std.atomic.Value(bool) = .init(false),
     result: ?local.Snapshot = null,
     failure: ?anyerror = null,
-    fn run(self: *Job) void {
-        self.result = local.scan(worker_allocator, self.io, self.directory, .{ .kind = self.kind, .cancel = &self.canceled }) catch |err| result: {
+
+    pub fn run(self: *ScanJob, canceled: *const std.atomic.Value(bool)) void {
+        self.result = local.scan(worker_allocator, self.io, self.directory, .{ .kind = self.kind, .cancel = canceled }) catch |err| result: {
             self.failure = err;
             break :result null;
         };
-        self.done.store(true, .release);
     }
-    fn destroy(self: *Job) void {
-        if (self.thread) |thread| thread.join();
+    pub fn deinit(self: *ScanJob, allocator: A) void {
         if (self.result) |*result| result.deinit();
-        worker_allocator.free(self.directory);
-        worker_allocator.destroy(self);
+        allocator.free(self.directory);
     }
 };
 
@@ -45,7 +41,7 @@ pub const Controller = struct {
     kind: local.Kind = .mod,
     generation: u64 = 0,
     inventory_revision: u64 = 0,
-    active: ?*Job = null,
+    worker: SingleWorker(ScanJob) = SingleWorker(ScanJob).init(worker_allocator),
     published: ?local.Snapshot = null,
     view_rows: []presentation.Row = &.{},
     view_key: ?ViewKey = null,
@@ -60,10 +56,7 @@ pub const Controller = struct {
         return .{ .allocator = a, .io = io, .paths = paths };
     }
     pub fn deinit(self: *Controller) void {
-        if (self.active) |job| {
-            job.canceled.store(true, .release);
-            job.destroy();
-        }
+        self.worker.deinit();
         self.clearPublished();
         if (self.instance_id) |value| self.allocator.free(value);
         if (self.instance_name) |value| self.allocator.free(value);
@@ -96,7 +89,7 @@ pub const Controller = struct {
         const owned_directory = try self.allocator.dupe(u8, directory);
         errdefer self.allocator.free(owned_directory);
         try backend.select(instance);
-        if (self.active) |job| job.canceled.store(true, .release);
+        self.worker.cancel();
         self.clearPublished();
         if (self.instance_id) |value| self.allocator.free(value);
         if (self.instance_name) |value| self.allocator.free(value);
@@ -114,35 +107,26 @@ pub const Controller = struct {
         self.generation +%= 1;
         self.failure = null;
         self.needs_scan = self.directory != null;
-        if (self.active) |job| job.canceled.store(true, .release);
+        self.worker.cancel();
         self.startPending();
     }
     fn startPending(self: *Controller) void {
-        if (!self.needs_scan or self.active != null or self.directory == null) return;
+        if (!self.needs_scan or self.worker.isBusy() or self.directory == null) return;
         self.needs_scan = false;
-        const job = worker_allocator.create(Job) catch |err| {
-            self.failure = err;
-            return;
-        };
         const directory = worker_allocator.dupe(u8, self.directory.?) catch |err| {
-            worker_allocator.destroy(job);
             self.failure = err;
             return;
         };
-        job.* = .{ .io = self.io, .directory = directory, .kind = self.kind, .generation = self.generation };
-        job.thread = std.Thread.spawn(.{}, Job.run, .{job}) catch |err| {
+        self.worker.start(.{ .io = self.io, .directory = directory, .kind = self.kind, .generation = self.generation }) catch |err| {
             worker_allocator.free(directory);
-            worker_allocator.destroy(job);
             self.failure = err;
             return;
         };
-        self.active = job;
     }
     pub fn tick(self: *Controller, backend: *content.Manager) void {
-        if (self.active) |job| if (job.done.load(.acquire)) {
-            if (job.thread) |thread| thread.join();
-            job.thread = null;
-            self.active = null;
+        if (self.worker.poll()) |completed| {
+            var job = completed;
+            defer job.deinit(worker_allocator);
             if (job.generation == self.generation) {
                 self.failure = job.failure;
                 if (job.result) |result| {
@@ -151,8 +135,7 @@ pub const Controller = struct {
                     job.result = null;
                 }
             }
-            job.destroy();
-        };
+        }
         self.startPending();
         if (self.mutation == .idle or backend.isBusy()) return;
         const snapshot = backend.snapshot();
@@ -177,10 +160,10 @@ pub const Controller = struct {
     pub fn cancel(self: *Controller) void {
         self.needs_scan = false;
         self.generation +%= 1;
-        if (self.active) |job| job.canceled.store(true, .release);
+        self.worker.cancel();
     }
     pub fn busy(self: *const Controller) bool {
-        return self.active != null or self.needs_scan or self.mutation != .idle;
+        return self.worker.isBusy() or self.needs_scan or self.mutation != .idle;
     }
     /// Borrowed until the next controller mutation or snapshot rebuild. Never free rows.
     pub fn viewSnapshot(self: *Controller, backend: *content.Manager, allow_mutations: bool) !presentation.Snapshot {

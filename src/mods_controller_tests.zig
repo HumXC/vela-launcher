@@ -55,16 +55,16 @@ test "mods shutdown cancels queued scans and keeps worker ownership until joined
     defer controller.deinit();
     try controller.select(first, .mod, &backend);
     // Even a completed worker remains owned until the main thread joins it.
-    try std.testing.expect(controller.active != null);
+    try std.testing.expect(controller.worker.isBusy());
     controller.refresh();
     try std.testing.expect(controller.needs_scan);
     controller.cancel();
     try std.testing.expect(!controller.needs_scan);
-    try std.testing.expect(controller.active.?.canceled.load(.acquire));
+    try std.testing.expect(controller.worker.isCanceled());
     try std.testing.expect(controller.busy());
     try drain(&controller, &backend);
     try std.testing.expect(!controller.busy());
-    try std.testing.expect(controller.active == null and controller.published == null);
+    try std.testing.expect(!controller.worker.isBusy() and controller.published == null);
     controller.tick(&backend);
     try std.testing.expect(!controller.busy());
 }
