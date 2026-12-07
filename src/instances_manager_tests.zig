@@ -2653,6 +2653,67 @@ test "instance manager production stage rolls back cancellation open and sync ac
     }
 }
 
+test "deletion restarts after partial erasure and before or after configuration publication" {
+    const Cut = enum { partial, erased, published, modified };
+    const Fault = struct {
+        fn unlink(ctx: ?*anyopaque, dir: std.Io.Dir, path: []const u8) std.Io.Dir.DeleteFileError!void {
+            // Identity files are visited after the payload has been removed.
+            if (std.mem.eql(u8, path, "Play.json")) return error.FileSystem;
+            return io.vtable.dirDeleteFile(ctx, dir, path);
+        }
+        fn cleanup(ctx: ?*anyopaque, dir: std.Io.Dir, path: []const u8) std.Io.Dir.DeleteFileError!void {
+            if (std.mem.eql(u8, path, @import("core/instance_delete.zig").filename)) return error.FileSystem;
+            return io.vtable.dirDeleteFile(ctx, dir, path);
+        }
+    };
+    for ([_]Cut{ .partial, .erased, .published, .modified }) |cut| {
+        var env = try Environment.init();
+        defer env.deinit();
+        try seedDeleteConfiguration(&env);
+        var registry = tasks.Registry.init(a);
+        defer registry.deinit();
+        var fixture: Fixture = .{};
+        {
+            var vtable = io.vtable.*;
+            vtable.dirDeleteFile = switch (cut) {
+                .partial, .modified => Fault.unlink,
+                .published => Fault.cleanup,
+                .erased => io.vtable.dirDeleteFile,
+            };
+            const worker_io: std.Io = .{ .userdata = io.userdata, .vtable = &vtable };
+            var manager = try module.Manager.init(a, worker_io, &env.paths, &registry, .{}, fixture.lease());
+            defer manager.deinit();
+            try manager.startDelete(editable);
+            try settle(&manager);
+            if (cut == .partial or cut == .modified) {
+                try std.testing.expectEqual(error.PermanentDeletionIncomplete, manager.snapshot().failure.?);
+                try std.testing.expectError(error.FileNotFound, env.tmp.dir.access(io, ".minecraft/versions/Play/saves/World/level.dat", .{}));
+            } else if (cut == .published) {
+                try std.testing.expectError(error.FileSystem, manager.publish(&env.store));
+                try expectDeletedConfiguration(&env.store);
+            } else try std.testing.expectEqual(module.Phase.awaiting_publication, manager.snapshot().phase);
+        }
+        try env.reloadStore();
+        var manager = try module.Manager.init(a, io, &env.paths, &registry, .{}, fixture.lease());
+        defer manager.deinit();
+        if (cut == .modified) {
+            try env.tmp.dir.writeFile(io, .{ .sub_path = ".minecraft/versions/Play/new-user-file", .data = "keep" });
+            try std.testing.expectError(error.RecoveryConflict, manager.recoverTransactions(&env.store));
+            try env.tmp.dir.access(io, ".minecraft/versions/Play/new-user-file", .{});
+            try std.testing.expectEqual(@as(usize, 2), env.store.snapshot().instances.len);
+            try env.tmp.dir.access(io, ".vela/instance-delete.json", .{});
+            continue;
+        }
+        try manager.recoverTransactions(&env.store);
+        try manager.recoverTransactions(&env.store);
+        try env.reloadStore();
+        try expectDeletedConfiguration(&env.store);
+        try std.testing.expect(env.store.snapshot().selected_instance == null);
+        try std.testing.expectError(error.FileNotFound, env.tmp.dir.access(io, ".minecraft/versions/Play", .{}));
+        try std.testing.expectError(error.FileNotFound, env.tmp.dir.access(io, ".vela/instance-delete.json", .{}));
+    }
+}
+
 test "rename restart recovery follows durable configuration and removes only its journal" {
     for ([_]bool{ false, true }) |committed| {
         var env = try Environment.init();
@@ -2678,8 +2739,8 @@ test "rename restart recovery follows durable configuration and removes only its
         try env.reloadStore();
         var manager = try module.Manager.init(a, io, &env.paths, &registry, .{}, fixture.lease());
         defer manager.deinit();
-        try manager.recoverRenames(&env.store);
-        try manager.recoverRenames(&env.store); // Restart recovery is idempotent.
+        try manager.recoverTransactions(&env.store);
+        try manager.recoverTransactions(&env.store); // Restart recovery is idempotent.
         try std.testing.expect(!fixture.held.load(.acquire));
         const expected = if (committed) "New Play" else "Play";
         try std.testing.expectEqualStrings(expected, env.store.snapshot().instances[0].name);

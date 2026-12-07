@@ -152,9 +152,8 @@ fn portableSlot(io: std.Io, dir: Dir, path: []const u8) !void {
         if (std.ascii.eqlIgnoreCase(entry.name, path) and !std.mem.eql(u8, entry.name, path)) return error.RecoveryConflict;
     }
 }
-/// All validation/allocation precedes mutation. Both directions are restartable after
-/// every individual rename, including a syscall which succeeded but reported failure.
-pub fn apply(a: A, io: std.Io, versions: Dir, journal: Dir, p: Plan, forward: bool) !void {
+/// Validation and allocations finish before the first metadata move.
+pub fn prepare(a: A, io: std.Io, versions: Dir, journal: Dir, p: Plan) !Dir {
     try portableSlot(io, versions, p.old_name);
     try portableSlot(io, versions, p.new_name);
     const old = try stat(io, versions, p.old_name);
@@ -163,7 +162,7 @@ pub fn apply(a: A, io: std.Io, versions: Dir, journal: Dir, p: Plan, forward: bo
     const current_name = if (old != null) p.old_name else p.new_name;
     if (!matches(old orelse new, p.directory_inode, .directory)) return error.RecoveryConflict;
     const source = try tree.child(io, versions, current_name, false);
-    defer source.close(io);
+    errdefer source.close(io);
     try portableSlot(io, source, p.document.old_name);
     try portableSlot(io, source, p.document.new_name);
     try portableSlot(io, source, p.old_jar);
@@ -175,6 +174,10 @@ pub fn apply(a: A, io: std.Io, versions: Dir, journal: Dir, p: Plan, forward: bo
         const nj = try stat(io, source, p.new_jar);
         if (!((matches(oj, inode, .file) and nj == null) or (oj == null and matches(nj, inode, .file)))) return error.RecoveryConflict;
     }
+    return source;
+}
+
+pub fn applyPrepared(io: std.Io, versions: Dir, journal: Dir, source: Dir, p: Plan, forward: bool) !void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     try applyPair(io, source, journal, p.document, "old-document", "new-document", forward);
@@ -182,6 +185,12 @@ pub fn apply(a: A, io: std.Io, versions: Dir, journal: Dir, p: Plan, forward: bo
     if (p.jar_inode) |inode| try move(io, source, if (forward) p.old_jar else p.new_jar, source, if (forward) p.new_jar else p.old_jar, inode, .file);
     try move(io, versions, if (forward) p.old_name else p.new_name, versions, if (forward) p.new_name else p.old_name, p.directory_inode, .directory);
 }
+pub fn apply(a: A, io: std.Io, versions: Dir, journal: Dir, p: Plan, forward: bool) !void {
+    const source = try prepare(a, io, versions, journal, p);
+    defer source.close(io);
+    try applyPrepared(io, versions, journal, source, p, forward);
+}
+
 pub fn verifyCompleted(a: A, io: std.Io, versions: Dir, p: Plan, forward: bool) !void {
     const target = if (forward) p.new_name else p.old_name;
     const absent = if (forward) p.old_name else p.new_name;

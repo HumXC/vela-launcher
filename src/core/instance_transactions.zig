@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const content_fs = @import("content_fs.zig");
+pub const deletion = @import("instance_delete.zig");
 const namespace = @import("instance_namespace.zig");
 const config = @import("config.zig");
 const instances = @import("instances.zig");
@@ -85,6 +86,8 @@ pub const Result = struct {
         if (self.operation == .deleted) {
             const proof = self.deletion_proof orelse return error.InvalidCompletedPublication;
             try proof.recheck(root, self.instance.name);
+            // The config may forget the row only after the directory removal is durable.
+            try tree.syncDir(proof.io, proof.root.versions);
             return;
         }
         if (!self.local_client_verified) return;
@@ -193,6 +196,7 @@ const Root = struct {
 const DeletionProof = struct {
     io: std.Io,
     root: Root,
+    intent_inode: deletion.Inode,
 
     fn close(self: DeletionProof) void {
         self.root.close(self.io);
@@ -755,11 +759,6 @@ fn requireUnreferencedInstance(a: A, io: std.Io, versions: Dir, instance: config
         if (parsed.value.jar) |jar| if (std.ascii.eqlIgnoreCase(jar, instance.name)) return error.InstanceReferenced;
     }
 }
-fn privateDir(io: std.Io, parent: Dir, name: []const u8) !Dir {
-    try parent.createDir(io, name, content_fs.privatePermissions(true));
-    return tree.child(io, parent, name, false);
-}
-
 pub fn rename(a: A, io: std.Io, root: []const u8, instance: config.Instance, new_name: []const u8, options: Options) !Result {
     _ = try requireScope(options);
     if (!config.validId(new_name)) return error.UnsafeInstance;
@@ -768,7 +767,7 @@ pub fn rename(a: A, io: std.Io, root: []const u8, instance: config.Instance, new
     return renameInPlace(a, io, root, instance, new_name, options);
 }
 pub fn remove(a: A, io: std.Io, root: []const u8, instance: config.Instance, options: Options) !Result {
-    return eraseInstance(a, io, root, instance, options);
+    return eraseInstance(a, io, root, instance, options, .fresh);
 }
 
 /// Every directory is pinned before erasure; paths used for unlink are single
@@ -840,9 +839,40 @@ const ErasePlan = struct {
         if (current.nlink != 1 or current.size != file.stat.size or current.mtime.nanoseconds != file.stat.mtime.nanoseconds) return error.TreeChanged;
         try dir.deleteFile(io, file.name);
     }
+    fn authorization(self: *const ErasePlan) ![]const deletion.Key {
+        const keys = try self.allocator.alloc(deletion.Key, self.entries);
+        var i: usize = 0;
+        for (self.directories.items[1..]) |dir| {
+            keys[i] = deletion.key(self.directories.items[dir.parent.?].stat.inode, dir.name, dir.stat);
+            i += 1;
+        }
+        for (self.files.items) |file| {
+            keys[i] = deletion.key(self.directories.items[file.parent].stat.inode, file.name, file.stat);
+            i += 1;
+        }
+        std.mem.sort(deletion.Key, keys, {}, deletion.less);
+        return keys;
+    }
 };
 
-fn eraseInstance(a: A, io: std.Io, root: []const u8, instance: config.Instance, options: Options) !Result {
+const DeleteState = union(enum) {
+    fresh,
+    interrupted: deletion.Loaded,
+    published: deletion.Loaded,
+};
+
+pub fn resumeDeletion(a: A, io: std.Io, root: []const u8, intent: deletion.Loaded, options: Options, configured: bool) !Result {
+    const state: DeleteState = if (configured) .{ .interrupted = intent } else .{ .published = intent };
+    return eraseInstance(a, io, root, intent.plan.value.instance, options, state);
+}
+
+pub fn finishDeletion(result: *const Result, root: []const u8) !void {
+    const proof = result.deletion_proof orelse return error.InvalidCompletedPublication;
+    try result.recheckPublication(root);
+    try deletion.finish(proof.io, proof.root.root, proof.intent_inode);
+}
+
+fn eraseInstance(a: A, io: std.Io, root: []const u8, instance: config.Instance, options: Options, state: DeleteState) !Result {
     const lease = try requireScope(options);
     try validate(instance, options);
     try lease.recheck(lease.context, instance.id);
@@ -874,9 +904,25 @@ fn eraseInstance(a: A, io: std.Io, root: []const u8, instance: config.Instance, 
         defer parent.close(io);
         if (try rename_journal.stat(io, parent, pending_name) != null) return error.RecoveryRequired;
     }
+    const recovery: ?deletion.Loaded = switch (state) {
+        .fresh => null,
+        inline .interrupted, .published => |intent| intent,
+    };
+    if (recovery) |intent| {
+        const plan = intent.plan.value;
+        if ((try directoryStat(io, handles.root)).inode != plan.root or (try directoryStat(io, handles.minecraft)).inode != plan.minecraft or (try directoryStat(io, handles.versions)).inode != plan.versions) return error.RecoveryConflict;
+        if (try rename_journal.stat(io, handles.versions, instance.name)) |named| {
+            if (state == .published or named.kind != .directory or named.inode != plan.source) return error.RecoveryConflict;
+        } else {
+            result.deletion_proof = .{ .io = io, .root = handles, .intent_inode = intent.inode };
+            release_handles = false;
+            return result;
+        }
+    }
     const source = try tree.child(io, handles.versions, instance.name, false);
     defer source.close(io);
     const source_stat = try directoryStat(io, source);
+    if (recovery) |intent| if (source_stat.inode != intent.plan.value.source) return error.RecoveryConflict;
     // Explicit deletion owns this named directory, even if installation metadata is
     // incomplete or invalid. Only actual incoming version references prevent erasure.
     try requireUnreferencedInstance(ar, io, handles.versions, instance, options);
@@ -901,15 +947,22 @@ fn eraseInstance(a: A, io: std.Io, root: []const u8, instance: config.Instance, 
     try check(io, instance, options);
     try requireUnreferencedInstance(ar, io, handles.versions, instance, options);
 
-    // Transfer the already acquired roots before the first destructive operation.
-    // Failure cleanup closes them; success retains rooted absence for publication.
-    result.deletion_proof = .{ .io = io, .root = handles };
-    release_handles = false;
-
-    // From the first unlink onward there is no rollback. Retain intervention debt
-    // on any failure instead of treating an unknown partial erasure as cancellation.
+    const keys = try plan.authorization();
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
+    const inode = if (recovery) |intent| blk: {
+        if (!deletion.covers(intent.plan.value.entries, keys)) return error.RecoveryConflict;
+        break :blk intent.inode;
+    } else try deletion.publish(ar, io, handles.root, .{
+        .instance = instance,
+        .root = (try directoryStat(io, handles.root)).inode,
+        .minecraft = (try directoryStat(io, handles.minecraft)).inode,
+        .versions = (try directoryStat(io, handles.versions)).inode,
+        .source = source_stat.inode,
+        .entries = std.mem.sliceAsBytes(keys),
+    });
+    result.deletion_proof = .{ .io = io, .root = handles, .intent_inode = inode };
+    release_handles = false;
     for ([_]bool{ false, true }) |identity_files| {
         for (plan.files.items) |file| {
             if (file.identity != identity_files) continue;
@@ -1012,10 +1065,7 @@ fn renameInPlace(a: A, io: std.Io, root: []const u8, instance: config.Instance, 
     defer vela.close(io);
     const journal_name = try rename_journal.name(ar, instance.id);
     if (try rename_journal.stat(io, vela, journal_name) != null) return error.RecoveryRequired;
-    const journal = try privateDir(io, vela, journal_name);
-    defer journal.close(io);
     result.recovery_directory = try std.fs.path.join(ar, &.{ root, ".vela", journal_name });
-    try rename_journal.write(io, journal, "new-document", next_document);
     var plan: rename_journal.Plan = .{
         .id = result.instance.id,
         .old_name = result.original_name.?,
@@ -1024,35 +1074,51 @@ fn renameInPlace(a: A, io: std.Io, root: []const u8, instance: config.Instance, 
         .jar_inode = if (jar_stat) |s| s.inode else null,
         .old_jar = old_jar,
         .new_jar = new_jar,
-        .document = .{ .old_name = old_json, .new_name = new_json, .before = try rename_journal.identity(io, source, old_json, original), .after = try rename_journal.identity(io, journal, "new-document", next_document) },
+        .document = .{ .old_name = old_json, .new_name = new_json, .before = try rename_journal.identity(io, source, old_json, original), .after = undefined },
         .receipt = null,
     };
     if (identity.receipt) |receipt| {
-        try rename_journal.write(io, journal, "new-receipt", next_receipt.?);
-        plan.receipt = .{ .old_name = receipt.name, .new_name = receipt.name, .before = try rename_journal.identity(io, source, receipt.name, receipt.bytes), .after = try rename_journal.identity(io, journal, "new-receipt", next_receipt.?) };
+        plan.receipt = .{ .old_name = receipt.name, .new_name = receipt.name, .before = try rename_journal.identity(io, source, receipt.name, receipt.bytes), .after = undefined };
     }
-    try rename_journal.save(ar, io, journal, plan);
-    try tree.syncDir(io, vela);
+    var owner = try tree.StageOwner.create(io, vela, journal_name, content_fs.privatePermissions(true));
+    defer owner.close(io);
+    const checked = prepareRenameJournal(ar, io, root, handles, instance, options, token, &owner, &plan, next_document, next_receipt) catch |err| {
+        owner.cleanup(io) catch return error.RecoveryRequired;
+        return err;
+    };
+    defer checked.close(io);
+    owner.armed = false;
+    rename_journal.applyPrepared(io, handles.versions, owner.directory.?, checked, plan, true) catch return error.RecoveryRequired;
+    result.rename_proof = .{ .io = io, .root = handles, .plan = plan };
+    return result;
+}
+
+fn prepareRenameJournal(a: A, io: std.Io, root: []const u8, handles: Root, instance: config.Instance, options: Options, token: namespace.Token, owner: *tree.StageOwner, plan: *rename_journal.Plan, document: []const u8, receipt: ?[]const u8) !Dir {
+    const journal = owner.directory.?;
+    try rename_journal.write(io, journal, "new-document", document);
+    plan.document.after = try rename_journal.identity(io, journal, "new-document", document);
+    if (receipt) |bytes| {
+        try rename_journal.write(io, journal, "new-receipt", bytes);
+        plan.receipt.?.after = try rename_journal.identity(io, journal, "new-receipt", bytes);
+    }
+    try rename_journal.save(a, io, journal, plan.*);
+    try tree.syncDir(io, owner.parent);
     try tree.syncDir(io, handles.root);
+    const lease = try requireScope(options);
     try lease.recheck(lease.context, instance.id);
     try recheckNamespace(token, options);
     try check(io, instance, options);
     try handles.verify(io, root);
-    try sameInode(source_stat, try handles.versions.statFile(io, instance.name, .{ .follow_symlinks = false }));
-    try sameInode(try directoryStat(io, vela), try handles.root.statFile(io, ".vela", .{ .follow_symlinks = false }));
-    try sameInode(try directoryStat(io, journal), try vela.statFile(io, journal_name, .{ .follow_symlinks = false }));
-    try requireUnreferencedInstance(ar, io, handles.versions, instance, options);
-    try collision(io, handles.versions, new_name);
+    try sameInode(try directoryStat(io, owner.parent), try handles.root.statFile(io, ".vela", .{ .follow_symlinks = false }));
+    try owner.verify(io);
+    try requireUnreferencedInstance(a, io, handles.versions, instance, options);
+    try collision(io, handles.versions, plan.new_name);
+    const source = try rename_journal.prepare(a, io, handles.versions, journal, plan.*);
+    errdefer source.close(io);
     try lease.recheck(lease.context, instance.id);
     try recheckNamespace(token, options);
     try check(io, instance, options);
-    // Once apply starts, failures retain durable intent for restart recovery.
-    rename_journal.apply(ar, io, handles.versions, journal, plan, true) catch |err| {
-        if (err == error.OutOfMemory) return err; // validation allocates before mutation
-        return error.RecoveryRequired;
-    };
-    result.rename_proof = .{ .io = io, .root = handles, .plan = plan };
-    return result;
+    return source;
 }
 
 /// Recover using the *durably loaded* configuration. Old name rolls back; new name
@@ -1324,7 +1390,7 @@ test "instance deletion preserves committed success when final directory sync fa
     try std.testing.expectEqual(Operation.deleted, result.operation);
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(real_io, ".minecraft/versions/Play", .{}));
     try expectBytes(real_io, tmp.dir, ".minecraft/assets/shared", "asset");
-    try result.recheckPublication(root);
+    try std.testing.expectError(error.Unexpected, result.recheckPublication(root));
 }
 
 test "instance transaction rename preserves metadata payload shared data and recovery" {
@@ -1380,7 +1446,7 @@ test "instance transaction permanently deletes only the owned instance tree" {
     try std.testing.expectEqual(!tree.directory_sync_supported, result.durability_uncertain);
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".minecraft/versions/Play", .{}));
     try std.testing.expect(result.recovery_directory == null);
-    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".vela", .{}));
+    try tmp.dir.access(io, ".vela/" ++ deletion.filename, .{});
     try expectBytes(io, tmp.dir, ".minecraft/assets/shared", "asset");
     try expectBytes(io, tmp.dir, ".minecraft/libraries/shared", "library");
     try expectBytes(io, tmp.dir, ".minecraft/versions/1.21/1.21.json", fixture_base);
@@ -1407,7 +1473,7 @@ test "instance deletion removes a version named vanilla instance without an inst
     try result.recheckPublication(root);
     try std.testing.expect(result.recovery_directory == null);
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".minecraft/versions/26.3", .{}));
-    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".vela", .{}));
+    try tmp.dir.access(io, ".vela/" ++ deletion.filename, .{});
     try expectBytes(io, tmp.dir, ".minecraft/assets/shared", "asset");
     try expectBytes(io, tmp.dir, ".minecraft/libraries/shared", "library");
     try expectBytes(io, tmp.dir, ".minecraft/versions/Other/Other.json", "{\"id\":\"Other\"}");
@@ -1435,7 +1501,7 @@ test "instance deletion allows incomplete metadata and missing or corrupt receip
         defer result.deinit();
         try result.recheckPublication(root);
         try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".minecraft/versions/Play", .{}));
-        try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".vela", .{}));
+        try tmp.dir.access(io, ".vela/" ++ deletion.filename, .{});
         try expectBytes(io, tmp.dir, ".minecraft/versions/1.21/1.21.json", fixture_base);
         try expectBytes(io, tmp.dir, ".minecraft/assets/shared", "asset");
         try expectBytes(io, tmp.dir, ".minecraft/libraries/shared", "library");
@@ -1649,7 +1715,7 @@ test "permanent instance deletion reports partial IO failure without removing id
     try expectBytes(io, tmp.dir, ".minecraft/versions/Play/Play.json", fixture_alias);
     try expectBytes(io, tmp.dir, ".minecraft/assets/shared", "asset");
     try expectBytes(io, tmp.dir, ".minecraft/libraries/shared", "library");
-    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".vela", .{}));
+    try tmp.dir.access(io, ".vela/" ++ deletion.filename, .{});
 }
 
 test "permanent instance deletion never calls an empty residual root a completed deletion" {
@@ -1862,6 +1928,32 @@ test "instance transaction final cancellation preserves original tree" {
     var mutation: CommitFixture = .{ .dir = tmp.dir, .at = 3, .action = .cancel, .cancel = &cancel };
     try std.testing.expectError(error.Canceled, testRemove(a, io, root, fixture_instance, .{ .cancel = &cancel, .lease = .{ .context = &mutation, .recheck = CommitFixture.recheck } }));
     try expectBytes(io, tmp.dir, ".minecraft/versions/Play/saves/World/level.dat", "world");
+}
+
+test "rename cancelled after writing manifest releases the journal for immediate retry" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try fixture(io, tmp.dir);
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const RejectPrepared = struct {
+        fn recheck(context: ?*anyopaque, _: []const u8) !void {
+            const dir: *Dir = @ptrCast(@alignCast(context.?));
+            dir.access(std.testing.io, ".vela/rename-stable-id/manifest.json", .{}) catch |err| {
+                if (err == error.FileNotFound) return;
+                return err;
+            };
+            return error.Canceled;
+        }
+    };
+    try std.testing.expectError(error.Canceled, testRename(a, io, root, fixture_instance, "New", .{ .lease = .{ .context = &tmp.dir, .recheck = RejectPrepared.recheck } }));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".vela/rename-stable-id", .{}));
+    try expectBytes(io, tmp.dir, ".minecraft/versions/Play/Play.json", fixture_alias);
+    var retried = try testRename(a, io, root, fixture_instance, "New", .{});
+    defer retried.deinit();
+    try retried.recheckPublication(root);
 }
 fn allocationFixture(a: A, operation: Operation) !void {
     const io = std.testing.io;
@@ -3040,8 +3132,8 @@ test "instance transaction actual filesystem and hook IO retain Coordinator leas
             if (call == .rename_instance) {
                 for ([_]ScopeIoKind{ .create, .write, .rename, .sync }) |kind| try std.testing.expect(probe.count(kind) > 0);
             } else if (call == .remove_instance) {
-                for ([_]ScopeIoKind{ .delete_file, .delete_dir, .sync }) |kind| try std.testing.expect(probe.count(kind) > 0);
-                for ([_]ScopeIoKind{ .create, .write, .rename }) |kind| try std.testing.expectEqual(@as(usize, 0), probe.count(kind));
+                for ([_]ScopeIoKind{ .create, .write, .delete_file, .delete_dir, .sync }) |kind| try std.testing.expect(probe.count(kind) > 0);
+                try tmp.dir.access(real_io, ".vela/" ++ deletion.filename, .{});
             }
             try std.testing.expect(probe.unrelated_launches > 0);
             for (probe.namespace_blocks) |count| try std.testing.expect(count > 0);

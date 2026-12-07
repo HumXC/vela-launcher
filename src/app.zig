@@ -338,7 +338,7 @@ pub fn init(win: *dvui.Window) !void {
     const instance_mutation = leases.mutation(2);
     instance_manager = try instances_manager.Manager.initWithOptions(main_init.gpa, main_init.io, &paths, &tasks, leases.guard(instance_mutation), .{ .context = instance_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback }, .{ .cache_root = paths.cache, .download_budget = &download_budget });
     errdefer instance_manager.deinit();
-    try instance_manager.recoverRenames(&configuration);
+    try instance_manager.recoverTransactions(&configuration);
     instance_manager.setWorkerRecheck(instance_leases.Mutation.workerRecheckCallback);
     instance_manager.setCreationAdmission(.{ .check = checkJavaForCreation });
     instance_manager.setInstaller(instances_manager.productionInstaller());

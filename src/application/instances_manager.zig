@@ -352,14 +352,17 @@ pub const Manager = struct {
         const cache_root = if (options.cache_root) |root| try g.dupe(u8, root) else null;
         return .{ .allocator = a, .io = io, .arena = arena, .root = owned_root, .cache_root = cache_root, .download_budget = options.download_budget, .cache_clock = options.cache_clock, .registry = registry, .guard = owned_guard, .lease = lease };
     }
-    /// Recover interrupted renames before exposing this root to launch or editing.
-    /// The persisted configuration chooses rollback (old name) or completion (new).
-    pub fn recoverRenames(self: *Manager, store: *const config.Store) !void {
+    /// Resolve durable mutation intents before exposing this root to launch or editing.
+    pub fn recoverTransactions(self: *Manager, store: *config.Store) !void {
         if (self.isBusy()) return error.Busy;
         if (!std.mem.eql(u8, self.root, store.root)) return error.ConfigurationStoreChanged;
         if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
         const token = try namespace.acquire(self.io);
         defer token.release();
+        if (try transactions.deletion.load(self.allocator, self.io, self.root)) |intent| {
+            defer intent.deinit();
+            try self.recoverDeletion(store, token, intent);
+        }
         for (store.snapshot().instances) |instance| {
             try self.lease.acquire(self.lease.context, instance.id);
             defer self.lease.release(self.lease.context, instance.id);
@@ -372,6 +375,51 @@ pub const Manager = struct {
                 return err;
             };
         }
+    }
+
+    fn recoverDeletion(self: *Manager, store: *config.Store, token: namespace.Token, intent: transactions.deletion.Loaded) !void {
+        const original = intent.plan.value.instance;
+        try self.lease.acquire(self.lease.context, original.id);
+        defer self.lease.release(self.lease.context, original.id);
+        const doc = store.snapshot();
+        var retained: std.ArrayList(config.Instance) = .empty;
+        defer retained.deinit(self.allocator);
+        var configured = false;
+        for (doc.instances) |instance| {
+            if (std.mem.eql(u8, instance.id, original.id)) {
+                if (configured or !sameInstance(instance, original)) return error.RecoveryConflict;
+                configured = true;
+            } else {
+                if (std.ascii.eqlIgnoreCase(instance.name, original.name)) return error.RecoveryConflict;
+                try retained.append(self.allocator, instance);
+            }
+        }
+        var result = try transactions.resumeDeletion(self.allocator, self.io, self.root, intent, .{
+            .guard = .{ .running_ids = self.guard.running_ids },
+            .lease = .{ .context = self.lease.context, .recheck = self.lease.recheck },
+            .namespace_token = token,
+        }, configured);
+        defer result.deinit();
+        if (configured) {
+            var updated = doc.*;
+            updated.instances = retained.items;
+            const servers = try self.allocator.dupe(config.Server, doc.servers);
+            defer self.allocator.free(servers);
+            detachDeletedInstance(&updated, servers, original.id);
+            try self.lease.recheck(self.lease.context, original.id);
+            try token.recheck();
+            try result.recheckPublication(self.root);
+            try store.update(updated);
+        }
+        try transactions.finishDeletion(&result, self.root);
+    }
+
+    fn detachDeletedInstance(updated: *config.Document, servers: []config.Server, id: []const u8) void {
+        for (servers) |*server| {
+            if (sameOptional(server.instance_id, id)) server.instance_id = null;
+        }
+        updated.servers = servers;
+        if (sameOptional(updated.selected_instance, id)) updated.selected_instance = null;
     }
 
     /// Optional worker checker uses the owner lease context and is frozen per job.
@@ -792,7 +840,7 @@ pub const Manager = struct {
         try token.recheck();
         if (job.result) |*result| try result.recheckPublication(self.root);
         const doc = store.snapshot();
-        if (try self.reconciledDeletion(job, doc)) return;
+        if (try self.reconciledDeletion(job, doc)) return transactions.finishDeletion(&job.result.?, self.root);
         if (job.operation == .renaming and job.uncertain_publication_store != null) {
             for (doc.instances) |entry| if (std.mem.eql(u8, entry.id, job.request.id)) {
                 if (sameInstance(entry, job.value())) {
@@ -824,13 +872,8 @@ pub const Manager = struct {
         var servers: std.ArrayList(config.Server) = .empty;
         defer servers.deinit(a);
         if (job.operation == .deleting) {
-            for (doc.servers) |server| {
-                var retained = server;
-                if (sameOptional(server.instance_id, job.request.id)) retained.instance_id = null;
-                try servers.append(a, retained);
-            }
-            updated.servers = servers.items;
-            if (sameOptional(updated.selected_instance, job.request.id)) updated.selected_instance = null;
+            try servers.appendSlice(a, doc.servers);
+            detachDeletedInstance(&updated, servers.items, job.request.id);
         }
         try self.lease.recheck(self.lease.context, job.request.id);
         try token.recheck();
@@ -863,6 +906,11 @@ pub const Manager = struct {
             }
             return err;
         };
+        if (job.operation == .deleting) {
+            job.uncertain_publication_store = store;
+            job.unbound_server_ids = unbound_server_ids;
+            try transactions.finishDeletion(&job.result.?, self.root);
+        }
         if (job.operation == .renaming) {
             // Store is committed even if journal cleanup fails; retries acknowledge it.
             job.uncertain_publication_store = store;
