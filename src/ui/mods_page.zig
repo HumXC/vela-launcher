@@ -121,7 +121,7 @@ pub fn finish(model: *model_module.Model, store: *config.Store, controller: *con
     const intent = ui.takeIntent() orelse return;
     defer ui.deinitIntent(intent);
     switch (intent) {
-        .back => model_module.transition(model, .utility_back),
+        .back => model_module.transition(model, .back),
         .refresh => controller.refresh(),
         .list_view => |list| {
             persistListView(store, list) catch |err| {

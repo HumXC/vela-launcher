@@ -1804,33 +1804,22 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *manager_module.Manager, cat
 }
 
 fn failureMessage(err: anyerror) []const u8 {
+    const shared = @import("error_text.zig");
     return switch (err) {
-        error.NetworkConnectionFailed, error.ConnectionFailed => "网络连接失败，部分资源未能下载。",
-        error.NameResolutionFailed => "无法解析下载服务器地址。",
-        error.TimedOut, error.Timeout => "下载连接超时。",
         error.TlsCertificateInvalid => "下载服务器证书校验失败。",
         error.TransferFailed, error.TransportFailed => "资源传输失败。",
         error.TlsFailure => "无法建立安全下载连接。",
-        error.OutOfMemory => "内存不足，任务未完成。",
-        error.HttpStatus => "下载服务器返回错误。",
-        error.InstanceAlreadyExists, error.DuplicateInstanceName => "同名实例或目录已存在，请使用其他名称。",
-        error.InvalidInstanceName => "实例名称无效，请勿使用路径分隔符或保留名称。",
         error.InvalidMemory => "内存必须为 256–1048576 MiB，且最小内存不能大于最大内存（留空时使用默认值）。",
         error.InstanceNameUnchanged => "暂不支持仅修改名称大小写，请使用不同名称。",
         error.InstanceReferenced => "此实例正被其他版本继承或引用，暂时无法删除或重命名。请先处理依赖它的版本。",
         error.MissingInstallReceipt => "缺少实例安装信息，无法安全核对版本身份。请修复或重新安装实例后重试。",
         error.InvalidInstallReceipt, error.InstallReceiptMismatch => "实例安装记录与版本信息不一致，无法完成操作。",
-        error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => "没有写入权限，请检查实例目录和启动器配置目录的权限。",
         error.FileBusy => "实例文件正在被其他程序使用，请关闭相关程序后重试。",
         error.InstanceRunning => "实例正在运行，请退出游戏后再修改。",
-        error.RecoveryRequired => "上次文件操作尚未恢复，请重新启动启动器以恢复后再试。",
-        error.NoSpaceLeft, error.DiskQuota => "无法保存更改，磁盘可用空间或配额不足。",
         error.PermanentDeletionIncomplete => "删除未完成，部分文件可能已经删除。请检查实例目录。",
-        error.SizeMismatch => "下载文件大小与预期不符，文件可能不完整。",
-        error.ChecksumMismatch, error.Sha1Mismatch, error.Sha256Mismatch, error.Sha512Mismatch => "文件内容与预期校验值不一致，请重新获取后重试。",
         error.UnsupportedDirectoryLink => "压缩包包含不受支持的目录链接。若正在安装 Java，可改用其他发行版，或在 Java 管理中添加本机 Java 后重试。",
         error.JavaAmbiguous => "下载包中存在多个独立的 Java 运行时，无法自动确定入口。请在 Java 管理中添加所需版本后重试。",
-        else => @errorName(err),
+        else => shared.common(err) orelse @errorName(err),
     };
 }
 

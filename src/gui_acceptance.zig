@@ -855,10 +855,7 @@ const Fixture = struct {
         f.mods_ui.acquisition.picker = &f.picker;
         f.creation_core = try creation_controller.Controller.init(a, io, root, .{ .task_registry = &f.registry, .runner = f.instance_data.runner() });
         errdefer f.creation_core.deinit(f.creationServices());
-        f.model = .{
-            .players = &.{.{ .id = 1, .name = "FixturePlayer", .initials = "FP", .kind = "Offline" }},
-            .versions = &.{.{ .id = 1, .name = "fixture-game", .description = "Minecraft 1.21.4" }},
-        };
+        f.model = .{};
         switch (panel) {
             .home, .shutdown => {},
             .mods, .@"mods-download", .@"mods-download-scroll", .@"mods-detail-slow", .@"mods-detail", .@"mods-detail-optional", .@"mods-detail-loading", .@"mods-confirm", .@"mods-task", .@"mods-task-complete", .@"mods-task-failed" => {

@@ -164,21 +164,15 @@ fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []cons
     input.deinit();
 }
 pub fn failureMessage(err: anyerror) []const u8 {
+    const shared = @import("error_text.zig");
     return switch (err) {
-        error.ProviderDisabled => "CurseForge 尚未配置，请在设置中配置后使用。",
-        error.InvalidInstanceName => "请输入有效的实例名称。",
-        error.DuplicateInstanceName, error.DuplicateName => "实例名称已存在，请换一个名称。",
-        error.HashMismatch, error.SizeMismatch, error.ManualFileMismatch => "文件校验不通过，请重新选择。",
         error.UnsupportedPackArchive, error.PackFormatMismatch => "请选择有效的 .mrpack 或 CurseForge 整合包 .zip 文件。",
-        error.Cancelled, error.Canceled => "操作已取消。",
-        error.TimedOut, error.DeadlineExceeded => "连接或传输等待超时，请检查网络后重试。",
         error.SourcePolicyChanged => "来源设置已改变，请返回并重新读取整合包。",
         error.ManualArchiveRequired => "此整合包需要手动下载，请从项目主页下载后选择从文件导入。",
         error.UnresolvedPackReferences => "整合包文件信息尚未解析完成，请检查来源设置后重新读取。",
         error.ManualFileRequired => "请选择所有必需的手动下载文件。",
-        error.ProtectedPath => "整合包包含受保护路径，无法写入。",
         error.PackGameCollision => "整合包文件与实例已有文件冲突，已停止安装。",
-        else => fmt("操作失败：{s}", .{@errorName(err)}),
+        else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
 pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {

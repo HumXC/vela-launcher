@@ -118,6 +118,7 @@ fn activeFailure(primary: ?anyerror, fallback: ?anyerror) ?anyerror {
 }
 
 fn errorText(failure: anyerror) []const u8 {
+    const shared = @import("error_text.zig");
     return switch (failure) {
         error.SelectionChanged => "所选账户已更改，请关闭后重新编辑",
         error.EditorRequired => "请先打开所选账户的编辑窗口",
@@ -129,7 +130,7 @@ fn errorText(failure: anyerror) []const u8 {
         error.OpenVerificationFailed => "无法打开浏览器，请手动访问下方验证网址并输入验证码",
         error.LoginRequired, error.CredentialNotFound, error.RefreshRejected => "本机需重新登录。请通过「添加账户」登录此微软账户。",
         error.CredentialStoreUnavailable => "无法访问本机凭据库，请解锁后重试。",
-        else => fmt("操作失败：{s}", .{@errorName(failure)}),
+        else => shared.common(failure) orelse shared.formatFallback(dvui.currentWindow().arena(), failure),
     };
 }
 

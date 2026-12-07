@@ -69,7 +69,7 @@ fn guardInstanceLeave(model: *state.Model, ui: *instances_view.Ui, pending: *?st
     }
     if (pending.*) |destination| {
         const leaving = model.panel == .instances and switch (destination) {
-            .back, .utility_back, .instances_back, .open_mods => true,
+            .back, .open_mods => true,
             else => false,
         };
         if (leaving and !consumed_leave) {
@@ -83,7 +83,8 @@ fn guardInstanceLeave(model: *state.Model, ui: *instances_view.Ui, pending: *?st
 }
 
 test "instance exits remain deferred during save and failed publication and consume only once" {
-    var model: state.Model = .{ .panel = .instances, .instance_parent = .home };
+    var model: state.Model = .{};
+    state.transition(&model, .open_instances);
     var ui = instances_view.Ui.init(std.testing.allocator);
     defer ui.deinit();
     var pending: ?state.Msg = .back;
@@ -96,7 +97,7 @@ test "instance exits remain deferred during save and failed publication and cons
     ui.pending = null;
     ui.navigation = .{ .action = .leave, .text = null };
     ui.navigation_prompt = true;
-    pending = .utility_back;
+    pending = .open_mods;
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expect(pending == null and ui.pending == null);
     try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
@@ -105,7 +106,7 @@ test "instance exits remain deferred during save and failed publication and cons
     ui.navigation_prompt = false;
     ui.saving_navigation = true;
     ui.submitted = true;
-    pending = .utility_back;
+    pending = .open_mods;
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expect(pending == null and ui.pending == null);
     try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
@@ -131,10 +132,10 @@ test "instance exits remain deferred during save and failed publication and cons
     model.instance_leave = .back;
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expect(model.instance_leave == null);
-    pending = .utility_back;
+    pending = .back;
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expect(pending == null);
-    try std.testing.expectEqual(state.Msg.utility_back, model.instance_leave.?);
+    try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
     try std.testing.expectEqual(instances_view.Action.leave, ui.pending.?.action);
     ui.pending = null;
     ui.exit_requested = true;
@@ -153,7 +154,7 @@ test "instances back defers dirty instance exit until navigation acknowledges th
     var pending: ?state.Msg = model.parentMessage();
     guardInstanceLeave(&model, &ui, &pending);
     try std.testing.expect(pending == null);
-    try std.testing.expectEqual(state.Msg.instances_back, model.instance_leave.?);
+    try std.testing.expectEqual(state.Msg.back, model.instance_leave.?);
     try std.testing.expectEqual(instances_view.Action.leave, ui.pending.?.action);
     ui.pending = null;
     ui.navigation = .{ .action = .leave, .text = null };
@@ -165,7 +166,7 @@ test "instances back defers dirty instance exit until navigation acknowledges th
     ui.navigation_prompt = false;
     ui.exit_requested = true;
     guardInstanceLeave(&model, &ui, &pending);
-    try std.testing.expectEqual(state.Msg.instances_back, pending.?);
+    try std.testing.expectEqual(state.Msg.back, pending.?);
     try std.testing.expect(model.instance_leave == null and !ui.exit_requested);
     state.transition(&model, pending.?);
     try std.testing.expectEqual(state.Panel.home, model.panel);
@@ -728,7 +729,7 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
         game_selection_view.draw(model, pending, services.configuration.snapshot(), services.servers, selection_enabled, model.launch_error);
     } else if (services.accounts) |accounts| {
         if (services.accounts_ui) |ui| accounts_view.drawWithEnabled(ui, services.configuration, accounts, services.avatars, selection_enabled);
-    } else players(model, pending);
+    } else components.emptyState(@src(), model.labels.noPlayers);
 }
 
 fn drawStartFooter(model: *const state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services, bounds: R, footer_tag: []const u8, start_tag: []const u8) void {
@@ -760,50 +761,11 @@ fn drawStartFooter(model: *const state.Model, process: launch.Snapshot, pending:
     if (!disabled and start.clicked()) pending.* = .start;
 }
 
-fn pickerHeader(src: std.builtin.SourceLocation, name: []const u8, back: []const u8, pending: *?state.Msg) void {
-    _ = back;
-    _ = pending;
-    components.title(src, name);
-}
-
-fn choice(src: std.builtin.SourceLocation, id: u32, name: []const u8, detail: []const u8, current: bool, current_label: []const u8) bool {
-    var item: dvui.ButtonWidget = undefined;
-    const item_height = dvui.themeGet().font_body.textSize(name).h + theme.captionFont().textSize(detail).h + theme.spacing.detail_gap;
-    item.init(src, .{}, theme.panelButtonOptions(.{ .id_extra = id, .expand = .horizontal, .min_size_content = .{ .h = item_height }, .padding = R.all(theme.spacing.panel_padding), .margin = .{ .h = theme.spacing.card_gap }, .border = R.all(1), .style = .control, .color_border = if (current) .{ .color = theme.colors.accent } else null, .label = .{ .text = name } }, false));
-    defer item.deinit();
-    item.processEvents();
-    theme.buttonBackground(&item, .{ .material = true });
-    {
-        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = item_height } });
-        defer row.deinit();
-        if (current) dvui.labelNoFmt(@src(), current_label, .{}, .{ .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = theme.colors.accent }, .padding = R.all(0), .margin = .{ .x = theme.spacing.card_gap }, .background = false });
-        {
-            const text = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .{ .h = item_height } });
-            defer text.deinit();
-            dvui.labelNoFmt(@src(), name, .{}, item.style().override(.{ .padding = R.all(0), .margin = R.all(0), .background = false }));
-            gap(@src(), theme.spacing.detail_gap);
-            dvui.labelNoFmt(@src(), detail, .{}, item.style().override(.{ .font = theme.captionFont(), .padding = R.all(0), .margin = R.all(0), .background = false }));
-        }
-    }
-    return item.clicked();
-}
-
-fn players(model: *const state.Model, pending: *?state.Msg) void {
-    pickerHeader(@src(), model.labels.choosePlayer, model.labels.back, pending);
-    gap(@src(), theme.spacing.page_title_gap);
-    const scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both, .background = false, .padding = R.all(0), .border = R.all(0), .label = .{ .text = model.labels.playerList } });
-    defer scroll.deinit();
-    if (!model.hasPlayers()) components.emptyState(@src(), model.labels.noPlayers);
-    for (model.players) |p| {
-        if (choice(@src(), p.id, p.name, p.kind, p.id == model.selected_player, model.labels.current)) pending.* = .{ .select_player = p.id };
-    }
-}
-
 fn configuredGameName(model: *const state.Model, document: *const config.Document) []const u8 {
     if (document.selected_instance) |id| {
         if (instances.findById(document, id)) |instance| return instance.name;
     }
-    return model.versionName();
+    return if (model.active_game.len != 0) model.active_game.get() else "选择版本";
 }
 
 fn syncSelectedGame(model: *state.Model, document: *const config.Document) void {

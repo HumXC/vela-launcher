@@ -226,7 +226,7 @@ test "fresh launcher root is created before acquiring its configuration writer" 
 pub fn init(win: *dvui.Window) !void {
     if (native_backend_configuration_error) |err| return err;
     win.backend.impl.log_events = false;
-    model = .{ .versions = &.{}, .selected_version = 0 };
+    model = .{};
     policy = .{};
     logs_ui = .{};
     observed_attempt = 0;
@@ -763,6 +763,7 @@ test {
     _ = instance_leases;
     _ = accounts_manager;
     _ = @import("ui/accounts_manager_test.zig");
+    _ = @import("ui/error_text.zig");
     _ = accounts_view;
     _ = instances_manager;
     _ = instances_view;

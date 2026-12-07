@@ -193,7 +193,7 @@ test "mods route preserves more and instance entry parents through owned selecti
         state.transition(&model, .open_mods);
         try std.testing.expectEqual(state.Panel.mods, model.panel);
         try std.testing.expectEqualStrings(if (parent == .more) "返回更多" else "返回实例管理", model.parentLabel());
-        state.transition(&model, .utility_back);
+        state.transition(&model, .back);
         try std.testing.expectEqual(parent, model.panel);
         try std.testing.expectEqual(state.Category.game, model.category);
         try std.testing.expectEqualStrings("first", model.mods_instance.get());

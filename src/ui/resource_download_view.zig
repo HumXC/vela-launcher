@@ -28,18 +28,13 @@ fn rememberedScroll(src: std.builtin.SourceLocation, info: *dvui.ScrollInfo) *dv
     return dvui.scrollArea(src, .{ .horizontal = .none, .scroll_info = info }, .{ .expand = .both, .background = false, .padding = .all(0), .margin = .all(0), .border = .all(0) });
 }
 fn failureMessage(err: anyerror) []const u8 {
+    const shared = @import("error_text.zig");
     return switch (err) {
-        error.ProviderDisabled => "CurseForge 尚未配置，暂不可用。可在设置中配置后使用。",
         error.DisabledRequiredDependency => "必需依赖已安装但被禁用，请返回资源管理启用后重试。",
         error.ReceiptUpgradeRequired => "当前实例的资源记录需要升级后才能安装。",
-        error.RecoveryRequired => "上次安装尚未完成恢复，请先恢复资源状态。",
         error.ContentControlsLocked, error.InstanceBusy, error.ContentWorkerBusy => "当前实例正在执行其他操作，请稍后重试。",
-        error.FilePickerUnavailable => "文件选择器暂不可用。",
-        error.HashMismatch, error.SizeMismatch, error.ManualFileMismatch => "选择的文件与此版本不匹配，请重新选择。",
         error.NoVersion, error.MissingDependencyVersion => "没有适用于当前实例的版本。",
-        error.ConnectionResetByPeer, error.ConnectionReset, error.ConnectionTimedOut, error.NetworkUnreachable, error.ConnectionRefused, error.HttpRequestFailed, error.RequestTimeout => "网络连接中断，请重试。",
-        error.Cancelled, error.Canceled => "操作已取消。",
-        else => fmt("操作失败：{s}", .{@errorName(err)}),
+        else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
 fn errorHint(ui: *state.Ui) void {

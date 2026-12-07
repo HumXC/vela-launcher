@@ -575,7 +575,7 @@ pub fn guardNavigation(ui: *Ui, pending: *?model.Msg, store: *config.Store) void
     const message = pending.* orelse return;
     const leaving = switch (message) {
         .select_category => |category| category != .theme,
-        .open_players, .open_versions, .open_java, .open_servers, .open_logs, .open_instances, .open_worlds, .open_mods, .back, .instances_back, .java_back, .utility_back => true,
+        .open_players, .open_versions, .open_java, .open_servers, .open_logs, .open_instances, .open_worlds, .open_mods, .back => true,
         else => false,
     };
     if (leaving) {
