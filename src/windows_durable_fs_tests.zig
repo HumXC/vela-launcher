@@ -167,8 +167,9 @@ pub const Fake = struct {
         self.event(.verify_temp);
         if (!fs.Identity.eql(temp.identity, id) or self.staged_len != length) return error.JournalChanged;
     }
-    fn move(ctx: *anyopaque, _: []const u8, _: []const u8) fs.Error!void {
+    fn move(ctx: *anyopaque, _: []const u8, _: []const u8, mode: fs.MoveMode) fs.Error!void {
         const self = cast(ctx);
+        if (mode == .preserve and self.present) return error.TargetAlreadyExists;
         self.event(.move);
         self.moves += 1;
         if (self.failure == .move_before) return error.PersistenceFailure;
@@ -378,6 +379,18 @@ test "cancellation before move is clean; cancellation after move is uncertain" {
     defer fs.deinit(&root_after);
     try testing.expectError(error.CommitUncertain, fs.publish(&root_after, "auth-cleanup.json", one, .none));
     try testing.expect(root_after.publicationUncertain() and after.saw(.final) and after.discards == 0 and !after.temp_open);
+}
+
+test "Microsoft ciphertext creation never replaces an already claimed name" {
+    var fake: Fake = .{};
+    var root = try journalRoot(testing.allocator, &fake);
+    defer fs.deinit(&root);
+    const name = "microsoft-token-0123456789abcdef0123456789abcdef.enc";
+    try fs.publishNew(&root, name, "first", .none);
+    try testing.expectError(error.TargetAlreadyExists, fs.publishNew(&root, name, "collision", .none));
+    try testing.expectEqualStrings("first", fake.diskBytes());
+    try testing.expect(!root.publicationUncertain() and !fake.temp_exists and fake.discards == 1);
+    try testing.expectError(error.InvalidLeaf, fs.removeCiphertext(&root, "auth-cleanup.json"));
 }
 
 fn allocationScenario(a: Allocator) !void {

@@ -85,6 +85,12 @@ pub const Native = struct {
         return .{ .backend = try Backend.init() };
     }
 
+    /// Device keys stay with the local user even on platforms supporting keychain migration.
+    pub fn initDeviceKeys() Error!Native {
+        if (builtin.os.tag == .macos) return .{ .backend = .{ .device_keys = true } };
+        return init();
+    }
+
     pub fn deinit(self: *Native) void {
         self.backend.deinit();
     }
@@ -201,6 +207,8 @@ const Windows = struct {
 };
 
 const MacOS = struct {
+    device_keys: bool = false,
+
     const Ref = *const anyopaque;
     const KeyCallbacks = extern struct { version: isize, retain: ?Ref, release: ?Ref, copy_description: ?Ref, equal: ?Ref, hash: ?Ref };
     const ValueCallbacks = extern struct { version: isize, retain: ?Ref, release: ?Ref, copy_description: ?Ref, equal: ?Ref };
@@ -208,6 +216,8 @@ const MacOS = struct {
     extern "Security" const kSecClassGenericPassword: Ref;
     extern "Security" const kSecAttrService: Ref;
     extern "Security" const kSecAttrAccount: Ref;
+    extern "Security" const kSecAttrAccessible: Ref;
+    extern "Security" const kSecAttrAccessibleWhenUnlockedThisDeviceOnly: Ref;
     extern "Security" const kSecUseAuthenticationUI: Ref;
     extern "Security" const kSecUseAuthenticationUIFail: Ref;
     extern "Security" const kSecUseDataProtectionKeychain: Ref;
@@ -267,17 +277,20 @@ const MacOS = struct {
         @memcpy(values[5..][0..extra_values.len], extra_values);
         return dictionary(keys[0 .. 5 + extra_keys.len], values[0 .. 5 + extra_values.len]);
     }
-    fn put(_: *MacOS, reference: []const u8, bytes: []const u8) Error!void {
+    fn put(self: *MacOS, reference: []const u8, bytes: []const u8) Error!void {
         // No-copy CFData borrows only for these synchronous operations.
         const data = CFDataCreateWithBytesNoCopy(null, bytes.ptr, @intCast(bytes.len), kCFAllocatorNull) orelse return error.OutOfMemory;
         defer CFRelease(data);
-        const attributes = try dictionary(&.{kSecValueData}, &.{data});
+        const keys = [_]Ref{ kSecValueData, kSecAttrAccessible };
+        const values = [_]Ref{ data, kSecAttrAccessibleWhenUnlockedThisDeviceOnly };
+        const count: usize = if (self.device_keys) 2 else 1;
+        const attributes = try dictionary(keys[0..count], values[0..count]);
         defer CFRelease(attributes);
         const match = try query(reference, &.{}, &.{});
         defer CFRelease(match);
         const updated = SecItemUpdate(match, attributes);
         if (updated != -25300) return status(updated);
-        const add = try query(reference, &.{kSecValueData}, &.{data});
+        const add = try query(reference, keys[0..count], values[0..count]);
         defer CFRelease(add);
         const added = SecItemAdd(add, null);
         // A writer may have inserted the same reference since our update.

@@ -276,8 +276,8 @@ pub const Client = struct {
         self.clearDevice();
         return .complete;
     }
-    /// Uses only a secure-store refresh token. Existing session remains valid on
-    /// failure; persisted refresh rotation is committed before memory publication.
+    /// Authenticate only with a token returned by the supplied persistence backend.
+    /// Refresh rotation is committed before memory publication.
     pub fn refresh(self: *Client, reference: []const u8, now_ms: u64, cancel: ?*const CancelToken) Error!void {
         try self.check(now_ms, cancel);
         if (!credentials.validateReference(reference)) return error.CredentialNotFound;
@@ -441,8 +441,8 @@ pub const Client = struct {
         errdefer self.allocator.free(name_owned);
         var mc_owned = try secretCopy(self.allocator, mc_token);
         errdefer mc_owned.deinit();
-        var refresh_owned = try secretCopy(self.allocator, refresh_token);
-        errdefer refresh_owned.deinit();
+        var refresh_owned: ?credentials.Secret = if (self.options.persist_refresh) null else try secretCopy(self.allocator, refresh_token);
+        errdefer if (refresh_owned) |*secret| secret.deinit();
         var reference: ?credentials.Reference = null;
         if (self.options.persist_refresh) {
             if (existing_ref == null and self.pending_cleanup_ref != null) return error.CredentialCleanupRequired;
@@ -464,8 +464,7 @@ pub const Client = struct {
             store.put(&ref, refresh_token) catch |err| return storeError(err, true);
             if (existing_ref == null) self.pending_cleanup_ref = null;
             reference = ref;
-            // Secure-store write is the commit point; late cancellation cannot
-            // hide a committed account or discard its only credential reference.
+            // Once persistence commits, late cancellation must preserve the metadata reference.
         } else try checkpoint(cancel);
         self.reset();
         self.last_now_ms = now;
@@ -585,7 +584,7 @@ fn validName(name: []const u8) bool {
 fn storeError(err: credentials.Error, write: bool) Error {
     return switch (err) {
         error.Unavailable, error.Denied => error.CredentialStoreUnavailable,
-        error.NotFound, error.InvalidReference => error.CredentialNotFound,
+        error.NotFound, error.InvalidReference, error.InvalidSecret => error.CredentialNotFound,
         error.OutOfMemory => error.OutOfMemory,
         else => if (write) error.CredentialPersistenceFailed else error.CredentialStoreUnavailable,
     };

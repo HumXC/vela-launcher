@@ -461,8 +461,9 @@ pub const WindowsFake = struct {
         if (!temp.present or !self.temp_open or temporary.handle != 19 + index or !std.meta.eql(temp.identity, temporary.identity) or length != self.staged_len) return error.JournalChanged;
         if (!temp.private) return error.InsecureJournal;
     }
-    fn move(ctx: *anyopaque, name: []const u8, _: []const u8) fs.Error!void {
+    fn move(ctx: *anyopaque, name: []const u8, _: []const u8, mode: fs.MoveMode) fs.Error!void {
         const self = cast(ctx);
+        if (mode == .preserve and self.present) return error.TargetAlreadyExists;
         const index = self.tempIndex(name) orelse unreachable;
         std.debug.assert(self.current_temp.? == index and self.temp_open);
         self.moves += 1;

@@ -336,7 +336,7 @@ test "secure refresh rotation retains reference and failure preserves session" {
     fixture.index = 0;
     try testing.expectError(error.CredentialPersistenceFailed, c.refresh(&ref, 9000, null));
     try testing.expectEqualStrings("fixture-committed-rotation", vault.bytes[0..vault.len]);
-    try testing.expectEqualStrings("fixture-rotated-secret", c.refresh_token.?.bytes);
+    try testing.expect(c.refresh_token == null);
     try testing.expect(c.pending_cleanup_ref == null);
     try testing.expectEqual(@as(usize, 0), vault.deletes);
     try testing.expectEqualStrings(&ref, &c.account.?.credential_ref.?);

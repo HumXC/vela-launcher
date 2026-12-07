@@ -277,6 +277,21 @@ fn parse(a: Allocator, bytes: []const u8) Error!std.ArrayList(credentials.Refere
     return refs;
 }
 
+/// Open the shared POSIX auth directory with the journal's path and mode checks.
+/// Missing storage is a read-only result unless the caller requests creation.
+pub fn openStorageDir(io: Io, root: []const u8, create: bool) !?Dir {
+    try validateRoot(root);
+    const base = try openRoot(io, root);
+    defer base.close(io);
+    if (openJournalDir(base, io)) |dir| return dir else |err| switch (err) {
+        error.FileNotFound => if (!create) return null,
+        else => return err,
+    }
+    try base.createDir(io, ".vela", .fromMode(0o700));
+    try syncDir(base, io);
+    return try openJournalDir(base, io);
+}
+
 fn validateRoot(root: []const u8) Error!void {
     if (root.len == 0 or root.len > 4096 or root[0] != '/' or std.mem.indexOfAny(u8, root, "\\\x00") != null) return error.InvalidRoot;
     var parts = std.mem.tokenizeScalar(u8, root, '/');

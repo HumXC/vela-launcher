@@ -28,6 +28,7 @@ pub const Error = error{
     Cancelled,
     OperationInProgress,
     TemporaryNameCollision,
+    TargetAlreadyExists,
 };
 pub const Identity = struct {
     volume: u32,
@@ -66,11 +67,14 @@ pub const NativeOps = struct {
     write: *const fn (*anyopaque, usize, []const u8) Error!void,
     flush: *const fn (*anyopaque, usize) Error!void,
     verify_temp: *const fn (*anyopaque, Temporary, usize) Error!void,
-    move: *const fn (*anyopaque, []const u8, []const u8) Error!void,
+    move: *const fn (*anyopaque, []const u8, []const u8, MoveMode) Error!void,
     verify_final: *const fn (*anyopaque, []const u8, Identity, usize) Error!void,
     close_file: *const fn (*anyopaque, usize) void,
     discard_temp: *const fn (*anyopaque, []const u8, Identity) void,
+    remove_ciphertext: ?*const fn (*anyopaque, []const u8) Error!void = null,
 };
+
+pub const MoveMode = enum { preserve, replace };
 
 pub const PrecommitCheck = struct {
     context: ?*anyopaque = null,
@@ -134,7 +138,18 @@ fn leafLimit(privacy: Privacy, leaf: []const u8) Error!usize {
     if (privacy == .ordinary_config and std.mem.eql(u8, leaf, "config.json")) return config_limit;
     if (privacy == .private_journal and
         (std.mem.eql(u8, leaf, "auth-cleanup.json") or std.mem.eql(u8, leaf, "curseforge-credentials.json"))) return journal_limit;
+    if (privacy == .private_journal and @import("microsoft_token_path.zig").validFilename(leaf)) return journal_limit;
     return error.InvalidLeaf;
+}
+
+/// Only per-reference ciphertext can be unlinked through this capability.
+pub fn removeCiphertext(root: *Root, leaf: []const u8) Error!void {
+    if (root.privacy != .private_journal or !@import("microsoft_token_path.zig").validFilename(leaf)) return error.InvalidLeaf;
+    if (root.busy) return error.OperationInProgress;
+    const remove = root.ops.remove_ciphertext orelse return error.UnsupportedDurability;
+    try root.ops.check_cancel(root.ops.context);
+    try root.ops.validate_root(root.ops.context);
+    try remove(root.ops.context, leaf);
 }
 
 /// Loads validated authoritative bytes even while publication is uncertain, so
@@ -172,11 +187,16 @@ pub fn prepareStorage(root: *Root) Error!void {
 
 /// Caller validation executes both before creating storage and just before move.
 /// Before a possible target mutation errors keep their original classification.
-/// Once move is invoked, every failure/cancellation maps to CommitUncertain.
+/// After invoking move, only a definitive preserve-mode collision is unambiguous.
 /// Journals must still poison on prepublication persistence errors as they do now.
 pub fn publish(root: *Root, leaf: []const u8, bytes: []const u8, check: PrecommitCheck) anyerror!void {
     if (root.publication_uncertain) return error.CommitUncertain;
-    try publishInner(root, leaf, bytes, check);
+    try publishInner(root, leaf, bytes, check, .replace);
+}
+
+pub fn publishNew(root: *Root, leaf: []const u8, bytes: []const u8, check: PrecommitCheck) anyerror!void {
+    if (root.publication_uncertain) return error.CommitUncertain;
+    try publishInner(root, leaf, bytes, check, .preserve);
 }
 
 /// Caller must parse/validate these authoritative bytes first. The adapter also
@@ -189,7 +209,7 @@ pub fn reconcile(root: *Root, leaf: []const u8, authoritative_bytes: []const u8,
     if (root.busy) return error.OperationInProgress;
     root.publication_uncertain = true;
     var validation: ReconcileCheck = .{ .leaf = leaf, .bytes = authoritative_bytes, .inner = check };
-    try publishInner(root, leaf, authoritative_bytes, .{ .context = &validation, .run = ReconcileCheck.run });
+    try publishInner(root, leaf, authoritative_bytes, .{ .context = &validation, .run = ReconcileCheck.run }, .replace);
     // publishInner clears uncertainty only after native publication, final
     // identity/security verification, final file flush and cancellation check.
 }
@@ -207,7 +227,7 @@ const ReconcileCheck = struct {
     }
 };
 
-fn publishInner(root: *Root, leaf: []const u8, bytes: []const u8, check: PrecommitCheck) anyerror!void {
+fn publishInner(root: *Root, leaf: []const u8, bytes: []const u8, check: PrecommitCheck, mode: MoveMode) anyerror!void {
     const cap = try leafLimit(root.privacy, leaf);
     if (bytes.len > cap) return error.FileTooLarge;
     if (root.busy) return error.OperationInProgress;
@@ -252,7 +272,14 @@ fn publishInner(root: *Root, leaf: []const u8, bytes: []const u8, check: Precomm
     try ops.check_cancel(ops.context);
     attempted = true;
     root.publication_uncertain = true;
-    ops.move(ops.context, temp_name, leaf) catch return error.CommitUncertain;
+    ops.move(ops.context, temp_name, leaf, mode) catch |err| {
+        if (mode == .preserve and err == error.TargetAlreadyExists) {
+            attempted = false;
+            root.publication_uncertain = false;
+            return err;
+        }
+        return error.CommitUncertain;
+    };
     // Complete required final validation/flush even if cancellation arrived.
     ops.verify_final(ops.context, leaf, temporary.identity, bytes.len) catch return error.CommitUncertain;
     ops.check_cancel(ops.context) catch return error.CommitUncertain;
@@ -391,7 +418,7 @@ const Windows = struct {
         return @ptrCast(@alignCast(ctx));
     }
     fn operations(self: *Windows) NativeOps {
-        return .{ .context = self, .open = open, .close = close, .acquire_writer = acquireWriterNative, .check_cancel = checkCancel, .validate_root = validateRoot, .load = read, .ensure_directory = ensureDirectory, .random = random, .create_temp = createTemp, .write = write, .flush = flush, .verify_temp = verifyTemp, .move = move, .verify_final = verifyFinal, .close_file = closeFile, .discard_temp = discardTemp };
+        return .{ .context = self, .open = open, .close = close, .acquire_writer = acquireWriterNative, .check_cancel = checkCancel, .validate_root = validateRoot, .load = read, .ensure_directory = ensureDirectory, .random = random, .create_temp = createTemp, .write = write, .flush = flush, .verify_temp = verifyTemp, .move = move, .verify_final = verifyFinal, .close_file = closeFile, .discard_temp = discardTemp, .remove_ciphertext = removeCiphertextNative };
     }
     fn checkCancel(ctx: *anyopaque) Error!void {
         cast(ctx).io.checkCancel() catch return error.Cancelled;
@@ -725,14 +752,19 @@ const Windows = struct {
         if (!Identity.eql(info.identity(), temp.identity) or info.size() != size) return error.JournalChanged;
         try self.inspectPrivate(handle, false);
     }
-    fn move(ctx: *anyopaque, source: []const u8, target: []const u8) Error!void {
+    fn move(ctx: *anyopaque, source: []const u8, target: []const u8, mode: MoveMode) Error!void {
         const self = cast(ctx);
         const from = try self.pathInStorage(source);
         defer self.allocator.free(from);
         const to = try self.pathInStorage(target);
         defer self.allocator.free(to);
-        // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. No copy/delay.
-        if (MoveFileExW(from, to, 1 | 8) == 0) return error.CommitUncertain;
+        // Same-volume MOVEFILE_WRITE_THROUGH, adding REPLACE_EXISTING only for updates.
+        const flags: u32 = if (mode == .replace) 1 | 8 else 8;
+        if (MoveFileExW(from, to, flags) == 0) {
+            const code = lastError();
+            if (mode == .preserve and (code == 80 or code == 183)) return error.TargetAlreadyExists;
+            return error.CommitUncertain;
+        }
     }
     fn verifyFinal(ctx: *anyopaque, leaf: []const u8, identity: Identity, size: usize) Error!void {
         const self = cast(ctx);
@@ -757,6 +789,23 @@ const Windows = struct {
         var disposition: w.FILE.DISPOSITION.INFORMATION = .{ .DeleteFile = .TRUE };
         var status: w.IO_STATUS_BLOCK = undefined;
         _ = w.ntdll.NtSetInformationFile(handle, &status, &disposition, @sizeOf(@TypeOf(disposition)), .Disposition);
+    }
+    fn removeCiphertextNative(ctx: *anyopaque, leaf: []const u8) Error!void {
+        const self = cast(ctx);
+        if (try self.existingDirectory() == null) return;
+        const path = try self.pathInStorage(leaf);
+        defer self.allocator.free(path);
+        // DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES, deny share-delete.
+        const handle = CreateFileW(path, 0x10000 | 0x20000 | 0x80, 3, null, 3, 0x200000, null);
+        if (handle == w.INVALID_HANDLE_VALUE) return if (lastError() == 2) {} else failure();
+        defer w.CloseHandle(handle);
+        const info = try self.inspect(handle, false);
+        if (info.volume != self.directory.?.identity.volume) return error.UnsupportedDurability;
+        try self.inspectPrivate(handle, false);
+        try validateRoot(ctx);
+        var disposition: w.FILE.DISPOSITION.INFORMATION = .{ .DeleteFile = .TRUE };
+        var status: w.IO_STATUS_BLOCK = undefined;
+        if (w.ntdll.NtSetInformationFile(handle, &status, &disposition, @sizeOf(@TypeOf(disposition)), .Disposition) != .SUCCESS) return error.PersistenceFailure;
     }
     fn discardTemp(ctx: *anyopaque, name: []const u8, identity: Identity) void {
         const self = cast(ctx);
