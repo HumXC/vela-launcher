@@ -38,10 +38,6 @@ const instance_creation_controller = @import("application/instance_creation_cont
 const cf_credentials_controller = @import("application/curseforge_credentials_controller.zig");
 const worlds_manager = @import("application/worlds_manager.zig");
 const worlds_view = @import("ui/worlds_view.zig");
-// The normal root has no acceptance capability and retains its production services.
-const acceptance_enabled = @hasDecl(@import("root"), "vela_lifecycle_acceptance");
-const acceptance = if (acceptance_enabled) @import("root").vela_lifecycle_acceptance else struct {};
-
 pub const dvui_app: dvui.App = .{
     .config = .{ .startFn = start },
     .initFn = init,
@@ -202,7 +198,6 @@ const AppState = struct {
             // A flushed proxy edit may have started a worker after the close decision.
             if (actions.quit and self.activeBackgroundCount() != 0) return self.applyWindowActions(self.policy.closeRequested(self.activeBackgroundCount()));
         }
-        if (acceptance_enabled) acceptance.observeActions(actions);
         if (actions.show_home) self.model.panel = .home;
         if (actions.show_logs) self.model.panel = .logs;
         if (actions.cancel_background) self.shutdown_waiting_picker = self.picker.isBusy();
@@ -256,21 +251,6 @@ const AppState = struct {
         return false;
     }
 
-    fn observeLifecycleFrame(self: *AppState, active: usize, shutdown_layout: shutdown_view.Layout) !void {
-        try acceptance.afterFrame(.{
-            .startup_idle = self.model.panel == .home and active == 0 and self.tasks.tasks().len == 0 and self.library.snapshot().phase == .complete and !self.java.isSearching() and !self.java_download.isBusy() and !self.servers.isBusy() and !self.world_manager.snapshot().worker_active and self.world_manager.snapshot().failure == null and !self.accounts.snapshot().busy and !self.instance_manager.isBusy() and !self.content.isBusy() and self.content.snapshot().failure == null and !self.cfCredentialsBusy() and !self.ordinary_creation.ownership().pinned,
-            .game = self.launcher.snapshot(),
-            .world = self.world_manager.snapshot(),
-            .accounts = self.accounts.snapshot(),
-            .task_count = self.tasks.tasks().len,
-            .active_background = active,
-            .policy = &self.policy,
-            .window = &self.window,
-            .panel = @tagName(self.model.panel),
-            .shutdown_layout = shutdown_layout,
-        });
-    }
-
     fn fromContext(raw: ?*anyopaque) *AppState {
         return @ptrCast(@alignCast(raw.?));
     }
@@ -306,8 +286,6 @@ const AppState = struct {
         const main_init = dvui.App.main_init orelse return error.MissingAppInit;
         self.picker = file_picker.Service.init(main_init.gpa);
         errdefer self.picker.deinit();
-        if (acceptance_enabled) try acceptance.validate(main_init.gpa, main_init.io, main_init.environ_map);
-        errdefer if (acceptance_enabled) acceptance.destroy();
         self.leases = instance_leases.Coordinator.init(main_init.io);
         _ = self.leases.mutation(0);
         const startup_args = try main_init.minimal.args.toSlice(main_init.arena.allocator());
@@ -335,7 +313,6 @@ const AppState = struct {
         errdefer @import("core/proxy_policy.zig").clearDefault(main_init.io);
         self.download_budget = try @import("core/downloader.zig").Budget.init(main_init.io, self.configuration.snapshot().settings.download_connections);
         errdefer self.download_budget.deinit();
-        if (acceptance_enabled) try acceptance.validateProfile(self.configuration.snapshot());
         if (@import("builtin").os.tag == .windows) try self.configuration.prepareStorage();
         self.observed_instances = instanceFingerprint(self.configuration.snapshot());
         self.settings_ui = try settings_view.Ui.init(main_init.gpa, self.configuration.snapshot().settings);
@@ -348,17 +325,15 @@ const AppState = struct {
         self.appearance_ui.picker = &self.picker;
         self.tasks = task_registry.Registry.init(main_init.gpa);
         errdefer self.tasks.deinit();
-        if (!acceptance_enabled) {
-            if (cf_credentials_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .registry = &self.tasks })) |controller| {
-                self.cf_credentials = controller;
-            } else |err| {
-                self.cf_credentials_failure = err;
-            }
+        if (cf_credentials_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .registry = &self.tasks })) |controller| {
+            self.cf_credentials = controller;
+        } else |err| {
+            self.cf_credentials_failure = err;
         }
         errdefer if (self.cf_credentials) |*controller| controller.deinit();
-        self.avatars = try avatar_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache, .{}, !acceptance_enabled);
+        self.avatars = try avatar_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache, .{}, true);
         errdefer self.avatars.deinit();
-        self.servers = if (acceptance_enabled) server_manager.Manager.initWithQuery(main_init.gpa, main_init.io, acceptance.denyServer) else server_manager.Manager.init(main_init.gpa, main_init.io);
+        self.servers = server_manager.Manager.init(main_init.gpa, main_init.io);
         errdefer self.servers.deinit();
         self.servers_ui = servers_view.Ui.init(main_init.gpa);
         errdefer self.servers_ui.deinit();
@@ -372,9 +347,7 @@ const AppState = struct {
             .root = self.paths.minecraft,
             .cache_root = self.paths.cache,
         };
-        if (acceptance_enabled) {
-            library_options.manifest_url = "invalid://no-http";
-        } else if (main_init.environ_map.get("VELA_MANIFEST_URL")) |url| library_options.manifest_url = url;
+        if (main_init.environ_map.get("VELA_MANIFEST_URL")) |url| library_options.manifest_url = url;
         self.library = try game_library.Controller.initWithOptions(main_init.gpa, main_init.io, library_options);
         errdefer self.library.deinit();
         self.java = try java_manager.Manager.init(main_init.gpa, main_init.io, self.paths.root);
@@ -382,9 +355,7 @@ const AppState = struct {
         self.java_ui = java_view.Ui.init(main_init.gpa);
         self.java_ui.picker_service = &self.picker;
         errdefer self.java_ui.deinit();
-        var java_options: java_download_controller.Options = if (acceptance_enabled) acceptance.javaOptions(self.paths.root, &self.tasks, &self.download_budget) else .{ .root = self.paths.root, .task_registry = &self.tasks, .download_budget = &self.download_budget };
-        java_options.download_budget = &self.download_budget;
-        java_options.cache_root = if (acceptance_enabled) null else self.paths.cache;
+        var java_options: java_download_controller.Options = .{ .root = self.paths.root, .task_registry = &self.tasks, .download_budget = &self.download_budget, .cache_root = self.paths.cache };
         java_options.owned_delete_admission = .{ .context = self, .check = checkOwnedJavaDeletion };
         self.java_download = try java_download_controller.Controller.initWithOptions(main_init.gpa, main_init.io, java_options);
         errdefer self.java_download.deinit();
@@ -395,11 +366,11 @@ const AppState = struct {
             .launch_guard = .{ .context = self, .acquire = reserveLaunch, .release = releaseLaunch },
         });
         errdefer self.launcher.deinit();
-        self.world_manager = if (acceptance_enabled) try worlds_manager.Manager.initOptions(main_init.gpa, main_init.io, &self.paths, &self.tasks, .{ .scope = self.leases.worldScope(3), .scan_scope = self.leases.worldReadScope(3), .worker = acceptance.worldWorker }) else try worlds_manager.Manager.initOptions(main_init.gpa, main_init.io, &self.paths, &self.tasks, .{ .scope = self.leases.worldScope(3), .scan_scope = self.leases.worldReadScope(3) });
+        self.world_manager = try worlds_manager.Manager.initOptions(main_init.gpa, main_init.io, &self.paths, &self.tasks, .{ .scope = self.leases.worldScope(3), .scan_scope = self.leases.worldReadScope(3) });
         errdefer self.world_manager.deinit();
         self.worlds_ui = try worlds_view.Ui.init(main_init.gpa);
         errdefer self.worlds_ui.deinit();
-        self.accounts = if (acceptance_enabled) try accounts_manager.Manager.initWithOptions(main_init.gpa, main_init.io, acceptance.accountOptions(self.paths.root)) else try accounts_manager.Manager.init(main_init.gpa, main_init.io, self.paths.root);
+        self.accounts = try accounts_manager.Manager.init(main_init.gpa, main_init.io, self.paths.root);
         errdefer self.accounts.deinit();
         self.accounts_ui = try accounts_view.Ui.init(main_init.gpa);
         errdefer self.accounts_ui.deinit();
@@ -420,7 +391,7 @@ const AppState = struct {
             .transport_options = .{ .allow_curseforge = true, .download_budget = &self.download_budget, .cache_root = self.paths.cache },
             .allow_curseforge_remote = true,
         };
-        self.content = try content_manager.Manager.initOptions(main_init.gpa, main_init.io, &self.paths, &self.tasks, if (acceptance_enabled) acceptance.contentOptions(content_options) else content_options);
+        self.content = try content_manager.Manager.initOptions(main_init.gpa, main_init.io, &self.paths, &self.tasks, content_options);
         errdefer self.content.deinit();
         self.mods = mods_controller.Controller.init(main_init.gpa, main_init.io, &self.paths);
         errdefer self.mods.deinit();
@@ -437,15 +408,10 @@ const AppState = struct {
         try fonts.install(win);
         theme.install(win);
         // A start failure is retained in the controller snapshot for the game view.
-        if (acceptance_enabled) {
-            self.library.refreshInstalled() catch |err| {
-                self.model.library_error = err;
-            };
-        } else self.library.loadCatalogue() catch {};
+        self.library.loadCatalogue() catch {};
     }
 
     fn deinitInPlace(self: *AppState) void {
-        if (acceptance_enabled) acceptance.beforeDestroy();
         self.packs.deinit(self.creationServices());
         self.ordinary_creation.deinit(self.creationServices());
         self.window.deinit();
@@ -456,7 +422,6 @@ const AppState = struct {
         self.instances_ui.deinit();
         self.instance_manager.deinit();
         self.world_manager.deinit();
-        if (acceptance_enabled) acceptance.worldJoined();
         self.worlds_ui.deinit();
         self.java_download.deinit();
         self.java_download_ui.deinit();
@@ -465,7 +430,6 @@ const AppState = struct {
         self.servers_ui.deinit();
         self.accounts_ui.deinit();
         self.accounts.deinit();
-        if (acceptance_enabled) acceptance.accountsJoined();
         if (self.cf_credentials) |*controller| controller.deinit();
         self.cf_credentials = null;
         self.appearance_ui.deinit();
@@ -482,7 +446,6 @@ const AppState = struct {
         diagnostic_log.stop();
         self.configuration.deinit();
         self.paths.deinit();
-        if (acceptance_enabled) acceptance.destroy();
     }
 
     fn frameActive(self: *AppState) !dvui.App.Result {
@@ -496,7 +459,6 @@ const AppState = struct {
             dvui.timer(dvui.parentGet().data().id.update("file-picker-exit-poll"), 50_000);
             return .ok;
         }
-        if (acceptance_enabled) try acceptance.beforeFrame(&self.launcher, &self.world_manager, &self.configuration, &self.paths);
         if (self.policy.shutdown == .none) self.packs.syncActive(self.model.panel == .instances and self.instances_ui.mode == .packs, self.creationServices());
         const main_init = dvui.App.main_init orelse return error.MissingAppInit;
         self.runtime().tick(self.policy.shutdown != .canceling);
@@ -517,14 +479,13 @@ const AppState = struct {
                 }
             }
             const remaining = self.activeBackgroundCount();
-            if (acceptance_enabled) try self.observeLifecycleFrame(remaining, .{});
             if (remaining == 0 and try self.applyWindowActions(self.policy.backgroundJoined())) return .close;
             // Keep pumping completions while hidden, without rebuilding pages or dispatching intents.
             dvui.timer(dvui.parentGet().data().id.update("shutdown-drain"), 50_000);
             return .ok;
         }
         if (self.policy.shutdown == .none) {
-            if (!acceptance_enabled and self.model.panel == .instances and self.instances_ui.mode == .create and !self.instances_ui.submitted) {
+            if (self.model.panel == .instances and self.instances_ui.mode == .create and !self.instances_ui.submitted) {
                 if (self.instances_ui.draft.base) |base| {
                     self.library.previewVersion(base) catch |err| {
                         self.instances_ui.failure = err;
@@ -591,10 +552,8 @@ const AppState = struct {
                 return .close;
             }
         }
-        var shutdown_layout: shutdown_view.Layout = .{};
         if (self.policy.shutdown == .prompt) {
-            if (shutdown_view.drawWithLayout(self.shutdown_summary, &shutdown_layout)) |choice| {
-                if (acceptance_enabled) acceptance.observeChoice(choice);
+            if (shutdown_view.draw(self.shutdown_summary)) |choice| {
                 if (try self.applyWindowActions(self.policy.chooseClose(choice, active))) {
                     try self.window.checkNativeDisplay();
                     return .close;
@@ -609,8 +568,6 @@ const AppState = struct {
         }
         dvui.currentWindow().backend.impl.log_events = false;
         if (self.activeBackgroundCount() != 0 or launch_phase == .preparing or launch_phase == .running or self.policy.shutdown != .none) dvui.refresh(null, @src(), null);
-        if (acceptance_enabled and !self.tasks.hasActive()) self.tasks.pruneFinished(0);
-        if (acceptance_enabled) try self.observeLifecycleFrame(active, shutdown_layout);
         try self.window.checkNativeDisplay();
         return .ok;
     }

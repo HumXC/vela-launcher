@@ -61,28 +61,6 @@ pub fn build(b: *std.Build) void {
     if (sdk) |root| macos_sdk.apply(b, app_mod, root);
     const exe = b.addExecutable(.{ .name = "vela", .root_module = app_mod });
     if (target.result.os.tag == .windows) exe.subsystem = .windows;
-    // Acceptance uses the production dependency policy; this root is never default-installed.
-    const lifecycle_exe = b.addExecutable(.{
-        .name = "vela-lifecycle-acceptance",
-        .root_module = app_modules.createModule(b.path("src/lifecycle_acceptance.zig")),
-    });
-    const lifecycle_child = b.addExecutable(.{
-        .name = "vela-lifecycle-child",
-        .root_module = b.createModule(.{ .root_source_file = b.path("src/lifecycle_acceptance_child.zig"), .target = target, .optimize = optimize }),
-    });
-    const lifecycle_step = b.step("build-lifecycle-acceptance", "Build SAME-App lifecycle root and controlled Java helper only");
-    lifecycle_step.dependOn(&b.addInstallArtifact(lifecycle_exe, .{}).step);
-    lifecycle_step.dependOn(&b.addInstallArtifact(lifecycle_child, .{}).step);
-    const loader_acceptance = b.addExecutable(.{
-        .name = "vela-loader-acceptance",
-        .root_module = app_modules.createModule(b.path("src/loader_acceptance.zig")),
-    });
-    b.step("build-loader-acceptance", "Build genuine production loader installation and native Java acceptance harness").dependOn(&b.addInstallArtifact(loader_acceptance, .{}).step);
-    const loader_acceptance_tests = b.addTest(.{
-        .root_module = app_modules.createModule(b.path("src/loader_acceptance.zig")),
-        .filters = &.{"offline identity and sanitized sensitive argv"},
-    });
-    b.step("test-loader-acceptance", "Test isolated loader acceptance identity and argument sanitization").dependOn(&runTestWithFixture(b, java_process_fixture_install, loader_acceptance_tests).step);
     const compile_step = b.step("compile-app", "Compile App");
     compile_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
     b.getInstallStep().dependOn(compile_step);
@@ -365,7 +343,6 @@ pub fn build(b: *std.Build) void {
     b.step("test-packs", "Test independent modpack discovery and creation").dependOn(&pack_run.step);
     // Independently rooted test modules share deterministic exhaustive OOM injection.
     for ([_]*std.Build.Step.Compile{
-        loader_acceptance_tests,
         file_picker_tests,
         server_picker_tests,
         game_selection_tests,

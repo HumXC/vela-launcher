@@ -10,7 +10,7 @@ pub fn add(b: *std.Build) void {
     const workflows = group(b, "test-workflows", "Run application, ownership and transaction tests", &.{
         "test-app",                "test-instances-manager",      "test-java-probe",                "test-content-install",
         "test-pack-inspection",    "test-curseforge-credentials", "test-curseforge-credentials-ui", "test-ordinary-creation",
-        "test-pack-download-auth", "test-pack-source",            "test-pack-install",              "test-loader-acceptance",
+        "test-pack-download-auth", "test-pack-source",            "test-pack-install",
     });
     const ui = group(b, "test-ui", "Run UI workflow tests without a desktop", &.{
         "test-server-picker", "test-game-selection", "test-mods", "test-content-ui", "test-packs",
