@@ -3,7 +3,10 @@ const std = @import("std");
 const content = @import("core/content_install.zig");
 const transactions = @import("core/instance_transactions.zig");
 const config = @import("core/config.zig");
+const token_store = @import("core/microsoft_token_store.zig");
+const credentials = @import("core/credentials.zig");
 const java = @import("application/java_manager.zig");
+const GameGroup = if (@import("builtin").os.tag == .windows) @import("application/game_process_windows.zig") else @import("application/game_process_posix.zig");
 const files = @import("core/loaders/files.zig");
 const planner = @import("core/minecraft/install_plan.zig");
 const metadata = @import("core/minecraft/metadata/root.zig");
@@ -28,6 +31,25 @@ export fn force_java_registry(a: *const std.mem.Allocator, io: *const std.Io, pa
     defer manager.deinit();
     manager.addDownloaded(runtime) catch {};
     _ = manager.resolve(runtime.major);
+}
+export fn force_token_storage(a: *const std.mem.Allocator, io: *const std.Io, root: [*]const u8, len: usize, ref: *const credentials.Reference, token: [*]const u8, token_len: usize, stage: *const token_store.Stage) void {
+    var native = credentials.Native.initDeviceKeys() catch return;
+    defer native.deinit();
+    const store: token_store.Store = .{ .allocator = a.*, .io = io.*, .root = root[0..len], .keys = native.store() };
+    store.put(ref, token[0..token_len], stage.*, null) catch return;
+    store.rotate(ref, token[0..token_len], null) catch return;
+    var secret = store.get(a.*, ref, null) catch return;
+    defer secret.deinit();
+    store.delete(ref, null) catch return;
+}
+
+export fn force_game_supervision(io: *const std.Io, options: *const std.process.SpawnOptions) void {
+    const group = GameGroup.init() catch return;
+    defer group.deinit();
+    var child = group.spawn(io.*, options.*) catch return;
+    _ = GameGroup.pollRoot(&child, io.*) catch return;
+    _ = group.active() catch return;
+    group.terminate() catch return;
 }
 export fn force_loader_directory(io: *const std.Io, path: [*]const u8, len: usize) void {
     const dir = files.directory(io.*, path[0..len], true) catch return;

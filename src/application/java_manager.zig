@@ -165,7 +165,13 @@ fn spawnOwned(a: Allocator, io: std.Io, argv: []const []const u8) !std.process.C
         if (spawn.posix_spawn_file_actions_addclose(&actions, fd) != 0) return error.JavaProbeSpawnFailed;
     }
     var pid: std.posix.pid_t = undefined;
-    if (spawn.posix_spawn(&pid, args[0].?, &actions, null, @ptrCast(args.ptr), @ptrCast(env.items.ptr)) != 0) return error.JavaProbeSpawnFailed;
+    const result = spawn.posix_spawn(&pid, args[0].?, &actions, null, @ptrCast(args.ptr), @ptrCast(env.items.ptr));
+    switch (@as(std.posix.E, @fromBackingInt(@intCast(result)))) {
+        .SUCCESS => {},
+        .NOENT, .NOTDIR, .ACCES, .NOEXEC, .LOOP => return error.InvalidJavaExecutable,
+        .NOMEM => return error.OutOfMemory,
+        else => return error.JavaProbeSpawnFailed,
+    }
     _ = std.c.close(stdout[1]);
     _ = std.c.close(stderr[1]);
     return .{
@@ -1068,7 +1074,7 @@ test "failed POSIX exec leaves no waitable child" {
     const path = try std.fs.path.join(a, &.{ root, "broken" });
     defer a.free(path);
     try expectReaped(-1);
-    try std.testing.expectError(error.JavaProbeSpawnFailed, capture(a, io, &.{path}, null));
+    try std.testing.expectError(error.InvalidJavaExecutable, capture(a, io, &.{path}, null));
     try expectReaped(-1);
 }
 

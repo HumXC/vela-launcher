@@ -8,6 +8,7 @@ const metadata = @import("../core/minecraft/metadata/root.zig");
 const loader = @import("../core/minecraft/metadata_loader.zig");
 const logs = @import("../core/logs.zig");
 const capture = @import("../core/game_log_capture.zig");
+const GameGroup = if (@import("builtin").os.tag == .windows) @import("game_process_windows.zig") else @import("game_process_posix.zig");
 const servers = @import("../core/servers.zig");
 const config = @import("../core/config.zig");
 const instances = @import("../core/instances.zig");
@@ -363,6 +364,56 @@ fn hasQuickPlay(version: metadata.version.Version) bool {
     };
     return false;
 }
+fn probeRuntime(job: *Job, path: []const u8, required: u32) !java.Runtime {
+    try job.checkCancel();
+    if (!std.fs.path.isAbsolute(path)) return error.AbsoluteJavaPathRequired;
+    const a = job.arena.allocator();
+    const runtime = try java.probe(a, job.io, path, &job.canceled);
+    errdefer java.freeRuntime(a, runtime);
+    if (runtime.major != required) return error.JavaMajorMismatch;
+    try runtime.architecture.requireHost();
+    return runtime;
+}
+
+fn selectRuntime(job: *Job, required: u32) !java.Runtime {
+    if (job.options.resolve_java_from_metadata) job.request.java_major = required;
+    if (job.request.java_major != required) return error.JavaMajorMismatch;
+    if (job.request.java_path.len != 0) return probeRuntime(job, job.request.java_path, required);
+    var first_rejection: ?anyerror = null;
+    for (job.options.java_candidates) |candidate| {
+        if (!java.compatible(candidate.major, required) or candidate.architecture != @import("../core/java_runtime.zig").host()) continue;
+        const runtime = probeRuntime(job, candidate.path, required) catch |err| switch (err) {
+            error.FileNotFound,
+            error.NotDir,
+            error.AccessDenied,
+            error.PermissionDenied,
+            error.SymLinkLoop,
+            error.InvalidExe,
+            error.InvalidJavaExecutable,
+            error.InvalidJavaVersion,
+            error.InvalidJavaPath,
+            error.JavaMajorMismatch,
+            error.JavaArchitectureMismatch,
+            error.UnsupportedJavaArchitecture,
+            error.ConflictingJavaArchitecture,
+            error.InvalidJavaDataModel,
+            error.ConflictingJavaDataModel,
+            error.MissingJavaArchitecture,
+            error.JavaArchitectureDataModelMismatch,
+            error.StreamTooLong,
+            error.JavaProbeTimedOut,
+            => {
+                if (first_rejection == null) first_rejection = err;
+                continue;
+            },
+            else => return err,
+        };
+        job.request.java_path = candidate.path;
+        return runtime;
+    }
+    return first_rejection orelse error.NoCompatibleJava;
+}
+
 fn perform(job: *Job) !EndReason {
     const a = job.arena.allocator();
     try job.checkCancel();
@@ -376,25 +427,9 @@ fn perform(job: *Job) !EndReason {
     var loaded = try loader.loadInstalled(a, job.io, .{ .root = job.root, .version_id = job.request.version, .metadata_path = job.options.metadata_path, .cancel = &job.canceled });
     defer loaded.deinit();
     const version = loaded.version.value;
-    const required = metadata.version.requiredJavaMajor(version);
-    if (job.options.resolve_java_from_metadata) {
-        try job.checkCancel();
-        const required_major = std.math.cast(u32, required) orelse return error.InvalidJavaVersion;
-        const java_path = if (job.request.java_path.len != 0) job.request.java_path else blk: {
-            for (job.options.java_candidates) |candidate| {
-                if (java.compatible(candidate.major, required_major) and candidate.architecture == @import("../core/java_runtime.zig").host()) break :blk candidate.path;
-            }
-            return error.NoCompatibleJava;
-        };
-        if (!std.fs.path.isAbsolute(java_path) or std.mem.indexOfScalar(u8, java_path, 0) != null) return error.AbsoluteJavaPathRequired;
-        job.request.java_path = try std.fs.path.resolve(a, &.{java_path});
-        job.request.java_major = required_major;
-    }
-    if (required != job.request.java_major) return error.JavaMajorMismatch;
-    const runtime = try java.probe(a, job.io, job.request.java_path, &job.canceled);
+    const required = std.math.cast(u32, metadata.version.requiredJavaMajor(version)) orelse return error.InvalidJavaVersion;
+    const runtime = try selectRuntime(job, required);
     defer java.freeRuntime(a, runtime);
-    if (runtime.major != required) return error.JavaMajorMismatch;
-    try runtime.architecture.requireHost();
     var assets = try library.loadAssets(a, job.io, job.root, (version.asset_index orelse return error.MissingAssetIndex).id);
     defer assets.deinit();
     var env = try library.hostEnvironment();
@@ -445,18 +480,20 @@ fn perform(job: *Job) !EndReason {
     var disk: [2]?std.Io.File = .{ null, null };
     defer for (disk) |file| if (file) |value| value.close(job.io);
     openLogFiles(job, &disk) catch |err| job.capture.?.noteDiskFailure(err);
+    const group = try GameGroup.init();
+    defer group.deinit();
     const old_protection = job.io.swapCancelProtection(.blocked);
-    var child = std.process.spawn(job.io, .{ .argv = command.value.argv, .cwd = .{ .path = command.value.cwd }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }) catch |err| {
+    var child = group.spawn(job.io, .{ .argv = command.value.argv, .cwd = .{ .path = command.value.cwd }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }) catch |err| {
         _ = job.io.swapCancelProtection(old_protection);
         return err;
     };
     _ = job.io.swapCancelProtection(old_protection);
-    // LIFO kills/reaps first, then joins readers, then closes disk files.
     defer job.capture.?.drainAndJoin(job.io);
-    defer forceStop(&child, job.io);
-    try job.capture.?.start(job.io, &child, disk);
-    job.running.store(true, .release);
-    return switch (try waitGame(job, &child)) {
+    const term = supervise(job, group, &child, disk) catch |err| {
+        try terminateGame(job.io, group, &child);
+        return err;
+    };
+    return switch (term) {
         .exited => |code| .{ .exited = code },
         else => .terminated,
     };
@@ -597,46 +634,25 @@ fn validateLocalPlan(job: *Job, plan: planner.Plan) !void {
         _ = try validateOpenFile(job, file, expected);
     }
 }
-fn forceStop(child: *std.process.Child, io: std.Io) void {
-    const id = child.id orelse return;
-    const old_protection = io.swapCancelProtection(.blocked);
-    defer _ = io.swapCancelProtection(old_protection);
-    if (@import("builtin").os.tag == .windows) {
-        _ = std.os.windows.ntdll.NtTerminateProcess(id, @fromBackingInt(@intCast(1)));
-    } else {
-        std.posix.kill(id, .KILL) catch {};
-    }
-    _ = child.wait(io) catch {};
-}
-// Never cancel child.wait: Zig 0.16 clears the child ID on a canceled POSIX wait.
-fn waitGame(job: *Job, child: *std.process.Child) !std.process.Child.Term {
-    const builtin = @import("builtin");
+fn supervise(job: *Job, group: GameGroup, child: *std.process.Child, disk: [2]?std.Io.File) !std.process.Child.Term {
+    try job.capture.?.start(job.io, child, disk);
+    job.running.store(true, .release);
+    var root_term: ?std.process.Child.Term = null;
     while (true) {
         try job.checkCancel();
-        if (builtin.os.tag == .windows) {
-            const timeout: std.os.windows.LARGE_INTEGER = 0;
-            switch (std.os.windows.ntdll.NtWaitForSingleObject(child.id.?, .FALSE, &timeout)) {
-                .SUCCESS => {
-                    const old_protection = job.io.swapCancelProtection(.blocked);
-                    defer _ = job.io.swapCancelProtection(old_protection);
-                    return child.wait(job.io);
-                },
-                .TIMEOUT => {},
-                else => return error.ProcessStatusFailed,
-            }
-        } else {
-            var status: if (builtin.link_libc) c_int else u32 = undefined;
-            const result = std.posix.system.waitpid(child.id.?, &status, std.posix.W.NOHANG);
-            switch (std.posix.errno(result)) {
-                .SUCCESS => if (result != 0) {
-                    child.id = null;
-                    return std.Io.Threaded.statusToTerm(@bitCast(status));
-                },
-                .INTR => continue,
-                else => return error.ProcessStatusFailed,
-            }
-        }
+        if (root_term == null) root_term = try GameGroup.pollRoot(child, job.io);
+        if (root_term) |term| if (!try group.active()) return term;
         try std.Io.sleep(job.io, .fromMilliseconds(20), .awake);
+    }
+}
+
+fn terminateGame(io: std.Io, group: GameGroup, child: *std.process.Child) !void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    try group.terminate();
+    if (child.id != null) _ = try child.wait(io);
+    while (try group.active()) {
+        try std.Io.sleep(io, .fromMilliseconds(20), .awake);
     }
 }
 
@@ -1127,6 +1143,54 @@ fn writeFakeJavaImpl(root: std.Io.Dir, major: u32, body: []const u8, record: boo
     try file.setPermissions(std.testing.io, .fromMode(0o755));
 }
 
+test "game group keeps the lease after its wrapper exits and stops remaining descendants" {
+    if (@import("builtin").os.tag != .linux and @import("builtin").os.tag != .macos) return error.SkipZigTest;
+    const io = std.testing.io;
+    for ([_]bool{ false, true }) |stop| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try writeFixture(tmp.dir, 21);
+        // Close both inherited output streams: EOF must not count as game exit.
+        try writeFakeJava(tmp.dir, 21,
+            \\root=$$
+            \\(while kill -0 "$root" 2>/dev/null; do sleep 0.01; done; touch wrapper-gone; while [ ! -f finish ]; do sleep 0.02; done; touch child-finished) >/dev/null 2>&1 &
+            \\echo $! > child-pid
+            \\exit 7
+        );
+        var path: [4096]u8 = undefined;
+        const root = path[0..try tmp.dir.realPath(io, &path)];
+        const executable = try std.fs.path.join(std.testing.allocator, &.{ root, "fake-java" });
+        defer std.testing.allocator.free(executable);
+        var guard: TestGuard = .{};
+        var controller = try Controller.initWithOptions(std.testing.allocator, io, root, .{ .launch_guard = guard.callbacks() });
+        defer controller.deinit();
+        const request: Request = .{ .version = "fixture", .java_path = executable, .java_major = 21, .username = "Player" };
+        try controller.start(request);
+        for (0..1000) |_| {
+            controller.tick();
+            if (tmp.dir.statFile(io, "wrapper-gone", .{})) |_| break else |err| if (err != error.FileNotFound) return err;
+            try std.Io.sleep(io, .fromMilliseconds(5), .awake);
+        } else return error.TestTimeout;
+        controller.tick();
+        try std.testing.expect(guard.held and controller.takeEndEvent() == null);
+        try std.testing.expectError(error.Busy, controller.start(request));
+        if (stop) controller.stop() else try tmp.dir.writeFile(io, .{ .sub_path = "finish", .data = "" });
+        try waitForTest(&controller);
+        try std.testing.expect(!guard.held and guard.released == 1);
+        const reason = controller.takeEndEvent().?.reason;
+        if (stop) {
+            try std.testing.expect(reason == .stopped);
+            const bytes = try tmp.dir.readFileAlloc(io, "child-pid", std.testing.allocator, .limited(32));
+            defer std.testing.allocator.free(bytes);
+            const pid = try std.fmt.parseInt(std.posix.pid_t, std.mem.trim(u8, bytes, " \n"), 10);
+            try std.testing.expectEqual(std.posix.E.SRCH, std.posix.errno(std.c.kill(pid, @fromBackingInt(0))));
+        } else {
+            try std.testing.expectEqual(@as(u8, 7), reason.exited);
+            _ = try tmp.dir.statFile(io, "child-finished", .{});
+        }
+    }
+}
+
 test "fake Java receives real argv absolute cwd identity classpath and natives" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
     var tmp = std.testing.tmpDir(.{});
@@ -1203,7 +1267,7 @@ test "deferred Java launch reads worker metadata without a published catalogue a
     defer a.free(java_path);
     var vendor = [_]u8{ 'F', 'i', 'x', 't', 'u', 'r', 'e' };
     var candidates = [_]java.Runtime{
-        .{ .path = "/not/java8", .major = 8, .architecture = @import("../core/java_runtime.zig").host(), .vendor = "Old" },
+        .{ .path = "/not/java21", .major = 21, .architecture = @import("../core/java_runtime.zig").host(), .vendor = "Removed" },
         .{ .path = java_path, .major = 21, .architecture = @import("../core/java_runtime.zig").host(), .vendor = &vendor },
         .{ .path = "/not/second/java21", .major = 21, .architecture = @import("../core/java_runtime.zig").host(), .vendor = "Later" },
     };

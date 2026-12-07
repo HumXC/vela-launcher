@@ -223,6 +223,7 @@ pub fn build(b: *std.Build) void {
                 .link_libc = true,
                 .imports = &.{
                     .{ .name = "curl", .module = curl_bindings },
+                    .{ .name = "cache_hash", .module = b.createModule(.{ .root_source_file = b.path("src/core/cache_hash.zig"), .target = platform, .optimize = optimize }) },
                     .{ .name = "nbt", .module = platform_nbt.module("nbt") },
                     .{ .name = "nbt_compression", .module = b.createModule(.{ .root_source_file = b.path("src/core/worlds_gzip.zig"), .target = platform, .optimize = optimize }) },
                 },
