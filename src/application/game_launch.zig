@@ -11,8 +11,6 @@ const capture = @import("../core/game_log_capture.zig");
 const GameGroup = if (@import("builtin").os.tag == .windows) @import("game_process_windows.zig") else @import("game_process_posix.zig");
 const servers = @import("../core/servers.zig");
 const config = @import("../core/config.zig");
-const instances = @import("../core/instances.zig");
-const content_install = @import("../core/content_install.zig");
 const content_fs = @import("../core/content_fs.zig");
 const native_extract = @import("../core/minecraft/native_extract.zig");
 pub const Phase = enum { idle, preparing, running, exited, failed };
@@ -418,12 +416,6 @@ fn perform(job: *Job) !EndReason {
     const a = job.arena.allocator();
     try job.checkCancel();
     // The caller already holds the instance reservation; this gate is read-only.
-    if (job.options.instance_id) |id| {
-        var paths = try instances.Paths.init(a, job.io, job.options.launcher_root.?);
-        defer paths.deinit();
-        try content_install.requireRecoveryClear(a, job.io, &paths, id, job.request.version);
-        try job.checkCancel();
-    }
     var loaded = try loader.loadInstalled(a, job.io, .{ .root = job.root, .version_id = job.request.version, .metadata_path = job.options.metadata_path, .cancel = &job.canceled });
     defer loaded.deinit();
     const version = loaded.version.value;

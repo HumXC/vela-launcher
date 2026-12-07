@@ -15,10 +15,6 @@ export fn force_content_install(a: *const std.mem.Allocator, io: *const std.Io, 
     var report = content.execute(a.*, io.*, options.*) catch return;
     defer report.deinit();
 }
-export fn force_content_recovery(a: *const std.mem.Allocator, io: *const std.Io, options: *const content.RecoverOptions) void {
-    var report = content.recover(a.*, io.*, options.*) catch return;
-    defer report.deinit();
-}
 export fn force_instance_mutation(a: *const std.mem.Allocator, io: *const std.Io, path: [*]const u8, len: usize, instance: *const config.Instance, options: *const transactions.Options, rename: bool) void {
     var report = if (rename) transactions.rename(a.*, io.*, path[0..len], instance.*, "compile-only", options.*) catch return else transactions.remove(a.*, io.*, path[0..len], instance.*, options.*) catch return;
     defer report.deinit();

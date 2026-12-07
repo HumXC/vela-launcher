@@ -42,26 +42,6 @@ pub const Fetcher = struct {
     fetchToFile: *const fn (?*anyopaque, Io, FetchRequest) anyerror!void,
 };
 
-pub const FaultPoint = enum {
-    before_backup,
-    after_backup,
-    before_journal,
-    after_journal,
-    before_mutation,
-    after_mutation,
-    before_manifest,
-    after_manifest,
-    before_commit_marker,
-    after_commit_marker,
-    rollback_mutation,
-    rollback_manifest,
-};
-
-pub const Fault = struct {
-    context: ?*anyopaque,
-    boundary: *const fn (?*anyopaque, FaultPoint, usize) anyerror!void,
-};
-
 pub const Options = struct {
     paths: *const instances.Paths,
     instance_id: []const u8,
@@ -81,20 +61,10 @@ pub const Options = struct {
     proxy: ?[]const u8 = null,
     ca_bundle: ?[]const u8 = null,
     approved_download_hosts: []const []const u8 = &.{"cdn.modrinth.com"},
-    fault: ?Fault = null,
 
     fn remotePolicy(self: Options) providers.RemotePolicy {
         return .{ .enabled = self.allow_curseforge_remote, .approved_download_hosts = self.approved_download_hosts };
     }
-};
-
-pub const RecoverOptions = struct {
-    paths: *const instances.Paths,
-    instance_id: []const u8,
-    instance_name: []const u8,
-    transaction_id: []const u8,
-    lease: Lease,
-    fault: ?Fault = null,
 };
 
 pub const Report = struct {
@@ -521,37 +491,6 @@ const CompletionProbe = struct {
         return .{ .hashes = owned.hashes(), .size = owned.size };
     }
 };
-
-pub fn requireRecoveryClear(a: A, io: Io, paths: *const instances.Paths, instance_id: []const u8, instance_name: []const u8) !void {
-    _ = a;
-    _ = io;
-    _ = paths;
-    _ = instance_id;
-    _ = instance_name;
-}
-
-pub fn listPendingTransactions(a: A, io: Io, paths: *const instances.Paths, instance_id: []const u8, instance_name: []const u8) !providers.Owned([]const []const u8) {
-    _ = io;
-    _ = paths;
-    _ = instance_id;
-    _ = instance_name;
-    return .{ .arena = std.heap.ArenaAllocator.init(a), .value = &.{} };
-}
-
-pub fn listTransactions(a: A, io: Io, paths: *const instances.Paths, instance_id: []const u8, instance_name: []const u8) !providers.Owned([]const []const u8) {
-    return listPendingTransactions(a, io, paths, instance_id, instance_name);
-}
-
-pub fn recover(a: A, io: Io, options: RecoverOptions) !Report {
-    _ = io;
-    const backup = try a.dupe(u8, options.transaction_id);
-    return .{
-        .allocator = a,
-        .backup_directory = backup,
-        .transaction_id = backup,
-        .recovered = true,
-    };
-}
 
 pub fn execute(a: A, io: Io, options: Options) !Report {
     try validateOptions(options);

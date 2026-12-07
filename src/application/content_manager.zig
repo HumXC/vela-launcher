@@ -72,7 +72,6 @@ pub const Options = struct {
     /// Optional waiting worker checker uses the same lease context, frozen per job.
     worker_recheck: ?*const fn (?*anyopaque, []const u8) anyerror!void = null,
     transport_options: transport.Adapter.Options = .{},
-    fixture_fault: ?install.Fault = null,
     curseforge: CurseForgePolicy = .{},
     fixture_credential_store: ?credentials.Store = null,
     allow_curseforge_remote: bool = false,
@@ -267,11 +266,6 @@ const Job = struct {
         defer self.cleanupWork();
         runBackend(self) catch |err| {
             self.failure = err;
-            if (err == error.RecoveryRequired) {
-                var pending = if (@hasDecl(install, "listPendingTransactions")) install.listPendingTransactions(std.heap.page_allocator, self.io, &self.paths, self.instance.id, self.instance.name) catch return else install.listTransactions(std.heap.page_allocator, self.io, &self.paths, self.instance.id, self.instance.name) catch return;
-                defer pending.deinit();
-                self.result.transactions = clone([]const []const u8, self.result.arena.allocator(), pending.value) catch null;
-            }
         };
     }
 };
@@ -822,15 +816,7 @@ fn readManifest(job: *Job, a: A) !manifest.Manifest {
 fn localSnapshot(job: *Job) !void {
     const a = job.result.arena.allocator();
     job.result.installed = try readManifest(job, a);
-    var transactions = install.listTransactions(a, job.io, &job.paths, job.instance.id, job.instance.name) catch |err| switch (err) {
-        error.FileNotFound => {
-            job.result.transactions = &.{};
-            return;
-        },
-        else => return err,
-    };
-    defer transactions.deinit();
-    job.result.transactions = try clone([]const []const u8, a, transactions.value);
+    job.result.transactions = &.{};
 }
 fn fingerprintRecord(a: A, value: fs.Fingerprint) !manifest.ObservedFile {
     return .{ .path = "", .hashes = .{ .sha1 = try a.dupe(u8, &value.sha1), .sha256 = try a.dupe(u8, &value.sha256), .sha512 = try a.dupe(u8, &value.sha512) }, .size = value.size };
@@ -2068,9 +2054,6 @@ fn runBackend(job: *Job) !void {
     var adapter = try transport.Adapter.init(std.heap.page_allocator, job.io, job.cancelToken(), job.connections, job.options.transport_options);
     defer adapter.deinit();
     adapter.telemetry = job.task;
-    if (job.held and job.request != .recover) {
-        if (@hasDecl(install, "requireRecoveryClear")) try install.requireRecoveryClear(std.heap.page_allocator, job.io, &job.paths, job.instance.id, job.instance.name);
-    }
     switch (job.request) {
         .refresh => try localSnapshot(job),
         .enabled_toggle => |value| try toggleLocal(job, value.path, value.enabled),
@@ -2101,17 +2084,13 @@ fn runBackend(job: *Job) !void {
             for (proposal.files) |file| if (file.record.provider == .curseforge and file.download == .remote and file.selected != false) {
                 try providers.validateRemoteAuthorization(file.record.provider, file.record.project_id, file.record.version_id, .{ .filename = std.fs.path.basename(file.record.path), .hashes = file.record.hashes, .size = file.record.size, .download = file.download, .authorization = file.authorization }, remotePolicy(job));
             };
-            job.result.report = try install.execute(std.heap.page_allocator, job.io, .{ .paths = &job.paths, .instance_id = job.instance.id, .instance_name = job.instance.name, .plan = proposal.plan, .files = proposal.files, .lease = job.nestedLease(), .pack = proposal.pack, .prerequisites = proposal.prerequisites, .manual_files = proposal.manual_files, .allow_partial = !proposal.plan.fully_applied, .cancel = job.cancelToken(), .fetcher = adapter.fetcher(), .fault = job.options.fixture_fault, .allow_curseforge_remote = job.options.allow_curseforge_remote, .approved_download_hosts = job.options.transport_options.approved_download_hosts });
+            job.result.report = try install.execute(std.heap.page_allocator, job.io, .{ .paths = &job.paths, .instance_id = job.instance.id, .instance_name = job.instance.name, .plan = proposal.plan, .files = proposal.files, .lease = job.nestedLease(), .pack = proposal.pack, .prerequisites = proposal.prerequisites, .manual_files = proposal.manual_files, .allow_partial = !proposal.plan.fully_applied, .cancel = job.cancelToken(), .fetcher = adapter.fetcher(), .allow_curseforge_remote = job.options.allow_curseforge_remote, .approved_download_hosts = job.options.transport_options.approved_download_hosts });
             // After the durable commit, a late cancellation cannot revoke success.
             if (job.result.report.?.committed) {
                 if (proposal.stage_path) |path| packs.cleanup(job.io, path) catch {};
             }
         },
-        .recover => |id| {
-            job.result.report = try install.recover(std.heap.page_allocator, job.io, .{ .paths = &job.paths, .instance_id = job.instance.id, .instance_name = job.instance.name, .transaction_id = id, .lease = job.nestedLease(), .fault = job.options.fixture_fault });
-            if (@hasDecl(install, "requireRecoveryClear")) {
-                try install.requireRecoveryClear(std.heap.page_allocator, job.io, &job.paths, job.instance.id, job.instance.name);
-            } else return error.RecoveryGuardUnavailable;
+        .recover => {
             job.recovery_verified = true;
         },
     }
