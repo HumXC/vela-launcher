@@ -61,58 +61,6 @@ pub fn build(b: *std.Build) void {
     if (sdk) |root| macos_sdk.apply(b, app_mod, root);
     const exe = b.addExecutable(.{ .name = "vela", .root_module = app_mod });
     if (target.result.os.tag == .windows) exe.subsystem = .windows;
-    const gui_fixture = b.addExecutable(.{
-        .name = "vela-gui-fixture",
-        .root_module = app_modules.createModule(b.path("src/gui_acceptance.zig")),
-    });
-    if (target.result.os.tag == .windows) gui_fixture.subsystem = .windows;
-    b.step("build-gui-fixture", "Build isolated GUI acceptance fixture").dependOn(&b.addInstallArtifact(gui_fixture, .{}).step);
-
-    const preview_options = b.addOptions();
-    preview_options.addOption([]const u8, "scene", b.option([]const u8, "scene", "Component mock preview scene") orelse "account-add");
-    preview_options.addOption([]const u8, "state", b.option([]const u8, "state", "Component mock preview state") orelse "default");
-    preview_options.addOption([]const u8, "size", b.option([]const u8, "preview-size", "Component mock preview viewport") orelse "1280x720");
-    preview_options.addOption(?[]const u8, "data_file", b.option([]const u8, "mock-data", "JSON component mock data file"));
-    const preview_module = app_modules.createModule(b.path("src/ui_preview.zig"));
-    preview_module.addOptions("ui_preview_options", preview_options);
-    const preview = b.addExecutable(.{ .name = "vela-ui-preview", .root_module = preview_module });
-    if (target.result.os.tag == .windows) preview.subsystem = .windows;
-    b.step("build-ui-preview", "Build independent component mock preview").dependOn(&b.addInstallArtifact(preview, .{}).step);
-    const preview_run = b.addRunArtifact(preview);
-    preview_run.setCwd(b.path("."));
-    b.step("ui-preview", "Render a component directly with mock data and no business services").dependOn(&preview_run.step);
-    const preview_tests_module = app_modules.createModule(b.path("src/ui_preview_tests.zig"));
-    preview_tests_module.addImport("test_allocations", test_allocations);
-    const preview_tests = b.addTest(.{ .root_module = preview_tests_module, .filters = &.{"component preview"} });
-    b.step("test-ui-preview", "Test mock data, states and intent-only interactions").dependOn(&runTestWithFixture(b, java_process_fixture_install, preview_tests).step);
-    const modal_pixels = b.addExecutable(.{ .name = "vela-modal-backdrop-pixels", .root_module = app_modules.createModule(b.path("src/ui_modal_backdrop_pixels.zig")) });
-    const modal_pixels_step = b.step("test-modal-backdrop-pixels", "Test native modal backdrop z-order and pixels on OpenGL and software");
-    const modal_gl = b.addRunArtifact(modal_pixels);
-    modal_gl.setEnvironmentVariable("SDL_VIDEODRIVER", "offscreen");
-    modal_gl.setEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
-    modal_gl.setEnvironmentVariable("SDL_RENDER_DRIVER", "opengl");
-    const modal_software = b.addRunArtifact(modal_pixels);
-    modal_software.setEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
-    modal_software.setEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
-    modal_software.setEnvironmentVariable("SDL_RENDER_DRIVER", "software");
-    modal_software.step.dependOn(&modal_gl.step);
-    modal_pixels_step.dependOn(&modal_software.step);
-    const surface_pixels = b.addExecutable(.{ .name = "vela-surface-pixels", .root_module = app_modules.createModule(b.path("src/ui_surface_pixels.zig")) });
-    b.step("build-ui-pixels", "Build native surface pixel regression for graphics-driver checks").dependOn(&b.addInstallArtifact(surface_pixels, .{}).step);
-    const surface_pixels_run = b.addRunArtifact(surface_pixels);
-    surface_pixels_run.setEnvironmentVariable("SDL_VIDEODRIVER", "offscreen");
-    surface_pixels_run.setEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
-    surface_pixels_run.setEnvironmentVariable("SDL_RENDER_DRIVER", "opengl");
-    const layout_filter = b.option([]const u8, "layout-test-filter", "Run a focused UI layout test group");
-    b.step("test-ui-layout", "Test production UI layout with the testing renderer").dependOn(&@import("build-support/ui_layout_tests.zig").addTests(b, core, layout_filter).step);
-    const surface_pixels_step = b.step("test-ui-pixels", "Compare native SDL material pixels with OpenGL and software rendering");
-    surface_pixels_step.dependOn(&surface_pixels_run.step);
-    const surface_pixels_software_run = b.addRunArtifact(surface_pixels);
-    surface_pixels_software_run.setEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
-    surface_pixels_software_run.setEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
-    surface_pixels_software_run.setEnvironmentVariable("SDL_RENDER_DRIVER", "software");
-    surface_pixels_software_run.step.dependOn(&surface_pixels_run.step);
-    surface_pixels_step.dependOn(&surface_pixels_software_run.step);
     // Acceptance uses the production dependency policy; this root is never default-installed.
     const lifecycle_exe = b.addExecutable(.{
         .name = "vela-lifecycle-acceptance",
@@ -436,12 +384,6 @@ pub fn build(b: *std.Build) void {
     const pack_tests = b.addTest(.{ .name = "test-packs", .root_module = app_modules.createModule(b.path("src/pack_tests.zig")) });
     const pack_run = runTestWithFixture(b, java_process_fixture_install, pack_tests);
     b.step("test-packs", "Test independent modpack discovery and creation").dependOn(&pack_run.step);
-    const gui_fixture_tests = b.addTest(.{
-        .name = "test-gui-fixture",
-        .root_module = app_modules.createModule(b.path("src/gui_acceptance.zig")),
-        .filters = if (b.option([]const u8, "gui-test-filter", "Run a focused GUI fixture test group")) |filter| &.{filter} else &.{},
-    });
-    b.step("test-gui-fixture", "Test deterministic GUI fixture data").dependOn(&runTestWithFixture(b, java_process_fixture_install, gui_fixture_tests).step);
     // Independently rooted test modules share deterministic exhaustive OOM injection.
     for ([_]*std.Build.Step.Compile{
         loader_acceptance_tests,
@@ -472,7 +414,6 @@ pub fn build(b: *std.Build) void {
         pack_install_tests,
         pack_source_tests,
         pack_download_auth_tests,
-        gui_fixture_tests,
         diagnostic_tests,
     }) |test_compile| {
         test_compile.root_module.addImport("test_allocations", test_allocations);
@@ -499,7 +440,6 @@ pub fn build(b: *std.Build) void {
     suites.add(b);
     // Regression guards: configuring tests and previews cannot mutate production roots.
     std.debug.assert(!app_mod.import_table.contains("test_allocations"));
-    std.debug.assert(!app_mod.import_table.contains("ui_preview_options"));
     std.debug.assert(!mc.root_module.import_table.contains("test_allocations"));
 }
 

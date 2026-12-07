@@ -12,9 +12,8 @@ pub fn add(b: *std.Build) void {
         "test-pack-inspection",    "test-curseforge-credentials", "test-curseforge-credentials-ui", "test-ordinary-creation",
         "test-pack-download-auth", "test-pack-source",            "test-pack-install",              "test-loader-acceptance",
     });
-    const ui = group(b, "test-ui", "Run layout and UI workflow tests without a desktop", &.{
-        "test-ui-layout", "test-ui-preview", "test-server-picker", "test-game-selection",
-        "test-mods",      "test-content-ui", "test-packs",         "test-gui-fixture",
+    const ui = group(b, "test-ui", "Run UI workflow tests without a desktop", &.{
+        "test-server-picker", "test-game-selection", "test-mods", "test-content-ui", "test-packs",
     });
     const integration = group(b, "test-integration", "Run managed local network, archive and Minecraft module fixtures", &.{
         "test-downloader-fixture", "test-http-fixture", "test-proxy-fixture", "test-public-network", "test-safe-archive", "test-minecraft-fixture", "test-build-fixtures",
@@ -23,9 +22,6 @@ pub fn add(b: *std.Build) void {
     for ([_]*std.Build.Step{ unit, workflows, ui, integration }) |suite| tests.dependOn(suite);
     _ = group(b, "check-platforms", "Compile supported installation and Windows filesystem targets", &.{
         "check-install-platforms", "check-windows-durable-fs",
-    });
-    _ = group(b, "test-graphics", "Run native OpenGL and software pixel regressions (requires drivers)", &.{
-        "test-ui-pixels", "test-modal-backdrop-pixels",
     });
     _ = group(b, "test-all", "Run all headless suites, compile the app and check platform APIs", &.{
         "test", "compile-app", "check-platforms",

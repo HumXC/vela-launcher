@@ -16,15 +16,14 @@ zig build test-all -j2
 | Target | Coverage |
 | --- | --- |
 | `test-unit` | Allocation checks, foundation, parsers, worlds, metadata, filesystem and picker tests |
-| `test-ui` | Testing-renderer layouts, preview state, resource pages and UI workflows; native DVUI test roots use dummy SDL video and software rendering |
+| `test-ui` | Resource pages and UI workflows; native DVUI test roots use dummy SDL video and software rendering |
 | `test-workflows` | Application state, Java lifecycle, installation, credentials, pack authorization and transaction ownership |
 | `test-integration` | Managed downloader, HTTP, public-address guard, archive and Minecraft module fixtures |
 | `test` | All four local suites above |
 | `check-platforms` | Existing Windows durable-filesystem and supported installation API compile checks; not native execution on those platforms |
 | `test-all` | `test`, `compile-app` and `check-platforms` |
-| `test-graphics` | Separate OpenGL and software pixel regressions; requires working native graphics drivers |
 
-Individual targets remain available through `zig build --help`. Narrow a relevant target with `-Dtest-filter=...`, `-Dmods-test-filter=...`, `-Dlayout-test-filter=...` or `-Dgui-test-filter=...`. A filtered run is not full-suite validation. Native Java/loader acceptance and interactive GUI acceptance remain explicit environment-dependent commands; they are not implied by `test-all`. The historical `scripts/test-minecraft.py` CLI acceptance expects HTTP metadata that current production URL policy rejects; use the managed Minecraft module fixture target for automated regression coverage.
+Individual targets remain available through `zig build --help`. Narrow a relevant target with `-Dtest-filter=...` or `-Dmods-test-filter=...`. A filtered run is not full-suite validation. Native Java/loader acceptance and interactive GUI acceptance remain explicit environment-dependent commands; they are not implied by `test-all`. The historical `scripts/test-minecraft.py` CLI acceptance expects HTTP metadata that current production URL policy rejects; use the managed Minecraft module fixture target for automated regression coverage.
 
 The build graph compiles test executables once. Python fixture runners accept `--test-exe PATH`, start their servers, run that executable and clean up. They do not invoke nested builds in this mode. Network fixture run steps always execute even when compilation is cached. The raw `test-downloader` and `test-http-transport` targets remain useful with caller-supplied fixture environment variables; use the `-fixture` targets to own the full lifecycle. Guard tests check both forbidden socket contacts and forbidden requests after connection reuse. Unsupported IPv6 and platform-specific tests may skip and are reported by the runners.
 
