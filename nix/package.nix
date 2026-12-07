@@ -20,7 +20,6 @@ let
     fileset = lib.fileset.unions [
       ../build.zig
       ../build.zig.zon
-      ../ui_layout_test_build.zig
       ../build-support
       ../src
       ../scripts

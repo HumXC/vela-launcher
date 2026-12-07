@@ -34,7 +34,7 @@ def main():
         with tarfile.open(archive, "r:gz") as bundle:
             # Zig prefixes archive members with the package hash.
             bundle.extractall(scratch, filter="data")
-        required = ["build.zig", "build.zig.zon", "ui_layout_test_build.zig", "BUILDING.md", "build-support/dependencies.zig", "build-support/test_suites.zig", "src/app.zig", "scripts/test-safe-archive.py", "scripts/test-downloader.py", "scripts/test-http-transport.py", "scripts/test-public-network.py"]
+        required = ["build.zig", "build.zig.zon", "build-support/ui_layout_tests.zig", "BUILDING.md", "build-support/dependencies.zig", "build-support/test_suites.zig", "src/app.zig", "scripts/test-safe-archive.py", "scripts/test-downloader.py", "scripts/test-http-transport.py", "scripts/test-public-network.py"]
         missing = [name for name in required if not (package / name).is_file()]
         if missing:
             raise RuntimeError("Source package is incomplete: " + ", ".join(missing))

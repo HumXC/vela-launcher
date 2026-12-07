@@ -32,7 +32,6 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
-        "ui_layout_test_build.zig",
         "scripts/test-safe-archive.py",
         "scripts/test-downloader.py",
         "scripts/test-http-transport.py",
