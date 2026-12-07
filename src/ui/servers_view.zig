@@ -442,6 +442,11 @@ fn delete(ui: *Ui, store: *config.Store, manager: *server_manager.Manager, id: [
     ui.deleting_id = null;
 }
 
+pub fn discardPending(ui: *Ui) void {
+    if (ui.pending) |pending| if (pending.id) |id| ui.allocator.free(id);
+    ui.pending = null;
+}
+
 /// Must run after ALL parent/root/floating widgets have been closed.
 pub fn finish(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) void {
     const pending = ui.pending orelse {

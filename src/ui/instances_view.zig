@@ -136,6 +136,7 @@ pub const Ui = struct {
     draft: Draft = .{},
     mode: Mode = .none,
     pending: ?Pending = null,
+    pending_deferred: bool = false,
     navigation: ?Pending = null,
     navigation_prompt: bool = false,
     saving_navigation: bool = false,
@@ -180,9 +181,11 @@ pub const Ui = struct {
         self.task.deinit(self.allocator);
         if (self.pending) |p| if (p.text) |s| self.allocator.free(s);
         self.pending = null;
+        self.pending_deferred = false;
         self.clearNavigation();
     }
     pub fn queue(self: *Ui, action: Action, borrowed: ?[]const u8) void {
+        if (self.pending_deferred) return;
         if (action == .confirm and (self.submitted or self.pending != null or (self.mode == .delete_confirm and self.delete_confirmation_locked))) return;
         const owned = if (borrowed) |s| self.allocator.dupe(u8, s) catch |err| {
             self.failure = err;
@@ -503,10 +506,12 @@ pub fn finishWithManager(ui: *Ui, store: *config.Store, manager: anytype) void {
         if (can_skip_catalogue and manager.isBusy()) {
             const state = manager.snapshot();
             if (state.operation == .loading_loaders) {
+                ui.pending_deferred = true;
                 manager.cancel();
                 return;
             }
         }
+        ui.pending_deferred = false;
         ui.pending = null;
         defer if (p.text) |s| ui.allocator.free(s);
         perform(ui, store, manager, p) catch |err| {
@@ -552,6 +557,7 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
     if (!allow_mutations) {
         if (ui.pending) |pending| if (pending.text) |owned| ui.allocator.free(owned);
         ui.pending = null;
+        ui.pending_deferred = false;
         return;
     }
     if (!ui.creation_active) {

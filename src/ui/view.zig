@@ -198,7 +198,6 @@ pub const Services = struct {
     ordinary_creation: ?*instance_creation_controller.Controller = null,
     allow_mutations: bool = true,
 };
-var launch_error: ?anyerror = null;
 const R = dvui.Rect;
 
 fn serviceGates(services: Services) @import("../application/creation_runtime.zig").Gates {
@@ -378,20 +377,20 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         }
         switch (msg) {
             .start => if (!gates.instances and !gates.content and !services.java_download.isDeleting()) {
-                startGame(manager, launcher, services);
-                if (launch_error) |err| components.alert(@src(), "无法启动游戏", launchFailureMessage(err));
+                startGame(model, manager, launcher, services);
+                if (model.launch_error) |err| components.alert(@src(), "无法启动游戏", launchFailureMessage(err));
             },
             .select_instance => |id| if (selection_allowed) {
-                launch_error = null;
+                model.launch_error = null;
                 game_selection_view.selectInstance(services.configuration, services.servers, id) catch |err| {
-                    launch_error = err;
+                    model.launch_error = err;
                 };
                 syncSelectedGame(model, services.configuration.snapshot());
             },
             .select_server => |id| if (selection_allowed) {
-                launch_error = null;
+                model.launch_error = null;
                 game_selection_view.selectServer(services.configuration, services.servers, id) catch |err| {
-                    launch_error = err;
+                    model.launch_error = err;
                 };
                 syncSelectedGame(model, services.configuration.snapshot());
             },
@@ -402,10 +401,10 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                     document.selected_instance = instance.id;
                     document.selected_server = null;
                     services.configuration.update(document) catch |err| {
-                        launch_error = err;
+                        model.launch_error = err;
                     };
                 } else {
-                    launch_error = error.InstanceNotConfigured;
+                    model.launch_error = error.InstanceNotConfigured;
                     model.panel = .instances;
                 }
             },
@@ -463,24 +462,28 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             services.servers_ui.binding_navigation_ready = false;
             state.transition(model, .open_servers);
         }
-    }
+    } else servers_view.discardPending(services.servers_ui);
     services.logs.finish(launcher);
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
     if (!gates.worlds) worlds_view.finish(services.worlds_ui, services.configuration, services.worlds);
-    if (!gates.instances) {
-        if (services.accounts) |accounts| if (services.accounts_ui) |ui| accounts_view.finish(ui, services.configuration, accounts);
-    }
-    if (!gates.instances) {
+    if (services.accounts) |accounts| if (services.accounts_ui) |ui| accounts_view.finishWithAllowed(ui, services.configuration, accounts, !gates.instances);
+    // Run packs.finish before instances_view so queued pack navigation settles in the same frame.
+    if (services.packs) |packs| if (services.instances_ui) |ui| if (creationServices(services, manager)) |bound| {
+        packs.finish(model, ui, bound, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
+    };
+    const instances_gated = gates.instances or (if (services.packs) |packs| packs.installer.ownership().pinned else false);
+    if (!instances_gated) {
         if (services.instances) |manager_| {
             if (services.instances_ui) |ui| {
                 if (manager_.setDefaultJava(defaultInstallerJava(manager.entries()))) |_| {
                     const before_submitted = ui.submitted;
+                    const before_mode = ui.mode;
                     if (services.ordinary_creation) |controller| {
                         if (creationServices(services, manager)) |bound| {
                             instances_view.finishWithPreflight(ui, services.configuration, manager_, controller, bound, services.allow_mutations);
                         } else instances_view.finish(ui, services.configuration, manager_);
                     } else instances_view.finish(ui, services.configuration, manager_);
-                    if (ui.submitted != before_submitted) dvui.refresh(null, @src(), null);
+                    if (ui.submitted != before_submitted or ui.mode != before_mode) dvui.refresh(null, @src(), null);
                 } else |err| {
                     ui.failure = err;
                 }
@@ -495,7 +498,6 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             }
         }
     }
-    if (services.packs) |packs| if (services.instances_ui) |ui| if (creationServices(services, manager)) |bound| packs.finish(model, ui, bound, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
     appearance_view.finish(services.appearance, services.configuration);
 }
 
@@ -521,27 +523,27 @@ fn launchFailureMessage(err: anyerror) []const u8 {
     };
 }
 
-fn startGame(manager: *java.Manager, launcher: *launch.Controller, services: Services) void {
+fn startGame(model: *state.Model, manager: *java.Manager, launcher: *launch.Controller, services: Services) void {
     const document = services.configuration.snapshot();
-    launch_error = null;
+    model.launch_error = null;
     if (services.java_download.isDeleting()) {
-        launch_error = error.JavaDeleteBusy;
+        model.launch_error = error.JavaDeleteBusy;
         return;
     }
     if (servers_view.requestLaunchBinding(services.servers_ui, document) catch |err| {
-        launch_error = err;
+        model.launch_error = err;
         return;
     }) {
         dvui.refresh(null, @src(), null);
         return;
     }
     const selection = launch_instance.prepare(document, manager, services.accounts) catch |err| {
-        launch_error = err;
+        model.launch_error = err;
         return;
     };
     const main_init = dvui.App.main_init orelse return;
     selection.start(main_init.gpa, main_init.io, launcher) catch |err| {
-        launch_error = err;
+        model.launch_error = err;
     };
 }
 
@@ -682,7 +684,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         },
 
         .java => if (!gates.java) java_view.drawPage(java_ui, manager, services.java_download_ui, services.java_download) else components.hint(@src(), "游戏或实例创建任务进行中，Java 配置暂不可更改"),
-        .servers => servers_view.draw(services.servers_ui, services.configuration, services.servers),
+        .servers => if (!gates.instances) servers_view.draw(services.servers_ui, services.configuration, services.servers) else components.hint(@src(), "实例任务进行中，服务器配置暂不可更改"),
         .mods => if (services.mods) |controller| {
             if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.draw(model, services.configuration.snapshot(), controller, ui, backend, !gates.content);
         },
@@ -721,10 +723,11 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
     drawStartFooter(model, process, pending, services, bounds, if (game_page) "game-selection-footer" else "account-selection-footer", if (game_page) "game-selection-start" else "account-selection-start");
     const body = dvui.box(@src(), .{}, .{ .tag = if (game_page) "game-selection-body" else "account-selection-body", .rect = .{ .x = 0, .y = 0, .w = bounds.w, .h = @max(0, bounds.h - theme.sizing.control_height - theme.spacing.footer_gap) }, .padding = R.all(0), .margin = R.all(0) });
     defer body.deinit();
+    const selection_enabled = !serviceGates(services).instances;
     if (game_page) {
-        game_selection_view.draw(model, pending, services.configuration.snapshot(), services.servers, !serviceGates(services).instances, launch_error);
+        game_selection_view.draw(model, pending, services.configuration.snapshot(), services.servers, selection_enabled, model.launch_error);
     } else if (services.accounts) |accounts| {
-        if (services.accounts_ui) |ui| accounts_view.draw(ui, services.configuration, accounts, services.avatars);
+        if (services.accounts_ui) |ui| accounts_view.drawWithEnabled(ui, services.configuration, accounts, services.avatars, selection_enabled);
     } else players(model, pending);
 }
 

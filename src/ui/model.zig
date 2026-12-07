@@ -64,6 +64,7 @@ pub const Model = struct {
     mods_instance: GameName = .{},
     active_game: GameName = .{},
     library_error: ?anyerror = null,
+    launch_error: ?anyerror = null,
 
     fn enterInstances(model: *Model) void {
         if (model.panel != .instances) model.instance_parent = model.panel;

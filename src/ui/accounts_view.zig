@@ -113,6 +113,10 @@ fn phaseText(phase: accounts_manager.Phase) []const u8 {
         .failed => "登录失败",
     };
 }
+fn activeFailure(primary: ?anyerror, fallback: ?anyerror) ?anyerror {
+    return if (primary) |err| err else fallback;
+}
+
 fn errorText(failure: anyerror) []const u8 {
     return switch (failure) {
         error.SelectionChanged => "所选账户已更改，请关闭后重新编辑",
@@ -130,9 +134,13 @@ fn errorText(failure: anyerror) []const u8 {
 }
 
 pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_manager.Manager) void {
+    drawWithEnabled(ui, store, manager, avatars, true);
+}
+
+pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_manager.Manager, enabled: bool) void {
     const doc = store.snapshot();
     const snapshot = manager.snapshot();
-    const controls_busy = snapshot.busy or snapshot.publication_pending;
+    const controls_busy = !enabled or snapshot.busy or snapshot.publication_pending;
     ui.config_recovery_required = store.publicationUncertain() and !snapshot.publication_pending;
     {
         const header = components.toolbar(@src());
@@ -149,14 +157,14 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
         const scroll = components.scrollBody(@src());
         defer scroll.deinit();
         if (!ui.editor_open and !ui.login_open and ui.confirmation == null) {
-            if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
-            if (snapshot.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
+            if (activeFailure(ui.failure, snapshot.failure)) |err| components.text(@src(), errorText(err), theme.colors.danger);
             drawConfigRecovery(ui, controls_busy);
         }
         if (snapshot.busy) {
             components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
             if (components.button(@src(), "取消操作", .{
                 .standalone = true,
+                .enabled = enabled,
             })) ui.queue(.cancel, null, null);
         }
         if (doc.accounts.len == 0) components.emptyState(@src(), "暂无账户，点击右上角 ＋ 添加");
@@ -170,7 +178,7 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
             var visible = false;
             if (components.selectionCard(@src(), account.id, account.name, .{
                 .selected = selected(doc, account.id),
-                .enabled = !snapshot.busy,
+                .enabled = enabled and !snapshot.busy,
                 .width = cards.cardWidth(index),
                 .height = theme.style.cards.account_height,
                 .compact = true,
@@ -189,11 +197,11 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
         cards.deinit();
         if (snapshot.cleanup_count != 0) {
             components.text(@src(), fmt("待清理凭据：{d}", .{snapshot.cleanup_count}), theme.colors.muted);
-            if (components.button(@src(), "重试清理", .{ .standalone = true, .enabled = !snapshot.busy })) ui.queue(.retry_cleanup, null, null);
+            if (components.button(@src(), "重试清理", .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_cleanup, null, null);
         }
         if (snapshot.publication_pending) {
             components.text(@src(), "账户保存未完成", theme.colors.danger);
-            if (components.button(@src(), "重试保存", .{ .standalone = true, .enabled = !snapshot.busy })) ui.queue(.retry_publication, null, null);
+            if (components.button(@src(), "重试保存", .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_publication, null, null);
         }
     }
     if (avatars) |cache| {
@@ -201,7 +209,7 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
         if (delay_ms != std.math.maxInt(u32)) dvui.timer(dvui.parentGet().data().id.update("account-avatar-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
     }
     const now_ms: u64 = @intCast(@max(0, std.Io.Clock.awake.now(manager.io).toMilliseconds()));
-    drawDialogs(ui, doc, snapshot, now_ms);
+    if (enabled) drawDialogs(ui, doc, snapshot, now_ms);
 }
 
 /// Presentation only: queues user intent; callers decide whether to execute it.
@@ -223,8 +231,9 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
     const current = if (account) |value| selected(doc, value.id) else false;
     const microsoft = if (account) |value| value.kind == .microsoft else false;
     const enabled = !busy and current;
+    const displayed_failure = activeFailure(ui.failure, if (microsoft) snapshot.failure else null);
     const base_height = if (microsoft) theme.style.dialogs.microsoft_account_height else theme.style.dialogs.account_height;
-    const height = base_height + (if (ui.failure != null) theme.style.dialogs.error_height else @as(f32, 0));
+    const height = base_height + (if (displayed_failure != null) theme.style.dialogs.error_height else @as(f32, 0));
     const window = components.modal(@src(), if (adding) "添加账户" else if (microsoft) "编辑微软账户" else "编辑离线账户", height);
     defer window.deinit();
     var save_clicked = false;
@@ -263,7 +272,6 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
             if (!refreshable and current) components.hint(@src(), errorText(error.LoginRequired));
             if (components.button(@src(), "刷新登录", .{ .enabled = enabled and refreshable, .tag = "account-refresh" })) ui.queue(.refresh, value.id, null);
             if (snapshot.phase == .refreshing) components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
-            if (snapshot.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
         } else {
             _ = components.field(@src(), "用户名", &ui.draft.name, .{ .tag = "account-name", .gap_after = 0 });
         }
@@ -272,7 +280,7 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
     if (ui.confirmation == null) drawConfigRecovery(ui, busy);
     // Footer layout runs first; copy only after the field handles this frame’s events.
     if (save_clicked) ui.queue(.save, ui.draft.id, std.mem.sliceTo(&ui.draft.name, 0));
-    if (ui.failure) |err| {
+    if (displayed_failure) |err| {
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
         components.text(@src(), errorText(err), theme.colors.danger);
     }
@@ -329,8 +337,7 @@ fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
     }
     if (snapshot.publication_pending and components.button(@src(), "重试保存账户", .{ .enabled = !snapshot.busy, .tag = "account-login-retry-save" })) ui.queue(.retry_publication, null, null);
     drawConfigRecovery(ui, snapshot.busy or snapshot.publication_pending);
-    if (snapshot.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
-    if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
+    if (activeFailure(ui.failure, snapshot.failure)) |err| components.text(@src(), errorText(err), theme.colors.danger);
     const unconfigured = if (ui.failure) |err| err == error.Unconfigured else false;
     if (!snapshot.busy and !snapshot.publication_pending and (snapshot.phase == .failed or snapshot.phase == .expired or snapshot.phase == .cancelled or unconfigured)) {
         if (components.button(@src(), "重试登录", .{ .primary = true, .tag = "account-login-retry" })) ui.queue(.start, null, null);
@@ -352,6 +359,19 @@ fn cancelActiveLogin(manager: *Manager) void {
     const snapshot = manager.snapshot();
     // cancel() clears the transient launch token, so success must survive closing.
     if (snapshot.phase != .authenticated and (snapshot.busy or snapshot.device != null or snapshot.publication_pending)) manager.cancel();
+}
+
+pub fn discardPending(ui: *Ui) void {
+    if (ui.pending) |*pending| pending.deinit(ui.allocator);
+    ui.pending = null;
+}
+
+pub fn finishWithAllowed(ui: *Ui, store: *config.Store, manager: *Manager, allowed: bool) void {
+    if (!allowed) {
+        discardPending(ui);
+        return;
+    }
+    finish(ui, store, manager);
 }
 
 /// Parent must tick manager before root draw, and call this before Window.end.
