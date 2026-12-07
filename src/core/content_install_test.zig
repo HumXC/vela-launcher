@@ -160,6 +160,106 @@ const Inject = struct {
     }
 };
 
+test "abandoned prejournal files are reclaimed by the next leased installation" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.seed();
+    const id = "txn-0123456789abcdef0123456789abcdef";
+    const game = try fs.descend(fixture.tmp.dir, io, ".minecraft/versions/Test", false);
+    defer game.close(io);
+    const transactions = try fs.child(game, io, ".vela-content", true, true);
+    defer transactions.close(io);
+    {
+        const staging = try fs.child(transactions, io, id, true, true);
+        defer staging.close(io);
+        try fs.write(staging, io, "stage-0", "interrupted");
+        try fs.write(staging, io, "stage-1.vela-0123456789abcdef0123456789abcdef.part", "incomplete");
+        try staging.createDir(io, "before-0", .default_dir);
+    }
+    const receipt_temp = ".vela/instances/instance/.content-" ++ id ++ ".next";
+    try fixture.write(receipt_temp, "unpublished");
+    try install.requireRecoveryClear(a, io, &fixture.paths, "instance", "Test");
+    var plan = try fixture.plan();
+    defer plan.deinit();
+    const files = fixture.files();
+    const options = fixture.options(plan.value, &files);
+    fixture.guard.running = true;
+    try std.testing.expectError(error.InstanceRunning, install.execute(a, io, options));
+    try std.testing.expect(try fs.inspectEntry(transactions, io, id) != null);
+    fixture.guard.running = false;
+    try std.testing.expectError(error.RecoveryRequired, install.execute(a, io, options));
+    {
+        const staging = try fs.child(transactions, io, id, false, true);
+        defer staging.close(io);
+        try std.testing.expect(try fs.inspectEntry(staging, io, "stage-0") != null);
+        try staging.deleteDir(io, "before-0");
+    }
+    var report = try install.execute(a, io, options);
+    defer report.deinit();
+    try std.testing.expect(report.committed);
+    try std.testing.expect(try fs.inspectEntry(transactions, io, id) == null);
+    try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(io, receipt_temp, .{}));
+    try std.testing.expect(try fs.inspectEntry(transactions, io, report.transaction_id) != null);
+}
+
+const MirrorTransport = struct {
+    calls: usize = 0,
+    cancel_after_first: bool = false,
+    cancel: *std.atomic.Value(bool),
+    const primary = "https://cdn.modrinth.com/primary";
+    const mirror = "https://cdn.modrinth.com/mirror";
+
+    fn fetch(raw: ?*anyopaque, actual_io: std.Io, request: install.FetchRequest) !void {
+        const self: *MirrorTransport = @ptrCast(@alignCast(raw.?));
+        self.calls += 1;
+        try std.testing.expectEqual(@as(?u64, 3), request.expected_size);
+        try std.testing.expectEqual(@as(u64, 3), request.max_bytes);
+        if (self.calls == 1) {
+            try std.testing.expectEqualStrings(primary, request.url);
+            try fs.write(request.directory, actual_io, request.name, "bad");
+            if (self.cancel_after_first) {
+                self.cancel.store(true, .release);
+                return error.HttpStatus;
+            }
+        } else {
+            try std.testing.expectEqualStrings(mirror, request.url);
+            try fs.write(request.directory, actual_io, request.name, "new");
+        }
+    }
+};
+
+test "pack file mirrors reverify bytes skip duplicate URLs and stop on cancellation or policy failure" {
+    const modes = enum { success, canceled, denied };
+    for ([_]modes{ .success, .canceled, .denied }) |mode| {
+        var fixture = try Fixture.init();
+        defer fixture.deinit();
+        try fixture.seed();
+        var transport: MirrorTransport = .{ .cancel = &fixture.cancel, .cancel_after_first = mode == .canceled };
+        var file = fixture.files()[0];
+        file.record.identity_provenance = .pack_archive;
+        file.download = .{ .remote = MirrorTransport.primary };
+        file.alternatives = &.{ MirrorTransport.primary, MirrorTransport.primary, if (mode == .denied) "https://example.org/file" else MirrorTransport.mirror };
+        const path = try std.fs.path.join(a, &.{ fixture.paths.root, "staged" });
+        defer a.free(path);
+        const target: install.StageTarget = .{ .directory = fixture.tmp.dir, .name = "staged", .absolute_path = path, .cancel = &fixture.cancel };
+        const result = install.stageFile(io, target, file, &.{}, .{ .approved_download_hosts = &.{"cdn.modrinth.com"} }, .{ .context = &transport, .fetchToFile = MirrorTransport.fetch });
+        switch (mode) {
+            .success => {
+                try std.testing.expect((try result).eql(fixture.new_hash));
+                try std.testing.expectEqual(@as(usize, 2), transport.calls);
+            },
+            .canceled => {
+                try std.testing.expectError(error.Canceled, result);
+                try std.testing.expectEqual(@as(usize, 1), transport.calls);
+            },
+            .denied => {
+                try std.testing.expectError(error.UnapprovedDownloadHost, result);
+                try std.testing.expectEqual(@as(usize, 0), transport.calls);
+            },
+        }
+    }
+}
+
 test "real disk install retains backups and publishes complete manifest last" {
     var fixture = try Fixture.init();
     defer fixture.deinit();
@@ -216,6 +316,11 @@ test "every precommit disk boundary rolls back exact content and manifest" {
                 defer recovered.deinit();
                 try std.testing.expect(!recovered.committed);
                 try fixture.assertBefore();
+            } else {
+                const parent = try fixture.tmp.dir.openDir(io, ".minecraft/versions/Test/.vela-content", .{ .iterate = true });
+                defer parent.close(io);
+                var iterator = parent.iterate();
+                try std.testing.expectEqual(null, try iterator.next(io));
             }
         }
     }

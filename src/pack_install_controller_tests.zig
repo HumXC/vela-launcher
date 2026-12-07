@@ -217,9 +217,13 @@ const WorldTransport = struct {
     calls: usize = 0,
     fn request(raw: ?*anyopaque, allocator: std.mem.Allocator, _: std.Io, req: @import("core/http_transport.zig").Request) !@import("core/http_transport.zig").Response {
         const self: *WorldTransport = @ptrCast(@alignCast(raw.?));
-        try std.testing.expectEqualStrings("https://cdn.modrinth.com/world.dat", req.url);
+        try std.testing.expectEqualStrings(if (self.calls == 0) "https://cdn.modrinth.com/world.dat" else "https://cdn.modrinth.com/mirror.dat", req.url);
         try std.testing.expect(req.require_public_address and !req.follow_redirects);
         self.calls += 1;
+        if (self.calls == 1) {
+            const empty = try allocator.alloc(u8, 0);
+            return .{ .allocator = allocator, .status = 404, .body = empty, .allocation = empty };
+        }
         const bytes = try allocator.dupe(u8, if (self.corrupt) "evil" else "good");
         return .{ .allocator = allocator, .status = 200, .body = bytes, .allocation = bytes };
     }
@@ -230,7 +234,7 @@ test "indexed initial maps verify remote and manual bytes preserve optional choi
     for ([_]Mode{ .remote_good, .remote_bad, .manual_good, .manual_bad, .exclude, .undecided, .existing }) |mode| {
         var fixture = try fixtures.Fixture.init();
         defer fixture.deinit();
-        try fixtures.zip(fixture.tmp.dir, "world.mrpack", &.{.{ .path = "modrinth.index.json", .bytes = "{\"formatVersion\":1,\"game\":\"minecraft\",\"versionId\":\"v1\",\"name\":\"World Pack\",\"dependencies\":{\"minecraft\":\"1.21.1\"},\"files\":[{\"path\":\"saves/World/level.dat\",\"hashes\":{\"sha1\":\"fc19318dd13128ce14344d066510a982269c241b\",\"sha512\":\"10259bfe1a41058e4671d05a3b962b774c4b16946b4040bc055059d1859d5f15ec4d7f01ca3f7561632d00add6122d337022a151174e5b9cebf430254b8e9fa7\"},\"fileSize\":4,\"downloads\":[\"https://cdn.modrinth.com/world.dat\"],\"env\":{\"client\":\"optional\",\"server\":\"optional\"}}]}" }});
+        try fixtures.zip(fixture.tmp.dir, "world.mrpack", &.{.{ .path = "modrinth.index.json", .bytes = "{\"formatVersion\":1,\"game\":\"minecraft\",\"versionId\":\"v1\",\"name\":\"World Pack\",\"dependencies\":{\"minecraft\":\"1.21.1\"},\"files\":[{\"path\":\"saves/World/level.dat\",\"hashes\":{\"sha1\":\"fc19318dd13128ce14344d066510a982269c241b\",\"sha512\":\"10259bfe1a41058e4671d05a3b962b774c4b16946b4040bc055059d1859d5f15ec4d7f01ca3f7561632d00add6122d337022a151174e5b9cebf430254b8e9fa7\"},\"fileSize\":4,\"downloads\":[\"https://cdn.modrinth.com/world.dat\",\"https://cdn.modrinth.com/mirror.dat\"],\"env\":{\"client\":\"optional\",\"server\":\"optional\"}}]}" }});
         const archive = try fixture.path("world.mrpack");
         defer a.free(archive);
         var transport: WorldTransport = .{ .corrupt = mode == .remote_bad };
@@ -286,7 +290,8 @@ test "indexed initial maps verify remote and manual bytes preserve optional choi
             try std.testing.expectEqualStrings(if (mode == .existing) "user" else "good", bytes);
         }
         if (mode == .exclude) try std.testing.expect(try fs.inspectEntry(stage, io, "saves") == null);
-        if (mode == .exclude or mode == .undecided or mode == .manual_good or mode == .manual_bad) try std.testing.expectEqual(@as(usize, 0), transport.calls);
+        const expected_calls: usize = if (mode == .remote_good or mode == .remote_bad or mode == .existing) 2 else 0;
+        try std.testing.expectEqual(expected_calls, transport.calls);
         try std.testing.expect(try fs.inspectEntry(stage, io, ".vela-pack-work") == null);
     }
 }

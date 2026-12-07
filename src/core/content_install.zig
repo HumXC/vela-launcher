@@ -80,6 +80,10 @@ pub const Options = struct {
     /// Exact trusted hosts, never suffix patterns; non-CDN pack sources need explicit approval.
     approved_download_hosts: []const []const u8 = &.{"cdn.modrinth.com"},
     fault: ?Fault = null,
+
+    fn remotePolicy(self: Options) providers.RemotePolicy {
+        return .{ .enabled = self.allow_curseforge_remote, .approved_download_hosts = self.approved_download_hosts };
+    }
 };
 pub const RecoverOptions = struct {
     paths: *const instances.Paths,
@@ -308,7 +312,7 @@ fn validateOptions(options: Options) !void {
             const record = findRecord(options.plan.next_manifest.files, action.path) orelse return error.MissingDesiredRecord;
             if (!sameRecord(desired, record)) return error.DownloadRecordMismatch;
             const install_file = try findInstall(options.files, desired);
-            try validateDownload(options, install_file);
+            try validateDownload(options.remotePolicy(), install_file);
         }
         for (options.plan.actions[0..index]) |other| if (other.kind != .backup and manifest.pathsCollide(action.path, other.path)) return error.PathCollision;
     }
@@ -330,10 +334,10 @@ fn copyPath(source_dir: Dir, source_path: []const u8, dest: Dir, dest_name: []co
     defer source.close(io);
     return fs.copy(source, dest, io, dest_name, limit, cancel, deadline);
 }
-fn validateDownload(options: Options, file: manifest.InstallFile) !void {
+fn validateDownload(policy: providers.RemotePolicy, file: manifest.InstallFile) !void {
     if (file.download != .remote) return;
     if (file.record.provider == .curseforge) {
-        if (!options.allow_curseforge_remote) return error.CurseForgeManualRequired;
+        if (!policy.enabled) return error.CurseForgeManualRequired;
         if (file.record.identity_provenance != .official_file) return error.InvalidRemoteAuthorization;
         try providers.validateRemoteAuthorization(.curseforge, file.record.project_id, file.record.version_id, .{
             .filename = std.fs.path.basename(file.record.path),
@@ -341,12 +345,16 @@ fn validateDownload(options: Options, file: manifest.InstallFile) !void {
             .size = file.record.size,
             .download = file.download,
             .authorization = file.authorization,
-        }, .{ .enabled = true, .approved_download_hosts = options.approved_download_hosts });
+        }, policy);
     }
-    if (!approvedUrl(options, file.download.remote)) return error.UnapprovedDownloadHost;
-}
-fn approvedUrl(options: Options, url: []const u8) bool {
-    return providers.approvedDownloadUrl(url, options.approved_download_hosts);
+    if (!providers.approvedDownloadUrl(file.download.remote, policy.approved_download_hosts)) return error.UnapprovedDownloadHost;
+    if (file.alternatives.len == 0) return;
+    if (file.record.provider != .modrinth or file.record.identity_provenance != .pack_archive or
+        !std.mem.eql(u8, file.download.remote, file.alternatives[0])) return error.InvalidRemoteAuthorization;
+    if (file.alternatives.len > 16) return error.TooManyItems;
+    for (file.alternatives) |url| {
+        if (!manifest.approvedPackUrl(url) or !providers.approvedDownloadUrl(url, policy.approved_download_hosts)) return error.UnapprovedDownloadHost;
+    }
 }
 
 const ProductionFetcher = struct {
@@ -412,62 +420,103 @@ const ProductionFetcher = struct {
         }
     }
 };
-fn stage(a: A, io: Io, options: Options, fetcher: Fetcher, txn: Dir, txn_path: []const u8, index: usize, file: manifest.InstallFile) !Fingerprint {
-    const stage_name = try numbered(a, "stage", index);
-    if (try fs.inspectEntry(txn, io, stage_name) != null) return error.PathAlreadyExists;
-    const limit = file.record.size orelse providers.max_file_bytes;
-    switch (file.download) {
-        .manual_required => {
-            var selected: ?[]const u8 = null;
-            for (options.manual_files) |manual| if (std.mem.eql(u8, manual.path, file.record.path)) {
-                if (selected != null) return error.DuplicateManualFile;
-                selected = manual.source_absolute_path;
-            };
-            const path = selected orelse return error.ManualFileRequired;
-            const parent_path = std.fs.path.dirname(path) orelse return error.UnsafePath;
-            const directory = try fs.openAbsolute(io, parent_path);
-            defer directory.close(io);
-            const source = try fs.openRegular(directory, io, std.fs.path.basename(path));
-            defer source.close(io);
-            _ = try fs.copy(source, txn, io, stage_name, limit, options.cancel, options.deadline_ns);
-        },
-        .remote => |url| {
-            try validateDownload(options, file);
-            const absolute_path = try std.fs.path.join(a, &.{ txn_path, stage_name });
-            var sha1_bytes: [20]u8 = undefined;
-            const digest: ?[20]u8 = if (file.record.hashes.sha1) |hash| blk: {
-                _ = try std.fmt.hexToBytes(&sha1_bytes, hash);
-                break :blk sha1_bytes;
-            } else null;
-            try fetcher.fetchToFile(fetcher.context, io, .{
-                .url = url,
-                .directory = txn,
-                .name = stage_name,
-                .absolute_path = absolute_path,
-                .max_bytes = limit,
-                .expected_size = file.record.size,
-                .expected_sha1 = digest,
-                .expected_sha256 = try @import("artifact_cache.zig").parseHex(32, file.record.hashes.sha256),
-                .expected_sha512 = try @import("artifact_cache.zig").parseHex(64, file.record.hashes.sha512),
-                .deadline_ns = options.deadline_ns,
-                .cancel = options.cancel,
-            });
-        },
-    }
-    const staged_file = fs.openRegularForSeal(txn, io, stage_name) catch |err| switch (err) {
+pub const StageTarget = struct {
+    directory: Dir,
+    name: []const u8,
+    absolute_path: []const u8,
+    cancel: ?*const std.atomic.Value(bool),
+    deadline_ns: ?i96 = null,
+};
+
+fn seal(io: Io, target: StageTarget, record: manifest.ManagedFile) !Fingerprint {
+    const staged = fs.openRegularForSeal(target.directory, io, target.name) catch |err| switch (err) {
         error.FileNotFound => return error.MissingStagedFile,
         else => return err,
     };
-    defer staged_file.close(io);
-    // Verify and seal the same checked inode, using a handle that can write
-    // attributes and flush on Windows. Read-only probes retain their own API.
-    const result = try fs.stream(staged_file, null, io, limit, options.cancel, options.deadline_ns);
-    try result.verify(file.record.hashes, file.record.size);
-    try fs.cancelled(io, options.cancel, options.deadline_ns);
-    try staged_file.setPermissions(io, fs.privatePermissions(false));
-    try staged_file.sync(io);
-    try fs.syncDir(txn, io);
+    defer staged.close(io);
+    const result = try fs.stream(staged, null, io, record.size orelse providers.max_file_bytes, target.cancel, target.deadline_ns);
+    try result.verify(record.hashes, record.size);
+    try fs.cancelled(io, target.cancel, target.deadline_ns);
+    try staged.setPermissions(io, fs.privatePermissions(false));
+    try staged.sync(io);
+    try fs.syncDir(target.directory, io);
     return result;
+}
+
+fn copyManual(io: Io, target: StageTarget, file: manifest.ManagedFile, mappings: []const ManualFile) !Fingerprint {
+    var selected: ?[]const u8 = null;
+    for (mappings) |mapping| if (std.mem.eql(u8, mapping.path, file.path)) {
+        if (selected != null) return error.DuplicateManualFile;
+        selected = mapping.source_absolute_path;
+    };
+    const path = selected orelse return error.ManualFileRequired;
+    const parent = try fs.openAbsolute(io, std.fs.path.dirname(path) orelse return error.UnsafePath);
+    defer parent.close(io);
+    const source = try fs.openRegular(parent, io, std.fs.path.basename(path));
+    defer source.close(io);
+    _ = try fs.copy(source, target.directory, io, target.name, file.size orelse providers.max_file_bytes, target.cancel, target.deadline_ns);
+    return seal(io, target, file);
+}
+
+fn fetchAndSeal(io: Io, fetcher: Fetcher, request: FetchRequest, target: StageTarget, record: manifest.ManagedFile) !Fingerprint {
+    try fetcher.fetchToFile(fetcher.context, io, request);
+    return seal(io, target, record);
+}
+
+fn mirrorFailure(err: anyerror) bool {
+    return switch (err) {
+        error.HttpStatus, error.NameResolutionFailed, error.NetworkConnectionFailed, error.TimedOut, error.BodyTooLarge, error.SizeMismatch, error.HashMismatch, error.Sha1Mismatch, error.Sha256Mismatch, error.Sha512Mismatch => true,
+        else => false,
+    };
+}
+
+/// Deliver one input into a private directory. Each candidate must satisfy the same
+/// authorization, deadline, byte bound and hashes, including injected transports.
+pub fn stageFile(io: Io, target: StageTarget, file: manifest.InstallFile, mappings: []const ManualFile, policy: providers.RemotePolicy, fetcher: Fetcher) !Fingerprint {
+    try fs.cancelled(io, target.cancel, target.deadline_ns);
+    if (try fs.inspectEntry(target.directory, io, target.name) != null) return error.PathAlreadyExists;
+    if (file.download == .manual_required) return copyManual(io, target, file.record, mappings);
+    try validateDownload(policy, file);
+    const cache = @import("artifact_cache.zig");
+    var request: FetchRequest = .{
+        .url = file.download.remote,
+        .directory = target.directory,
+        .name = target.name,
+        .absolute_path = target.absolute_path,
+        .max_bytes = file.record.size orelse providers.max_file_bytes,
+        .expected_size = file.record.size,
+        .expected_sha1 = try cache.parseHex(20, file.record.hashes.sha1),
+        .expected_sha256 = try cache.parseHex(32, file.record.hashes.sha256),
+        .expected_sha512 = try cache.parseHex(64, file.record.hashes.sha512),
+        .deadline_ns = target.deadline_ns,
+        .cancel = target.cancel,
+    };
+    const urls = if (file.alternatives.len == 0) &[_][]const u8{file.download.remote} else file.alternatives;
+    var last_failure: anyerror = error.MissingDownload;
+    candidates: for (urls, 0..) |url, index| {
+        for (urls[0..index]) |attempted| {
+            if (std.mem.eql(u8, attempted, url)) continue :candidates;
+        }
+        try fs.cancelled(io, target.cancel, target.deadline_ns);
+        request.url = url;
+        return fetchAndSeal(io, fetcher, request, target, file.record) catch |err| {
+            if (!mirrorFailure(err)) return err;
+            try fs.cancelled(io, target.cancel, target.deadline_ns);
+            if (try fs.inspectEntry(target.directory, io, target.name)) |entry| {
+                if (entry.kind != .file) return error.UnsafeFileType;
+                try target.directory.deleteFile(io, target.name);
+            }
+            last_failure = err;
+            continue;
+        };
+    }
+    return last_failure;
+}
+
+fn stage(a: A, io: Io, options: Options, fetcher: Fetcher, txn: Dir, txn_path: []const u8, index: usize, file: manifest.InstallFile) !Fingerprint {
+    const name = try numbered(a, "stage", index);
+    const path = try std.fs.path.join(a, &.{ txn_path, name });
+    return stageFile(io, .{ .directory = txn, .name = name, .absolute_path = path, .cancel = options.cancel, .deadline_ns = options.deadline_ns }, file, options.manual_files, options.remotePolicy(), fetcher);
 }
 const CompletionProbe = struct {
     arena: A,
@@ -506,7 +555,9 @@ fn openRecoveryTransactions(io: Io, paths: *const instances.Paths, id: []const u
     return current;
 }
 
-fn transactionPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8, transaction_id: []const u8) !bool {
+const TransactionState = enum { staging, pending, terminal };
+
+fn transactionState(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8, transaction_id: []const u8) !TransactionState {
     // scanPending supplies the exact full ID spelling observed in enumeration.
     // Re-enumerating its parent per child would make history scans quadratic.
     std.debug.assert(validTransactionId(transaction_id));
@@ -525,7 +576,7 @@ fn transactionPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []c
     if (!has_journal) {
         if (committed or rolled_back) return error.RecoveryRequired;
         // execute never mutates game files before publishing its durable journal.
-        return false;
+        return .staging;
     }
     const bytes = try fs.read(a, txn, io, "journal.json", max_journal_bytes);
     defer a.free(bytes);
@@ -534,14 +585,19 @@ fn transactionPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []c
     try validateJournal(parsed.value, id, name, transaction_id);
     try validateJournalManifests(a, io, txn, parsed.value);
     if (committed and rolled_back) return error.RecoveryRequired;
-    if (!committed and !rolled_back) return true;
+    if (!committed and !rolled_back) return .pending;
     const marker = try fs.read(a, txn, io, if (committed) "committed" else "rolled-back", 2);
     defer a.free(marker);
     if (!std.mem.eql(u8, marker, "1\n")) return error.RecoveryRequired;
-    return false;
+    return .terminal;
 }
 
-fn scanPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8, pending: ?*std.ArrayList([]const u8)) !void {
+const TransactionLists = struct {
+    pending: ?*std.ArrayList([]const u8) = null,
+    staging: ?*std.ArrayList([]const u8) = null,
+};
+
+fn scanPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8, lists: TransactionLists) !void {
     // History is retained for inspection; only unresolved work consumes pending capacity.
     // Use an independent scratch arena: `a` may itself be an arena, where free
     // cannot reclaim per-journal allocations during a long read-only scan.
@@ -560,17 +616,20 @@ fn scanPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8
         }
         var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer scratch.deinit();
-        const unresolved = transactionPending(scratch.allocator(), io, transactions, id, name, entry.name) catch |err| switch (err) {
+        const state = transactionState(scratch.allocator(), io, transactions, id, name, entry.name) catch |err| switch (err) {
             error.OutOfMemory, error.ProtectedPath, error.Canceled => return err,
             else => {
                 recovery_required = true;
                 continue;
             },
         };
-        if (unresolved) {
+        if (state == .staging) {
+            if (lists.staging) |list| try list.append(a, try a.dupe(u8, entry.name));
+        }
+        if (state == .pending) {
             pending_count += 1;
             if (pending_count > providers.max_items) return error.RecoveryRequired;
-            if (pending) |list| {
+            if (lists.pending) |list| {
                 try list.append(a, try a.dupe(u8, entry.name));
             } else recovery_required = true;
         }
@@ -579,7 +638,7 @@ fn scanPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8
 }
 
 fn ensureNoPending(a: A, io: Io, transactions: Dir, id: []const u8, name: []const u8) !void {
-    scanPending(a, io, transactions, id, name, null) catch |err| switch (err) {
+    scanPending(a, io, transactions, id, name, .{}) catch |err| switch (err) {
         error.OutOfMemory, error.ProtectedPath, error.Canceled => return err,
         else => return error.RecoveryRequired,
     };
@@ -600,7 +659,7 @@ pub fn listPendingTransactions(a: A, io: Io, paths: *const instances.Paths, inst
     var pending: std.ArrayList([]const u8) = .empty;
     if (try openRecoveryTransactions(io, paths, instance_id, instance_name)) |transactions| {
         defer transactions.close(io);
-        scanPending(aa, io, transactions, instance_id, instance_name, &pending) catch |err| switch (err) {
+        scanPending(aa, io, transactions, instance_id, instance_name, .{ .pending = &pending }) catch |err| switch (err) {
             error.OutOfMemory, error.ProtectedPath, error.Canceled => return err,
             else => return error.RecoveryRequired,
         };
@@ -648,13 +707,79 @@ pub fn execute(a: A, io: Io, options: Options) !Report {
     const aa = arena.allocator();
     const roots = try Roots.open(io, options.paths, options.instance_id, options.instance_name, true);
     defer roots.deinit(io);
-    try ensureNoPending(aa, io, roots.transactions, options.instance_id, options.instance_name);
+    // Only a writer holding the instance lease may remove staging left by a crash.
+    var abandoned: std.ArrayList([]const u8) = .empty;
+    try scanPending(aa, io, roots.transactions, options.instance_id, options.instance_name, .{ .staging = &abandoned });
+    for (abandoned.items) |id| try discardUnjournaled(a, io, roots, id);
     var nonce: [16]u8 = undefined;
     try Io.randomSecure(io, &nonce);
     const transaction_id = try std.fmt.allocPrint(aa, "txn-{s}", .{std.fmt.bytesToHex(nonce, .lower)});
     if (try fs.inspectEntry(roots.transactions, io, transaction_id) != null) return error.PathAlreadyExists;
     const txn = try fs.child(roots.transactions, io, transaction_id, true, true);
-    defer txn.close(io);
+    const outcome = runTransaction(a, aa, io, options, roots, txn, transaction_id);
+    txn.close(io);
+    return outcome catch |err| {
+        const protection = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(protection);
+        try discardUnjournaled(a, io, roots, transaction_id);
+        return err;
+    };
+}
+
+fn knownStagingFile(name: []const u8) bool {
+    for ([_][]const u8{ "manifest-before", "manifest-after", ".journal.json.pending" }) |exact| {
+        if (std.mem.eql(u8, name, exact)) return true;
+    }
+    const is_stage = std.mem.startsWith(u8, name, "stage-");
+    if (!is_stage and !std.mem.startsWith(u8, name, "before-")) return false;
+    const prefix_length: usize = if (is_stage) "stage-".len else "before-".len;
+    var suffix = name[prefix_length..];
+    const digits = std.mem.indexOfScalar(u8, suffix, '.') orelse suffix.len;
+    if (digits == 0) return false;
+    for (suffix[0..digits]) |byte| if (!std.ascii.isDigit(byte)) return false;
+    if (digits == suffix.len) return true;
+    if (!is_stage) return false;
+    suffix = suffix[digits + 1 ..];
+    if (std.mem.startsWith(u8, suffix, "vela-")) suffix = suffix[5..];
+    if (suffix.len != 37 or !std.mem.endsWith(u8, suffix, ".part")) return false;
+    for (suffix[0..32]) |byte| if (!std.ascii.isHex(byte)) return false;
+    return true;
+}
+
+/// A published journal owns its backups even if its directory sync failed. Before
+/// publication, remove only ordinary files whose names belong to the staging protocol.
+fn discardUnjournaled(a: A, io: Io, roots: Roots, id: []const u8) !void {
+    std.debug.assert(validTransactionId(id));
+    {
+        const txn = try fs.child(roots.transactions, io, id, false, true);
+        defer txn.close(io);
+        if (try fs.inspectEntry(txn, io, "journal.json") != null) return;
+        var arena: std.heap.ArenaAllocator = .init(a);
+        defer arena.deinit();
+        const scratch = arena.allocator();
+        var files: std.ArrayList([]const u8) = .empty;
+        var iterator = txn.iterate();
+        while (try iterator.next(io)) |entry| {
+            if (!knownStagingFile(entry.name)) return error.RecoveryRequired;
+            const stat = try txn.statFile(io, entry.name, .{ .follow_symlinks = false });
+            try fs.rejectReparse(stat);
+            if (stat.kind != .file or stat.nlink != 1) return error.RecoveryRequired;
+            try files.append(scratch, try scratch.dupe(u8, entry.name));
+        }
+        for (files.items) |name| try txn.deleteFile(io, name);
+    }
+    var buffer: [64]u8 = undefined;
+    const manifest_temp = try std.fmt.bufPrint(&buffer, ".content-{s}.next", .{id});
+    if (try fs.inspectEntry(roots.metadata, io, manifest_temp)) |entry| {
+        if (entry.kind != .file) return error.RecoveryRequired;
+        try roots.metadata.deleteFile(io, manifest_temp);
+        try fs.syncDir(roots.metadata, io);
+    }
+    try roots.transactions.deleteDir(io, id);
+    try fs.syncDir(roots.transactions, io);
+}
+
+fn runTransaction(a: A, aa: A, io: Io, options: Options, roots: Roots, txn: Dir, transaction_id: []const u8) !Report {
     const game_path = try options.paths.instanceDirectory(options.instance_name);
     defer options.paths.allocator.free(game_path);
     const backup_path = try std.fs.path.join(a, &.{ game_path, transaction_directory, transaction_id });
@@ -1059,13 +1184,13 @@ test "CF remote requires opt-in and exact transient authorization before any lea
     try validateOptions(options);
     var changed = file;
     changed.record.identity_provenance = .pack_archive;
-    try std.testing.expectError(error.InvalidRemoteAuthorization, validateDownload(options, changed));
+    try std.testing.expectError(error.InvalidRemoteAuthorization, validateDownload(options.remotePolicy(), changed));
     changed = file;
     changed.download = .{ .remote = "https://edge.forgecdn.net/files/34/other.jar" };
-    try std.testing.expectError(error.InvalidRemoteAuthorization, validateDownload(options, changed));
+    try std.testing.expectError(error.InvalidRemoteAuthorization, validateDownload(options.remotePolicy(), changed));
     var other_hosts = options;
     other_hosts.approved_download_hosts = &.{"cdn.modrinth.com"};
-    try std.testing.expectError(error.InvalidRemoteAuthorization, validateDownload(other_hosts, file));
+    try std.testing.expectError(error.InvalidRemoteAuthorization, validateDownload(other_hosts.remotePolicy(), file));
     try std.testing.expectEqual(@as(usize, 0), lease_state.acquired);
     try std.testing.expectEqual(@as(usize, 0), fixture.fetches);
     try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.statFile(std.testing.io, ".minecraft/versions/Test/.vela-content", .{}));

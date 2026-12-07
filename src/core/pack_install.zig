@@ -291,7 +291,7 @@ fn precommitImpl(request: *const Request, a: A, io: Io, stage_path: []const u8, 
             if (request.options.diagnostics) |d| d.setPath(file.record.path);
             const name = try std.fmt.allocPrint(aa, "initial-world-{d}", .{index});
             const absolute = try std.fs.path.join(aa, &.{ stage_path, ".vela-pack-work", name });
-            const hash = try stageInitialWorld(io, work, name, absolute, file, request.manual_files, .{ .context = &fetcher, .fetchToFile = PackFetcher.fetch }, cancel);
+            const hash = try install.stageFile(io, .{ .directory = work, .name = name, .absolute_path = absolute, .cancel = cancel }, file, request.manual_files, .{ .enabled = request.options.transport_options.allow_curseforge, .approved_download_hosts = request.options.transport_options.approved_download_hosts }, .{ .context = &fetcher, .fetchToFile = PackFetcher.fetch });
             try initial.append(aa, .{ .path = file.record.path, .source_absolute_path = absolute, .fingerprint = hash });
         }
         prepared.initial_world_files = initial.items;
@@ -322,46 +322,6 @@ fn precommitImpl(request: *const Request, a: A, io: Io, stage_path: []const u8, 
     defer receipt_dir.close(io);
     try fs.write(receipt_dir, io, sidecar, bytes);
     try fs.cancelled(io, cancel, null);
-}
-
-/// Downloads only into the private new-instance work directory. Authorization is
-/// checked by resolveInspection; every delivered byte is verified again here.
-fn stageInitialWorld(io: Io, work: Io.Dir, name: []const u8, absolute: []const u8, file: manifest.InstallFile, manual: []const install.ManualFile, fetcher: install.Fetcher, cancel: *const CancelToken) !fs.Fingerprint {
-    try manifest.checkedInitialWorldPath(file.record.path);
-    try fs.cancelled(io, cancel, null);
-    if (try fs.inspectEntry(work, io, name) != null) return error.PathAlreadyExists;
-    const limit = file.record.size orelse return error.MissingFileSize;
-    switch (file.download) {
-        .remote => |url| {
-            var sha1: [20]u8 = undefined;
-            const digest: ?[20]u8 = if (file.record.hashes.sha1) |hash| blk: {
-                _ = try std.fmt.hexToBytes(&sha1, hash);
-                break :blk sha1;
-            } else null;
-            try fetcher.fetchToFile(fetcher.context, io, .{ .url = url, .directory = work, .name = name, .absolute_path = absolute, .max_bytes = limit, .expected_size = limit, .expected_sha1 = digest, .expected_sha256 = try @import("artifact_cache.zig").parseHex(32, file.record.hashes.sha256), .expected_sha512 = try @import("artifact_cache.zig").parseHex(64, file.record.hashes.sha512), .deadline_ns = null, .cancel = cancel });
-        },
-        .manual_required => {
-            var source_path: ?[]const u8 = null;
-            for (manual) |mapping| if (std.mem.eql(u8, mapping.path, file.record.path)) {
-                if (source_path != null) return error.DuplicateManualFile;
-                source_path = mapping.source_absolute_path;
-            };
-            const path = source_path orelse return error.ManualFileRequired;
-            const parent = try fs.openAbsolute(io, std.fs.path.dirname(path) orelse return error.UnsafePath);
-            defer parent.close(io);
-            const source = try fs.openRegular(parent, io, std.fs.path.basename(path));
-            defer source.close(io);
-            _ = try fs.copy(source, work, io, name, limit, cancel, null);
-        },
-    }
-    const staged = try fs.openRegularForSeal(work, io, name);
-    defer staged.close(io);
-    const hash = try fs.stream(staged, null, io, limit, cancel, null);
-    try hash.verify(file.record.hashes, file.record.size);
-    try staged.setPermissions(io, fs.privatePermissions(false));
-    try staged.sync(io);
-    try fs.syncDir(work, io);
-    return hash;
 }
 
 /// Small, idempotent publication of the complete content receipt, before config
