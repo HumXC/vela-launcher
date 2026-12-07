@@ -520,7 +520,7 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
             ui.failure = error.ConfigPublicationUncertain;
             return;
         }
-        store.reconcile() catch |err| {
+        store.recover() catch |err| {
             ui.failure = err;
             ui.retry_requested = false;
             return;
@@ -644,7 +644,7 @@ test "settings public declarations are analyzed without GUI context" {
 }
 
 // Only intercept sync; all IO and userdata remain the real tempfile backend.
-test "settings autosave IO failure stops writes and no-op edits avoid disk" {
+test "settings autosave retries failed first write and no-op edits avoid disk" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -653,7 +653,6 @@ test "settings autosave IO failure stops writes and no-op edits avoid disk" {
     defer a.free(root);
     var store = try config.Store.init(a, std.testing.io, root);
     defer store.deinit();
-    try store.update(.{});
     var ui = try Ui.init(a, store.snapshot().settings);
     defer ui.deinit();
     var fault: SettingsSyncFault = .{};
@@ -667,6 +666,8 @@ test "settings autosave IO failure stops writes and no-op edits avoid disk" {
     ui.edited(.memory, false);
     finish(&ui, &store);
     try std.testing.expectEqual(error.InputOutput, ui.failure.?);
+    try std.testing.expect(store.publicationUncertain());
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(std.testing.io, ".vela/config.json", .{}));
     const syncs = fault.syncs;
     for (0..3) |_| {
         ui.flush();
@@ -677,7 +678,8 @@ test "settings autosave IO failure stops writes and no-op edits avoid disk" {
     fault.fail_at = null;
     ui.retry();
     finish(&ui, &store);
-    try std.testing.expect(ui.saved and ui.failure == null);
+    try std.testing.expect(ui.saved and ui.failure == null and !store.publicationUncertain());
+    try store.reconcile();
     try std.testing.expectEqual(@as(u32, 8192), store.snapshot().settings.default_memory_mb);
 }
 
