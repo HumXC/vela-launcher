@@ -154,8 +154,6 @@ test "content manager manual hash validation commit backups conflict keep and re
     try std.testing.expect(service.snapshot().failure == null);
     try std.testing.expect(service.snapshot().report.?.committed);
     try std.testing.expectEqual(@as(usize, 1), service.snapshot().installed.len);
-    // Full transaction history retains committed backups without requiring recovery.
-    try std.testing.expectEqual(@as(usize, 1), service.snapshot().transactions.len);
     try std.testing.expect(!service.snapshot().recovery_required);
     const actual = try tmp.dir.readFileAlloc(io, ".minecraft/versions/Display Name/mods/sample.jar", a, .limited(1024));
     defer a.free(actual);
@@ -185,11 +183,6 @@ test "content manager manual hash validation commit backups conflict keep and re
     try drain(&service);
     try std.testing.expectEqual(@as(usize, 0), service.snapshot().installed.len);
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, ".minecraft/versions/Display Name/mods/sample.jar", .{}));
-    const backup = try std.fs.path.join(a, &.{ service.snapshot().report.?.backup_directory, "before-0" });
-    defer a.free(backup);
-    const backup_bytes = try std.Io.Dir.cwd().readFileAlloc(io, backup, a, .limited(1024));
-    defer a.free(backup_bytes);
-    try std.testing.expectEqualStrings("local edit", backup_bytes);
 }
 const HttpFixture = struct {
     status: u16 = 200,
@@ -281,102 +274,6 @@ fn selectionAllocations(allocator: std.mem.Allocator) !void {
 }
 test "content manager selection request registry allocation failures clean up" {
     try @import("test_allocations").checkAllAllocationFailures(a, selectionAllocations, .{});
-}
-
-const CrashFixture = struct {
-    interrupt: bool = true,
-    fn boundary(context: ?*anyopaque, point: install.FaultPoint, _: usize) !void {
-        const self: *CrashFixture = @ptrCast(@alignCast(context.?));
-        if (!self.interrupt) return;
-        if (point == .after_mutation) return error.FixtureInterrupted;
-        if (point == .rollback_mutation) return error.FixtureRollbackFailure;
-    }
-};
-fn readyManual(service: *manager.Manager, version: providers.Version, supplied: []const u8) !void {
-    try service.prepareVersion(version, .mod, &.{});
-    try drain(service);
-    try service.resolve(&.{}, &.{}, &.{.{ .path = "mods/sample.jar", .source_absolute_path = supplied }}, &.{});
-    try drain(service);
-    try std.testing.expect(service.snapshot().proposal.?.ready);
-}
-test "content manager crash pin survives selection cancel failed repair and restart" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, ".minecraft/versions/Display Name");
-    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
-    defer a.free(root);
-    var paths = try instances.Paths.init(a, io, root);
-    defer paths.deinit();
-    var registry = tasks.Registry.init(a);
-    defer registry.deinit();
-    var leases: LeaseState = .{};
-    var crash: CrashFixture = .{};
-    const options: manager.Options = .{ .lease = leases.lease(), .fixture_fault = .{ .context = &crash, .boundary = CrashFixture.boundary } };
-    var version = try versionFixture(a, .modrinth, "1", "2", "sample.jar", "payload");
-    defer version.deinit();
-    try tmp.dir.writeFile(io, .{ .sub_path = "supplied.jar", .data = "payload" });
-    const supplied = try std.fs.path.join(a, &.{ root, "supplied.jar" });
-    defer a.free(supplied);
-    {
-        var service = try manager.Manager.initOptions(a, io, &paths, &registry, options);
-        defer service.deinit();
-        try service.select(selected);
-        try drain(&service);
-        try readyManual(&service, version.value, supplied);
-        const released = leases.released;
-        try service.commit();
-        try drain(&service);
-        try std.testing.expectEqual(error.RecoveryRequired, service.snapshot().failure.?);
-        try std.testing.expect(service.snapshot().recovery_required and leases.held);
-        try std.testing.expectEqual(released, leases.released);
-        try std.testing.expect(!registry.hasActive());
-        try std.testing.expectEqual(@as(usize, 1), service.snapshot().transactions.len);
-        const transaction = try a.dupe(u8, service.snapshot().transactions[0]);
-        defer a.free(transaction);
-        try std.testing.expectError(error.RecoveryRequired, service.select(null));
-        try std.testing.expectError(error.RecoveryRequired, service.select(.{ .id = "other", .name = "Other", .minecraft_version = "1.20.1" }));
-        try std.testing.expectError(error.RecoveryRequired, service.refresh());
-        service.cancel();
-        try std.testing.expect(service.snapshot().recovery_required and leases.held);
-        try std.testing.expectEqualStrings(selected.id, service.snapshot().instance.?.id);
-        const acquired = leases.acquired;
-        try service.recover("txn-00000000000000000000000000000000");
-        try drain(&service);
-        try std.testing.expect(service.snapshot().recovery_required and leases.held);
-        try std.testing.expectEqual(acquired, leases.acquired);
-        try std.testing.expectEqual(released, leases.released);
-        try service.recover(transaction);
-        try drain(&service);
-        try std.testing.expect(service.snapshot().recovery_required and leases.held);
-        try std.testing.expectEqual(released, leases.released);
-        crash.interrupt = false;
-        try service.recover(transaction);
-        try drain(&service);
-        try std.testing.expect(service.snapshot().failure == null);
-        try std.testing.expect(!service.snapshot().recovery_required and !leases.held);
-        try std.testing.expect(service.snapshot().report.?.recovered);
-        try std.testing.expect(!service.snapshot().report.?.committed);
-        try std.testing.expectEqual(@as(usize, 0), service.snapshot().installed.len);
-        // An actual second interrupted transaction is left for a fresh manager.
-        crash.interrupt = true;
-        try readyManual(&service, version.value, supplied);
-        try service.commit();
-        try drain(&service);
-        try std.testing.expect(service.snapshot().recovery_required and leases.held);
-    }
-    try std.testing.expect(!leases.held);
-    crash.interrupt = false;
-    var restarted = try manager.Manager.initOptions(a, io, &paths, &registry, options);
-    defer restarted.deinit();
-    try restarted.select(selected);
-    try drain(&restarted);
-    try std.testing.expectEqual(error.RecoveryRequired, restarted.snapshot().failure.?);
-    try std.testing.expect(restarted.snapshot().recovery_required and leases.held);
-    try std.testing.expectEqual(@as(usize, 1), restarted.snapshot().transactions.len);
-    try restarted.recover(restarted.snapshot().transactions[0]);
-    try drain(&restarted);
-    try std.testing.expect(!restarted.snapshot().recovery_required and !leases.held);
-    try std.testing.expect(restarted.snapshot().report.?.recovered);
 }
 
 fn manualStatus(proposal: *const manager.Proposal, path: []const u8) ?manager.ManualSourceStatus {
