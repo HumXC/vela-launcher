@@ -267,7 +267,7 @@ pub const Controller = struct {
     pub fn retryPublication(self: *Controller, services: Services) !void {
         const core = self.core;
         const state = core.creation.snapshot();
-        if (!core.started or core.failure == null or (state.phase != .awaiting_publication and state.phase != .awaiting_reconciliation)) return error.NoPendingPublication;
+        if (!core.started or core.failure == null or state.phase != .awaiting_publication) return error.NoPendingPublication;
         if (services.store.publicationUncertain()) services.store.reconcile() catch |err| {
             core.failure = err;
             return err;
@@ -303,7 +303,7 @@ pub const Controller = struct {
         const pack = core.telemetry.details();
         if (!core.started) return pack;
         const phase = core.creation.snapshot().phase;
-        if (pack.stage == .queued or core.phase == .complete or phase == .awaiting_publication or phase == .awaiting_reconciliation)
+        if (pack.stage == .queued or core.phase == .complete or phase == .awaiting_publication)
             return core.creation.creationSnapshot().details;
         return pack;
     }

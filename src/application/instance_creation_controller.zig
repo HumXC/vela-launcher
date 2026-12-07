@@ -42,7 +42,6 @@ pub const Phase = enum {
     downloading_java,
     creating,
     awaiting_publication,
-    awaiting_reconciliation,
     cleaning,
     complete,
     failed,
@@ -708,7 +707,7 @@ pub const Controller = struct {
             .complete => .complete,
             .failed => .failed,
             .canceled => .canceled,
-            .awaiting_publication, .awaiting_reconciliation => .awaiting_publication,
+            .awaiting_publication => .awaiting_publication,
             else => .working,
         }, .operation = .creating, .instance = job.actual_row orelse job.request.instance, .failure = core.failure, .recovery_directory = null, .completed = 0, .total = 0, .task_id = job.task_id, .details = if (job.task) |task| task.details() else job.terminal_details };
         if (core.instance_owned) {
@@ -725,14 +724,12 @@ pub const Controller = struct {
     pub fn publishOrdinary(self: *Controller, services: Services, allow_mutations: bool) !void {
         if (!allow_mutations) return error.MutationsDisabled;
         const core = self.core;
-        if (core.phase == .awaiting_reconciliation) return self.acknowledgeReconciled(services);
         if (!core.instance_owned or core.phase != .awaiting_publication) return error.NoPendingPublication;
         try core.checkBinding(services, false);
         try core.captureCreated();
         services.instances.publish(services.store) catch |err| {
             core.failure = err;
             core.publication_failure = true;
-            if (services.store.publicationUncertain()) core.phase = .awaiting_reconciliation;
             return err;
         };
         core.instance_owned = false;
@@ -825,7 +822,7 @@ pub const Controller = struct {
             }
             // Retain the child snapshot before releasing ownership on failure or cleanup.
             job.task.?.reportDetails(snap.details);
-            if (snap.phase == .awaiting_publication or core.phase == .awaiting_reconciliation) {
+            if (snap.phase == .awaiting_publication) {
                 if (!allow_mutations) {
                     bound.instances.retainCreationForShutdown() catch |err| {
                         core.failure = err;
@@ -835,7 +832,7 @@ pub const Controller = struct {
                     core.beginCleanup();
                     return;
                 }
-                if (core.phase == .awaiting_publication or core.phase == .awaiting_reconciliation) return;
+                if (core.phase == .awaiting_publication) return;
                 core.phase = .awaiting_publication;
                 core.captureCreated() catch |err| {
                     core.failure = err;
@@ -891,18 +888,6 @@ pub const Controller = struct {
             else => {},
         }
         if (core.cancel_requested) core.beginCleanup();
-    }
-    pub fn acknowledgeReconciled(self: *Controller, services: Services) !void {
-        const core = self.core;
-        if (core.phase != .awaiting_reconciliation or !core.instance_owned) return error.NoOwnedPublicationUncertainty;
-        try core.checkServices(services);
-        if (services.store.publicationUncertain()) return error.ConfigPublicationUncertain;
-        _ = try matchingRow(services.store, core.job.?.actual_row orelse return error.MissingCreatedInstance);
-        try services.instances.acknowledgeReconciledCreation(services.store);
-        core.instance_owned = false;
-        if (!core.cancel_requested or core.publication_failure) core.failure = null;
-        core.publication_failure = false;
-        if (core.cancel_requested) core.beginCleanup() else core.phase = .cleaning;
     }
     /// App enters a no-dispatch shutdown boundary before this call. Shared
     /// managers retain committed pending rows/leases; their later deinit owns debt.

@@ -240,9 +240,7 @@ const Job = struct {
     result: ?transactions.Result = null,
     installed: ?Installed = null,
     catalogue: ?LoaderCatalogue = null,
-    uncertain_publication_store: ?*const config.Store = null,
     /// Owned server IDs detached by this job's uncertain delete publication.
-    unbound_server_ids: ?[]const []const u8 = null,
     failure: ?anyerror = null,
 
     fn flag(self: *Job) *const std.atomic.Value(bool) {
@@ -721,36 +719,6 @@ pub const Manager = struct {
         if (job.operation != .creating) return error.InvalidAction;
         self.finishTask(job, .{ .failed = error.ConfigurationNotPublished });
     }
-    /// Only creation may acknowledge an already reconciled exact result.
-    /// Never reconciles or writes config. Missing evidence, a different Store/root,
-    /// uncertainty, an unjoined worker, or a changed row/lease retain the pending job.
-    pub fn acknowledgeReconciledCreation(self: *Manager, store: *const config.Store) !void {
-        const job = try self.pendingPublication();
-        if (job.operation != .creating) return error.UnsupportedPublicationAcknowledgment;
-        const bound = job.uncertain_publication_store orelse return error.NoOwnedPublicationUncertainty;
-        if (bound != store) return error.ConfigurationStoreChanged;
-        try self.checkPublicationStore(job, store);
-        if (store.publicationUncertain()) return error.ConfigPublicationUncertain;
-        if (job.installed == null) return error.InvalidCompletedPublication;
-        const value = job.value();
-        if (!std.mem.eql(u8, value.id, job.request.id)) return error.InvalidCompletedPublication;
-        var matches: usize = 0;
-        for (store.snapshot().instances) |entry| {
-            if (!std.mem.eql(u8, entry.id, job.request.id)) continue;
-            if (!sameInstance(entry, value)) return error.InstanceConfigurationChanged;
-            matches += 1;
-        }
-        if (matches != 1) return error.InstanceConfigurationChanged;
-        if (!job.leased) return error.PublicationLeaseLost;
-        try self.lease.recheck(self.lease.context, job.request.id);
-        const token = job.namespace_token orelse return error.PublicationLeaseLost;
-        try token.recheck();
-        if (job.result) |*result| result.recheckPublication(self.root) catch |err| {
-            self.failure = err;
-            return err;
-        };
-        self.completePublication(job);
-    }
     fn pendingPublication(self: *const Manager) !*Job {
         const job = self.pending orelse return error.NoPendingPublication;
         if (self.active != null or !job.done.load(.acquire) or job.future != null) return error.PublicationWorkerNotJoined;
@@ -759,9 +727,6 @@ pub const Manager = struct {
     }
     fn checkPublicationStore(self: *const Manager, job: *const Job, store: *const config.Store) !void {
         if (!std.mem.eql(u8, self.root, store.root) or !std.mem.eql(u8, job.root, store.root)) return error.ConfigurationStoreChanged;
-        if (job.uncertain_publication_store) |bound| {
-            if (bound != store) return error.ConfigurationStoreChanged;
-        }
     }
     fn completePublication(self: *Manager, job: *Job) void {
         if (job.result) |*result| result.releasePublicationProof();
@@ -783,13 +748,6 @@ pub const Manager = struct {
         try token.recheck();
         if (job.result) |*result| try result.recheckPublication(self.root);
         const doc = store.snapshot();
-        if (try self.reconciledDeletion(job, doc)) return;
-        if (job.operation == .renaming and job.uncertain_publication_store != null) {
-            for (doc.instances) |entry| if (std.mem.eql(u8, entry.id, job.request.id)) {
-                if (sameInstance(entry, job.value())) return;
-                break;
-            };
-        }
         var updated = doc.*;
         const a = self.allocator;
         var entries: std.ArrayList(config.Instance) = .empty;
@@ -817,64 +775,12 @@ pub const Manager = struct {
         }
         try self.lease.recheck(self.lease.context, job.request.id);
         try token.recheck();
-        if (job.result) |*result| try result.recheckPublication(self.root);
-        // Prepare the deletion witness before Store.update can commit. Only a save
-        // failure with publication uncertainty transfers this witness to the job.
-        var unbound_server_ids: ?[]const []const u8 = null;
-        if (job.operation == .deleting) {
-            var count: usize = 0;
-            for (doc.servers) |server| if (sameOptional(server.instance_id, job.request.id)) {
-                count += 1;
-            };
-            const ids = try job.arena.allocator().alloc([]const u8, count);
-            var index: usize = 0;
-            for (doc.servers) |server| if (sameOptional(server.instance_id, job.request.id)) {
-                ids[index] = try job.arena.allocator().dupe(u8, server.id);
-                index += 1;
-            };
-            unbound_server_ids = ids;
-        }
         if (job.operation == .creating and job.publish_pack_manifest and job.value().origin != null) {
             var paths = try instances.Paths.init(a, self.io, self.root);
             defer paths.deinit();
             try @import("../core/pack_install.zig").publishManifest(a, self.io, &paths, job.value());
         }
-        store.update(updated) catch |err| {
-            if (store.publicationUncertain()) {
-                if (job.operation == .creating or job.operation == .deleting or job.operation == .renaming) job.uncertain_publication_store = store;
-                if (job.operation == .deleting) job.unbound_server_ids = unbound_server_ids;
-            }
-            return err;
-        };
-        if (job.operation == .deleting) {
-            job.uncertain_publication_store = store;
-            job.unbound_server_ids = unbound_server_ids;
-        }
-        if (job.operation == .renaming) {
-            job.uncertain_publication_store = store;
-        }
-    }
-    /// A retry may acknowledge only this job's own reconciled deletion effect.
-    /// The original row still present means the ordinary guarded save must retry.
-    /// No Store writes: unrelated edits in the latest authoritative document survive.
-    fn reconciledDeletion(self: *const Manager, job: *const Job, doc: *const config.Document) !bool {
-        _ = self;
-        if (job.operation != .deleting or job.uncertain_publication_store == null) return false;
-        const detached_ids = job.unbound_server_ids orelse return error.InvalidCompletedPublication;
-        const result = job.result orelse return error.InvalidCompletedPublication;
-        if (result.operation != .deleted or !sameInstance(result.instance, job.request) or result.recovery_directory != null) return error.InvalidCompletedPublication;
-        for (doc.instances) |entry| if (std.mem.eql(u8, entry.id, job.request.id)) return false;
-        if (sameOptional(doc.selected_instance, job.request.id)) return error.InstanceConfigurationChanged;
-        for (doc.servers) |server| {
-            if (sameOptional(server.instance_id, job.request.id)) return error.InstanceConfigurationChanged;
-        }
-        for (detached_ids) |id| {
-            const retained = for (doc.servers) |server| {
-                if (std.mem.eql(u8, server.id, id)) break server;
-            } else return error.InstanceConfigurationChanged;
-            if (retained.instance_id != null) return error.InstanceConfigurationChanged;
-        }
-        return true;
+        try store.update(updated);
     }
     /// Reject external edits against the form's owned baseline before publication.
     pub fn saveOptionsChecked(self: *Manager, store: *config.Store, original: config.Instance, updated: config.Instance) !void {

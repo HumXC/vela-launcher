@@ -395,7 +395,6 @@ pub const Page = struct {
                 .discovering_java, .probing_java => "正在选择并验证 Java",
                 .downloading_java => "正在下载 Java",
                 .awaiting_publication => "正在保存实例",
-                .awaiting_reconciliation => "配置发布状态待确认，请重新加载配置后重试。",
                 .cleaning => "正在取消并清理",
                 else => switch (details.stage) {
                     .downloading => "正在下载游戏与整合包文件",
@@ -409,7 +408,7 @@ pub const Page = struct {
         const total = if (details.stage == .downloading) details.total_bytes else details.total;
         const completed = if (details.stage == .downloading) details.received else details.completed;
         const fraction: ?f32 = if (total) |count| if (count > 0) @min(1, @as(f32, @floatFromInt(completed)) / @as(f32, @floatFromInt(count))) else null else null;
-        return .{ .busy = state.busy or self.browser.snapshot().busy, .curseforge_available = self.browser.snapshot().curseforge_available, .pack = pack, .manual = manual.items, .ready = state.phase == .ready and state.blocker == null, .failure = state.failure, .stage = stage, .details = details, .fraction = fraction, .publication_pending = state.failure != null and (phase == .awaiting_publication or phase == .awaiting_reconciliation), .task = if (!self.ui.task_visible) .none else switch (state.phase) {
+        return .{ .busy = state.busy or self.browser.snapshot().busy, .curseforge_available = self.browser.snapshot().curseforge_available, .pack = pack, .manual = manual.items, .ready = state.phase == .ready and state.blocker == null, .failure = state.failure, .stage = stage, .details = details, .fraction = fraction, .publication_pending = state.failure != null and phase == .awaiting_publication, .task = if (!self.ui.task_visible) .none else switch (state.phase) {
             .complete => .complete,
             .failed => .failed,
             .canceled => .canceled,
