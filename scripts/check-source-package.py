@@ -47,8 +47,8 @@ def main():
             command.append("-Dmacos-sdk=" + str(args.macos_sdk.resolve()))
         print("Checking fetched source package:", package_hash, flush=True)
         subprocess.run([*command, "--help"], cwd=package, check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([*command, "compile-app", "test-safe-archive", "--summary", "all"], cwd=package, check=True)
-        print("Source package configuration, application build and archive fixtures passed.", flush=True)
+        subprocess.run([*command, "compile-app", "test-safe-archive", "test-proxy-fixture", "--summary", "all"], cwd=package, check=True)
+        print("Source package configuration, application build, archive and proxy fixtures passed.", flush=True)
 
 
 if __name__ == "__main__":

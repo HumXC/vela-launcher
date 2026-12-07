@@ -103,7 +103,7 @@ pub fn build(b: *std.Build) void {
     surface_pixels_run.setEnvironmentVariable("SDL_VIDEODRIVER", "offscreen");
     surface_pixels_run.setEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
     surface_pixels_run.setEnvironmentVariable("SDL_RENDER_DRIVER", "opengl");
-    const layout_filter = b.option([]const u8, "layout-test-filter", "Run a focused UI layout test group") orelse "UI layout";
+    const layout_filter = b.option([]const u8, "layout-test-filter", "Run a focused UI layout test group");
     b.step("test-ui-layout", "Test production UI layout with the testing renderer").dependOn(&@import("ui_layout_test_build.zig").addTests(b, core, layout_filter).step);
     const surface_pixels_step = b.step("test-ui-pixels", "Compare native SDL material pixels with OpenGL and software rendering");
     surface_pixels_step.dependOn(&surface_pixels_run.step);

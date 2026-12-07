@@ -30,6 +30,9 @@ const shutdown_view = @import("ui/shutdown_view.zig");
 const lifecycle = @import("core/lifecycle.zig");
 
 comptime {
+    _ = @import("accounts_view_tests.zig");
+    _ = @import("instance_task_layout_tests.zig");
+    _ = @import("worlds_backup_view_tests.zig");
     _ = @import("ui/avatar_manager.zig");
     _ = @import("ui/avatar_image.zig");
     _ = @import("ui/avatar_layout_tests.zig");
