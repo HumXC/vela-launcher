@@ -9,11 +9,7 @@ const pack_import = @import("pack_import.zig");
 const config = @import("config.zig");
 const fs = @import("content_fs.zig");
 const A = std.mem.Allocator;
-pub const Policy = struct {
-    enabled: bool = false,
-    terms_approved: bool = false,
-    credential_ref: ?credentials.Reference = null,
-};
+pub const Policy = @import("curseforge_policy.zig").CurseForgePolicy;
 pub const Options = struct {
     transport_options: transport.Adapter.Options = .{},
     policy: Policy = .{},

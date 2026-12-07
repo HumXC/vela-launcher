@@ -543,7 +543,7 @@ fn frameActive() !dvui.App.Result {
         };
         if (settings.curseforge_credential_ref) |reference| cf_policy.credential_ref = reference[0..32].*;
         try content.setCurseForgePolicy(cf_policy);
-        try packs.configure(.{ .enabled = cf_policy.enabled, .terms_approved = cf_policy.terms_approved, .credential_ref = cf_policy.credential_ref }, settings.download_connections);
+        try packs.configure(cf_policy, settings.download_connections);
     }
     const closing_operations = runtime().shutdownSummary();
     policy.confirm_operations = closing_operations.any();

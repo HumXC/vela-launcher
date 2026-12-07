@@ -106,6 +106,17 @@ test "pack catalog policy gates fail closed and async failures are published" {
     controller.cancel();
     try std.testing.expectEqual(null, controller.snapshot().failure);
 }
+test "pack catalog rejects an enabled CurseForge policy with a malformed credential reference" {
+    var fixture: Fixture = .{};
+    var options = fixture.options();
+    options.transport_options.allow_curseforge = true;
+    options.curseforge = .{ .enabled = true, .terms_approved = true, .credential_ref = @as(credentials.Reference, @splat('X')) };
+    var controller = try catalog.Controller.init(a, io, options);
+    defer controller.deinit();
+    try std.testing.expect(!controller.snapshot().curseforge_available);
+    try std.testing.expectError(error.ProviderDisabled, controller.search(.{ .provider = .curseforge }));
+    try std.testing.expectEqual(@as(usize, 0), fixture.calls.load(.acquire));
+}
 const Vault = struct {
     fn put(_: *anyopaque, _: []const u8, _: []const u8) credentials.Error!void {
         return error.Denied;

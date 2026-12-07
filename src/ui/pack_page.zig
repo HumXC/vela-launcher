@@ -74,7 +74,7 @@ pub const Page = struct {
         options.backend_options.transport_options.allow_curseforge = true;
         // Official CDN documented at https://blog.curseforge.com/introducing-api-key-authentication-for-curseforge-file-downloads/
         options.backend_options.transport_options.approved_download_hosts = &.{ "cdn.modrinth.com", "edge.forgecdn.net" };
-        options.backend_options.source_policy = .{ .enabled = self.policy.enabled, .terms_approved = self.policy.terms_approved, .credential_ref = self.policy.credential_ref };
+        options.backend_options.source_policy = self.policy;
         const next = try install.Controller.init(self.allocator, self.io, &self.installer.core.paths, options);
         self.installer.deinit(services);
         self.installer = next;

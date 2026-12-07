@@ -39,11 +39,7 @@ pub const Search = struct {
     offset: u32 = 0,
     limit: u16 = 40,
 };
-pub const CurseForgePolicy = struct {
-    enabled: bool = false,
-    terms_approved: bool = false,
-    credential_ref: ?credentials.Reference = null,
-};
+pub const CurseForgePolicy = @import("../core/curseforge_policy.zig").CurseForgePolicy;
 pub const Options = struct {
     transport_options: transport.Adapter.Options = .{},
     curseforge: CurseForgePolicy = .{},

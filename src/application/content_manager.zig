@@ -66,11 +66,7 @@ pub const Snapshot = struct {
     failure: ?anyerror = null,
     progress: ?tasks.Progress = null,
 };
-pub const CurseForgePolicy = struct {
-    enabled: bool = false,
-    terms_approved: bool = false,
-    credential_ref: ?credentials.Reference = null,
-};
+pub const CurseForgePolicy = @import("../core/curseforge_policy.zig").CurseForgePolicy;
 pub const Options = struct {
     lease: install.Lease,
     /// Optional waiting worker checker uses the same lease context, frozen per job.
