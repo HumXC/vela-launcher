@@ -1474,11 +1474,12 @@ fn taskText(src: std.builtin.SourceLocation, tag: []const u8, value: []const u8)
 }
 
 fn taskError(err: anyerror) []const u8 {
-    return fmt("原因：{s}\n错误代码：{s}", .{ if (std.mem.eql(u8, failureMessage(err), @errorName(err))) "任务未完成。" else failureMessage(err), @errorName(err) });
+    return fmt("原因：{s}  错误代码：{s}", .{ if (std.mem.eql(u8, failureMessage(err), @errorName(err))) "任务未完成。" else failureMessage(err), @errorName(err) });
 }
 
 fn drawTaskPopup(ui: *Ui, _: bool) void {
     const deleting = ui.task.operation == .deleting;
+    const compact_transfer = !deleting and dvui.windowRect().h < theme.style.layout.compact_height;
     const delete_error = ui.task.failure != null or ui.task.durability_uncertain or ui.task.recovery_directory != null or ui.task_can_retry;
     const height = if (deleting) (if (delete_error) theme.style.dialogs.instance_delete_task_error_height else theme.style.dialogs.instance_delete_task_height) else if (ui.task.failure != null) theme.style.dialogs.task_failed_height else theme.style.dialogs.task_height;
     const modal = components.modalPanel(@src(), "实例任务详情", height, null);
@@ -1500,7 +1501,7 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
             .min_size_content = .{ .h = metrics.control_height },
             .max_size_content = .{ .w = content_size.w, .h = metrics.control_height },
             .padding = R.all(0),
-            .margin = .{ .y = theme.style.dialogs.footer_gap },
+            .margin = .{ .y = if (compact_transfer) theme.spacing.detail_gap else theme.style.dialogs.footer_gap },
             .background = false,
         });
         defer footer.deinit();
@@ -1510,7 +1511,7 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         const finished_install = ui.task.operation == .creating and ui.task.phase == .complete;
         if (deleteModalButton(@src(), if (unfinished) "取消" else if (finished_install) "完成" else "关闭", if (unfinished) "instance-task-cancel" else "instance-task-close", allowed, true, button_width, dvui.firstFrame(modal.data().id))) ui.queue(if (unfinished) .cancel else .close_task, null);
     }
-    const body = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{
+    const body = dvui.scrollArea(@src(), .{ .horizontal = .none, .vertical = if (deleting) .auto else .none }, .{
         .tag = "instance-task-body",
         .expand = .both,
         .max_size_content = .width(0),
@@ -1520,7 +1521,8 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         .background = false,
     });
     defer body.deinit();
-    components.modalTitle(@src(), fmt("{s} · {s}", .{ taskOperation(ui.task.operation), ui.task.instance_name orelse "未知实例" }), "instance-task-operation");
+    const title = fmt("{s} · {s}", .{ taskOperation(ui.task.operation), ui.task.instance_name orelse "未知实例" });
+    if (compact_transfer) taskLabel(@src(), "instance-task-operation", title, true) else components.modalTitle(@src(), title, "instance-task-operation");
     if (deleting) {
         // Deletion has no useful transfer telemetry; keep its result and recovery actions.
         taskText(@src(), "instance-task-status", taskStatus(ui));
@@ -1532,7 +1534,10 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
     }
     const details = &ui.task.details;
     {
-        const summary = components.modalSection(@src(), .{ .min_height = 132, .tag = "instance-task-summary" });
+        const summary = if (compact_transfer)
+            dvui.box(@src(), .{}, .{ .tag = "instance-task-summary", .expand = .horizontal, .margin = .{ .h = theme.spacing.detail_gap } })
+        else
+            components.modalSection(@src(), .{ .min_height = 132, .tag = "instance-task-summary" });
         defer summary.deinit();
         const status = taskStatus(ui);
         const heading = if (std.mem.endsWith(u8, status, "。")) status[0 .. status.len - "。".len] else status;
@@ -1568,14 +1573,15 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         if (ui.task.durability_uncertain) taskText(@src(), "instance-task-durability", durabilityMessage(ui.task.operation));
         if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", fmt("恢复目录：{s}", .{path}));
     }
-    const file_height = if (ui.task.failure != null) theme.style.dialogs.task_failed_files_height else theme.style.dialogs.task_files_height;
-    const file_panel = components.modalSection(@src(), .{ .min_height = file_height, .gap_after = 0, .tag = "instance-task-files-panel" });
+    const file_panel = if (compact_transfer)
+        dvui.box(@src(), .{}, .{ .tag = "instance-task-files-panel", .expand = .both })
+    else
+        components.modalSection(@src(), .{ .expand = true, .gap_after = 0, .tag = "instance-task-files-panel" });
     defer file_panel.deinit();
     const files = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{
         .tag = "instance-task-files",
-        .expand = .horizontal,
-        .min_size_content = .height(file_height - 2 * theme.spacing.panel_compact_padding),
-        .max_size_content = .{ .w = 0, .h = file_height - 2 * theme.spacing.panel_compact_padding },
+        .expand = .both,
+        .max_size_content = .{ .w = 0, .h = 0 },
         .padding = R.all(0),
         .margin = R.all(0),
         .border = R.all(0),

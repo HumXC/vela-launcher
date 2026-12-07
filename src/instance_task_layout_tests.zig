@@ -230,12 +230,13 @@ const Frame = struct {
         return error.TaskTextNotPainted;
     }
     fn scrollIntoFiles(key: []const u8) !void {
-        for (0..20) |_| {
-            const files = try geometry("instance-task-files");
-            const row = try geometry(key);
-            if (contains(files, row)) return;
-            try wheel(if (row.y < files.y) 40 else -40);
-        }
+        const files = try geometry("instance-task-files");
+        const row = try geometry(key);
+        if (contains(files, row)) return;
+        const delta = if (row.y < files.y) files.y - row.y else files.y + files.h - row.y - row.h;
+        try wheel(delta);
+        if (contains(try geometry("instance-task-files"), try geometry(key))) return;
+        std.debug.print("task file row {s} remains outside viewport: row={any}, viewport={any}\n", .{ key, try geometry(key), try geometry("instance-task-files") });
         return error.TaskRowCannotScrollIntoView;
     }
     fn normalizedPaint(fragments: []const []const u8) !Text {
@@ -612,7 +613,7 @@ fn humanUnits(installer: *Installer, registry: *tasks.Registry) !void {
     details.files[0] = tasks.File.init("34.json", details.received, details.total_bytes, 0, .complete, null);
     task.reportDetails(details);
     try dvui.testing.settle(Frame.draw);
-    _ = try Frame.numericIn(try Frame.geometry("instance-task-speed"), &.{"—"});
+    _ = try Frame.numericIn(try Frame.geometry("instance-task-speed"), &.{"0B/s"});
     _ = try Frame.numericIn(try Frame.geometry("instance-task-progress"), &.{"5002/5216"});
     _ = try Frame.numericIn(try Frame.geometry("instance-task-bytes"), &.{"583.0KB"});
     details.stage = .verifying;

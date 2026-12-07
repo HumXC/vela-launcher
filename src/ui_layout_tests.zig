@@ -3144,7 +3144,7 @@ const WorldsTextFrame = struct {
         // The card description retains its explicit line separator in commands.
         "文件夹：world-gypQ · 生存模式\n",
         "最后游玩：",
-        "世界备份 · 原文件夹：world-gypQ",
+        "world-gypQ · 世界备份",
         "",
         "备份 · 6",
         "正在游玩",
@@ -3542,7 +3542,7 @@ const WorldsTextFrame = struct {
         errdefer std.debug.print("Recovery metadata: kind={s}, full={s}, rendered={s}, chunks={d}, width={d}, text_width={d}, font={any}\n", .{ @tagName(kind), full, actual.bytes[0..actual.length], actual.count, width, font.textSize(full).w, font });
         var end = full.len;
         if (ellipsized) _ = font.textSizeEx(full, .{ .max_width = width - font.textSize("...").w, .end_idx = &end });
-        try std.testing.expect(end >= (if (kind == .caption) @as(usize, "世界备份".len) else 4));
+        try std.testing.expect(end >= (if (kind == .caption) @as(usize, "world".len) else 4));
         try std.testing.expectEqual(@as(usize, if (ellipsized) 2 else 1), actual.count);
         try std.testing.expectEqual(end + @as(usize, if (ellipsized) 3 else 0), actual.length);
         try std.testing.expectEqualStrings(full[0..end], actual.bytes[0..end]);

@@ -130,7 +130,7 @@ const Draft = struct {
                 break :blk .{ .copy = .{ .folder = self.folder, .target = target, .target_folder = name, .confirmed = self.replace_backed_up } };
             },
             .rename_display => .{ .rename_display = .{ .folder = self.folder, .name = name, .confirmed = true } },
-            .rename_folder => .{ .rename_folder = .{ .folder = self.folder, .name = name, .confirmed = self.replace_backed_up } },
+            .rename_folder => .{ .rename_folder = .{ .folder = self.folder, .name = name } },
             .restore => .{ .restore = .{ .backup_id = self.backup_id, .part = self.part, .target_folder = name, .confirmed = self.replace_backed_up } },
             .delete => .{ .delete = .{ .folder = self.folder, .confirmed = true } },
         };
@@ -557,7 +557,10 @@ fn drawBackups(ui: *Ui, source: config.Instance, backups: []const worlds.Backup,
         {
             const info = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .w = if (compact) theme.spacing.row_gap else theme.spacing.card_gap }, .background = false });
             dvui.labelNoFmt(@src(), timestamp(backup.created_ms), .{ .ellipsize = true }, .{ .font = theme.bodyFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
-            const caption = if (backup.source_folder) |folder| fmt("{s} · 原文件夹：{s}", .{ operationText(backup.operation), folder }) else fmt("{s} · 记录：{s}", .{ operationText(backup.operation), backup.id });
+            const caption = if (backup.source_folder) |folder|
+                fmt("{s} · {s}", .{ folder, operationText(backup.operation) })
+            else
+                fmt("{s} · 记录：{s}", .{ operationText(backup.operation), backup.id });
             dvui.labelNoFmt(@src(), caption, .{ .ellipsize = true }, .{ .font = theme.captionFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false, .color_text = .{ .color = theme.colors.muted } });
             if (backup.part == .overwritten) components.hint(@src(), if (compact) "已替换" else "被替换数据");
             if (!sameId(backup.source_instance, source.id) and backup.source_instance != null) components.hint(@src(), fmt("来源实例：{s}", .{backup.source_instance.?}));
@@ -702,7 +705,7 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document, manager: *worlds_manager.
         }
         if (draft.operation != .delete) _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
         if (draft.name_too_long) components.text(@src(), "名称过长，请重新输入", theme.colors.danger);
-        if (draft.operation == .copy or draft.operation == .restore or draft.operation == .rename_folder) {
+        if (draft.operation == .copy or draft.operation == .restore) {
             _ = components.checkbox(@src(), &draft.replace_backed_up, "目标存在时，先备份再替换", true);
         }
         if (draft.operation == .delete) {
@@ -1056,7 +1059,7 @@ test "modal consent never implies collision replacement" {
     rename.confirmed = true;
     try std.testing.expect(!(try rename.request(&doc)).rename_folder.confirmed);
     rename.replace_backed_up = true;
-    try std.testing.expect((try rename.request(&doc)).rename_folder.confirmed);
+    try std.testing.expect(!(try rename.request(&doc)).rename_folder.confirmed);
 }
 
 test "delete requires explicit modal consent and restore preserves payload part" {

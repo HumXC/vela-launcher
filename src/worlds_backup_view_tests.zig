@@ -131,6 +131,9 @@ const Frame = struct {
     fn click(tag: []const u8) !void {
         try reveal(tag);
         try dvui.testing.moveTo(tag);
+        // Hovering over backup details can open a tooltip above the restore button.
+        // Process the pointer leaving that tooltip before DVUI routes the click.
+        try dvui.testing.settle(draw);
         try dvui.testing.click(.left);
         try dvui.testing.settle(draw);
     }
@@ -213,6 +216,7 @@ test "world backup view layout exposes deleted old-folder and malformed backups 
             try Frame.expectTab(valid, false);
             Frame.controls_enabled = true;
             try dvui.testing.settle(Frame.draw);
+            try Frame.expectTab(overwritten, true);
             try Frame.click(overwritten);
             try std.testing.expect(ui.draft != null and ui.requests.items.len == 0);
             try std.testing.expectEqualStrings(overwritten_id, ui.draft.?.backup_id);
