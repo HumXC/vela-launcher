@@ -133,27 +133,6 @@ pub fn build(b: *std.Build) void {
     const app_tests = b.addTest(.{ .root_module = app_modules.createModule(b.path("src/app.zig")), .name = "test-app", .filters = if (app_test_filter) |filter| &.{filter} else &.{} });
     const app_test_run = runTestWithFixture(b, java_process_fixture_install, app_tests);
     b.step("test-app", "Test application state and production bindings").dependOn(&app_test_run.step);
-    const windows_durable_tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("src/windows_durable_fs_tests.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    }) });
-    const windows_durable_run = runTestWithFixture(b, java_process_fixture_install, windows_durable_tests);
-    b.step("test-windows-durable-fs", "Test hermetic Windows durable filesystem protocol").dependOn(&windows_durable_run.step);
-    const windows_durable_check = b.step("check-windows-durable-fs", "Compile Windows durable filesystem and owner operations for x64 and ARM64 without execution");
-    inline for (.{ std.Target.Cpu.Arch.x86_64, std.Target.Cpu.Arch.aarch64 }) |arch| {
-        const check = b.addObject(.{
-            .name = "windows-durable-fs-" ++ @tagName(arch),
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("src/windows_durable_fs_checks.zig"),
-                .target = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .windows, .abi = .gnu }),
-                .optimize = optimize,
-                .link_libc = true,
-            }),
-        });
-        windows_durable_check.dependOn(&check.step);
-    }
     const install_platform_check = b.step("check-install-platforms", "Compile installation, recovery, native planning and JVM APIs for Linux/Windows/macOS x64 and ARM64");
     inline for (.{ std.Target.Os.Tag.linux, std.Target.Os.Tag.windows, std.Target.Os.Tag.macos }) |os| {
         inline for (.{ std.Target.Cpu.Arch.x86_64, std.Target.Cpu.Arch.aarch64 }) |arch| {
@@ -391,7 +370,6 @@ pub fn build(b: *std.Build) void {
         server_picker_tests,
         game_selection_tests,
         app_tests,
-        windows_durable_tests,
         instances_manager_tests,
         safe_archive_tests,
         foundation_tests,

@@ -1,7 +1,6 @@
 //! Owned launcher configuration at <launcher root>/.vela/config.json.
 //! This module stores credential references only, never credentials.
 const std = @import("std");
-const windows_fs = @import("windows_durable_fs.zig");
 const builtin = @import("builtin");
 const credentials = @import("credentials.zig");
 pub const appearance = @import("appearance.zig");
@@ -258,7 +257,6 @@ pub const Store = struct {
     state: std.json.Parsed(Document),
     publication_uncertain: bool = false,
     initial_defaults: bool = false,
-    windows_root: ?windows_fs.Root = null,
     writer: ?RootWriter = null,
 
     /// Owns the canonical launcher root, all parsed data, and its exclusive writer.
@@ -267,10 +265,6 @@ pub const Store = struct {
     /// Only a missing config gives defaults; all other load errors propagate.
     pub fn init(a: Allocator, io: std.Io, root: []const u8) !Store {
         if (!validText(root, 4096, false)) return error.InvalidRoot;
-        if (builtin.os.tag == .windows) {
-            var owned: ?windows_fs.Root = windows_fs.openRoot(a, io, root, .ordinary_config) catch |err| return windowsError(err);
-            return initWithOwnedRoot(a, io, &owned);
-        }
         const writer = try RootWriter.acquire(io, root);
         errdefer writer.close(io);
         var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
@@ -292,49 +286,15 @@ pub const Store = struct {
         return .{ .a = a, .io = io, .root = owned_root, .file = file, .state = try parse(a, bytes), .writer = writer };
     }
 
-    /// Consumes the optional capability immediately, including on every error.
-    /// Explicit native-ops fixtures use this same Windows path without POSIX resolution.
-    pub fn initWithOwnedRoot(a: Allocator, io: std.Io, owned: *?windows_fs.Root) !Store {
-        var capability = owned.* orelse return error.InvalidRoot;
-        owned.* = null;
-        errdefer windows_fs.deinit(&capability);
-        if (capability.privacy != .ordinary_config) return error.InvalidRoot;
-        try windows_fs.acquireWriter(&capability);
-        const root = try a.dupe(u8, capability.normalized);
-        errdefer a.free(root);
-        const file = try std.fmt.allocPrint(a, "{s}\\.vela\\config.json", .{root});
-        errdefer a.free(file);
-        var loaded = windows_fs.load(&capability, a, "config.json", max_json) catch |err| return windowsError(err);
-        defer if (loaded) |*bytes| bytes.deinit();
-        return .{ .a = a, .io = io, .root = root, .file = file, .state = if (loaded) |bytes| try parse(a, bytes.bytes) else try initDefaults(a), .windows_root = capability, .publication_uncertain = capability.publication_uncertain, .initial_defaults = loaded == null };
-    }
-
     /// Separate from read-only init. App calls this before any worker or consumer.
     pub fn prepareStorage(self: *Store) !void {
         if (self.publication_uncertain) return error.ConfigPublicationUncertain;
         try self.recheckWriter();
-        if (self.windows_root) |*root| {
-            windows_fs.prepareStorage(root) catch |err| {
-                self.publication_uncertain = true;
-                return windowsError(err);
-            };
-            return;
-        }
-        if (builtin.os.tag == .windows) return error.UnsupportedDurability;
-    }
-
-    fn windowsError(err: anyerror) anyerror {
-        return switch (err) {
-            error.FileTooLarge => error.ConfigTooLarge,
-            error.InvalidLeaf => error.InvalidConfigFile,
-            else => err,
-        };
     }
 
     pub fn deinit(self: *Store) void {
         self.state.deinit();
         if (self.writer) |writer| writer.close(self.io);
-        if (self.windows_root) |*root| windows_fs.deinit(root);
         self.a.free(self.file);
         self.a.free(self.root);
         self.* = undefined;
@@ -376,20 +336,6 @@ pub const Store = struct {
     pub fn reconcile(self: *Store) !void {
         self.publication_uncertain = true;
         try self.recheckWriter();
-        if (self.windows_root) |*root| {
-            root.publication_uncertain = true;
-            var loaded = (windows_fs.load(root, self.a, "config.json", max_json) catch |err| return windowsError(err)) orelse return error.FileNotFound;
-            defer loaded.deinit();
-            const next = try parse(self.a, loaded.bytes);
-            errdefer next.deinit();
-            windows_fs.reconcile(root, "config.json", loaded.bytes, .none) catch |err| return windowsError(err);
-            self.state.deinit();
-            self.state = next;
-            self.publication_uncertain = false;
-            self.initial_defaults = false;
-            return;
-        }
-        if (builtin.os.tag == .windows) return error.UnsupportedDurability;
         const stat = try Dir.cwd().statFile(self.io, self.file, .{});
         if (stat.kind != .file) return error.InvalidConfigFile;
         if (stat.size > max_json) return error.ConfigTooLarge;
@@ -411,22 +357,12 @@ pub const Store = struct {
         if (!self.initial_defaults) return self.reconcile();
         self.publication_uncertain = true;
         try self.recheckWriter();
-        if (self.windows_root) |*root| {
-            var loaded = (windows_fs.load(root, self.a, "config.json", max_json) catch |err| return windowsError(err));
-            if (loaded) |*bytes| {
-                bytes.deinit();
-                return self.reconcile();
-            }
-        } else {
-            if (Dir.cwd().statFile(self.io, self.file, .{})) |_| {
-                return self.reconcile();
-            } else |err| if (err != error.FileNotFound) return err;
-        }
+        if (Dir.cwd().statFile(self.io, self.file, .{})) |_| {
+            return self.reconcile();
+        } else |err| if (err != error.FileNotFound) return err;
         const bytes = try serialize(self.a, self.state.value);
         defer self.a.free(bytes);
-        if (self.windows_root) |*root| {
-            windows_fs.reconcile(root, "config.json", bytes, .none) catch |err| return windowsError(err);
-        } else try self.save(bytes);
+        try self.save(bytes);
         self.publication_uncertain = false;
         self.initial_defaults = false;
     }
@@ -437,11 +373,6 @@ pub const Store = struct {
 
     fn save(self: *Store, bytes: []const u8) !void {
         try self.recheckWriter();
-        if (self.windows_root) |*root| {
-            windows_fs.publish(root, "config.json", bytes, .none) catch |err| return windowsError(err);
-            return;
-        }
-        if (builtin.os.tag == .windows) return error.UnsupportedDurability;
         const base = try Dir.cwd().createDirPathOpen(self.io, self.root, .{ .open_options = .{ .iterate = true } });
         defer base.close(self.io);
         const dir = try base.createDirPathOpen(self.io, ".vela", .{ .open_options = .{ .iterate = true } });
@@ -1120,160 +1051,6 @@ test "CurseForge reference settings default validate clone and roundtrip" {
     try std.testing.expectEqualStrings("0123456789abcdef0123456789abcdef", loaded.snapshot().settings.curseforge_credential_ref.?);
 }
 
-const WindowsConfigFake = @import("auth_cleanup_test.zig").WindowsFake;
-fn windowsConfig(allocator: Allocator, fake: *WindowsConfigFake) !Store {
-    var owned: ?windows_fs.Root = try windows_fs.openRootWithOps(allocator, "C:/owned/launcher", .ordinary_config, fake.nativeOps());
-    return Store.initWithOwnedRoot(allocator, std.testing.io, &owned);
-}
-
-test "Windows config init is read only and preparation creates only storage directory" {
-    const a = std.testing.allocator;
-    var fake: WindowsConfigFake = .{ .directory_exists = false };
-    var store = try windowsConfig(a, &fake);
-    defer store.deinit();
-    try std.testing.expect(!store.snapshot().settings.curseforge_enabled and !fake.directory_exists);
-    try std.testing.expect(fake.ensures == 0 and fake.creates == 0 and fake.moves == 0);
-    try store.prepareStorage();
-    try std.testing.expect(fake.directory_exists and !fake.present and fake.ensures == 1);
-    try std.testing.expect(fake.creates == 0 and fake.moves == 0);
-    var missing: WindowsConfigFake = .{ .base_exists = false };
-    try std.testing.expectError(error.InvalidRoot, windowsConfig(a, &missing));
-    try std.testing.expect(missing.opens == 0 and missing.ensures == 0 and missing.creates == 0);
-    var relative: WindowsConfigFake = .{};
-    try std.testing.expectError(error.InvalidRoot, windows_fs.openRootWithOps(a, "relative", .ordinary_config, relative.nativeOps()));
-    try std.testing.expect(relative.opens == 0 and relative.ensures == 0);
-    var ordinary: WindowsConfigFake = .{ .directory_private = false, .file_private = false };
-    ordinary.seed("{\"schema_version\":1}");
-    var inherited = try windowsConfig(a, &ordinary);
-    defer inherited.deinit();
-    try inherited.prepareStorage();
-    try std.testing.expect(!ordinary.directory_private and !ordinary.file_private and ordinary.creates == 0);
-}
-
-test "Windows config directory uncertainty and inherited poison gate bootstrap writes" {
-    const a = std.testing.allocator;
-    var fake: WindowsConfigFake = .{ .directory_exists = false, .failure = .ensure_after };
-    var store = try windowsConfig(a, &fake);
-    defer store.deinit();
-    try std.testing.expectError(error.CommitUncertain, store.prepareStorage());
-    try std.testing.expect(store.publicationUncertain() and store.windows_root.?.publication_uncertain);
-    try std.testing.expect(fake.directory_exists and !fake.present and fake.creates == 0);
-    try std.testing.expectError(error.ConfigPublicationUncertain, store.update(.{}));
-    try std.testing.expectError(error.ConfigPublicationUncertain, store.prepareStorage());
-    fake.failure = .none;
-    try std.testing.expectError(error.FileNotFound, store.reconcile());
-    try std.testing.expect(store.publicationUncertain() and store.windows_root.?.publication_uncertain);
-    var other: WindowsConfigFake = .{};
-    var owned: ?windows_fs.Root = try windows_fs.openRootWithOps(a, "C:/owned/launcher", .ordinary_config, other.nativeOps());
-    owned.?.publication_uncertain = true;
-    var poisoned = try Store.initWithOwnedRoot(a, std.testing.io, &owned);
-    defer poisoned.deinit();
-    try std.testing.expect(owned == null and poisoned.publicationUncertain());
-    try std.testing.expectError(error.ConfigPublicationUncertain, poisoned.prepareStorage());
-    try std.testing.expect(other.ensures == 0 and other.creates == 0);
-}
-
-test "Windows config save failures preserve snapshot until exact disk reconciliation" {
-    const a = std.testing.allocator;
-    for (0..4) |which| {
-        var fake: WindowsConfigFake = .{};
-        var store = try windowsConfig(a, &fake);
-        defer store.deinit();
-        try store.update(.{});
-        const prior = store.state.arena;
-        if (which == 0) fake.failure = .write;
-        if (which == 1) fake.failure = .move_after;
-        if (which == 2) fake.failure = .final_flush;
-        if (which == 3) fake.cancel_after_move = true;
-        try std.testing.expectError(if (which == 0) error.PersistenceFailure else error.CommitUncertain, store.update(.{ .settings = .{ .curseforge_enabled = true } }));
-        try std.testing.expect(prior == store.state.arena and !store.snapshot().settings.curseforge_enabled);
-        try std.testing.expect(store.publicationUncertain() and !fake.temp_open);
-        try std.testing.expectError(error.ConfigPublicationUncertain, store.update(.{}));
-        fake.failure = .none;
-        fake.cancel_after_move = false;
-        fake.cancelled = false;
-        const disk = try a.dupe(u8, fake.diskBytes());
-        defer a.free(disk);
-        try store.reconcile();
-        try std.testing.expectEqualStrings(disk, fake.diskBytes());
-        try std.testing.expect(!store.publicationUncertain() and !store.windows_root.?.publication_uncertain);
-        try std.testing.expectEqual(which != 0, store.snapshot().settings.curseforge_enabled);
-    }
-}
-
-test "Windows config failed reconciliation retains both barriers and exact authoritative bytes" {
-    const a = std.testing.allocator;
-    for (0..7) |which| {
-        var fake: WindowsConfigFake = .{};
-        var store = try windowsConfig(a, &fake);
-        defer store.deinit();
-        try store.update(.{});
-        const next = try serialize(a, .{ .settings = .{ .curseforge_enabled = true } });
-        defer a.free(next);
-        const disk = try std.fmt.allocPrint(a, "  {s}  ", .{next});
-        defer a.free(disk);
-        fake.seed(disk);
-        const prior = store.state.arena;
-        if (which == 0 or which == 6) {
-            fake.drift_at_load = fake.load_count + (if (which == 0) @as(usize, 2) else 3);
-            fake.drift_bytes = "{\"schema_version\":1}";
-        }
-        if (which == 1) fake.present = false;
-        if (which == 2) fake.seed("{broken");
-        if (which == 3) fake.hardlink = true;
-        if (which == 4) fake.fail_load_at = fake.load_count + 1;
-        if (which == 5) fake.failure = .final_flush;
-        if (store.reconcile()) |_| return error.TestUnexpectedSuccess else |_| {}
-        try std.testing.expect(prior == store.state.arena and !store.snapshot().settings.curseforge_enabled);
-        try std.testing.expect(store.publicationUncertain() and store.windows_root.?.publication_uncertain and !fake.temp_open);
-        try std.testing.expectError(error.ConfigPublicationUncertain, store.update(.{}));
-        fake.drift_at_load = 0;
-        fake.hardlink = false;
-        fake.fail_load_at = 0;
-        fake.failure = .none;
-        fake.seed(disk);
-        try store.reconcile();
-        try std.testing.expect(store.snapshot().settings.curseforge_enabled and !store.publicationUncertain());
-        try std.testing.expectEqualStrings(disk, fake.diskBytes());
-    }
-}
-
-test "Windows config init consumes root on parser security limit load and privacy failures" {
-    const a = std.testing.allocator;
-    for (0..5) |which| {
-        var fake: WindowsConfigFake = .{};
-        fake.seed(if (which == 0) "{broken" else "{\"schema_version\":1}");
-        if (which == 1) fake.hardlink = true;
-        if (which == 2) fake.disk_len = max_json + 1;
-        if (which == 3) fake.fail_load_at = 1;
-        var owned: ?windows_fs.Root = try windows_fs.openRootWithOps(a, "C:/owned/launcher", if (which == 4) .private_journal else .ordinary_config, fake.nativeOps());
-        if (Store.initWithOwnedRoot(a, std.testing.io, &owned)) |value| {
-            var unexpected = value;
-            unexpected.deinit();
-            return error.TestUnexpectedSuccess;
-        } else |err| {
-            if (which == 1) try std.testing.expectEqual(error.InsecureJournal, err);
-            if (which == 2) try std.testing.expectEqual(error.ConfigTooLarge, err);
-            if (which == 3) try std.testing.expectEqual(error.PersistenceFailure, err);
-            if (which == 4) try std.testing.expectEqual(error.InvalidRoot, err);
-        }
-        try std.testing.expect(owned == null and fake.closes == 1 and fake.creates == 0 and fake.ensures == 0);
-    }
-}
-
-fn windowsConfigAllocationScenario(allocator: Allocator) !void {
-    var fake: WindowsConfigFake = .{};
-    defer std.debug.assert(fake.opens == fake.closes and !fake.temp_open);
-    var store = try windowsConfig(allocator, &fake);
-    defer store.deinit();
-    try store.prepareStorage();
-    try store.update(.{ .settings = .{ .curseforge_enabled = true } });
-    try store.reconcile();
-}
-test "Windows config allocation failures release roots snapshots and staging" {
-    try @import("test_allocations").checkAllAllocationFailures(std.testing.allocator, windowsConfigAllocationScenario, .{});
-}
-
 test "root writer excludes aliases and stale credential owners until close" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -1310,22 +1087,6 @@ test "root writer excludes aliases and stale credential owners until close" {
     try second.reconcile();
     try std.testing.expect(second.snapshot().settings.curseforge_credential_ref == null);
     try std.testing.expectEqual(@as(u16, 19), second.snapshot().settings.download_connections);
-}
-
-test "Windows config writer contention consumes capability before loading and releases on failure" {
-    var busy: WindowsConfigFake = .{ .writer_in_use = true };
-    try std.testing.expectError(error.LauncherRootInUse, windowsConfig(std.testing.allocator, &busy));
-    try std.testing.expectEqual(@as(usize, 0), busy.load_count);
-    try std.testing.expectEqual(@as(usize, 1), busy.closes);
-    var bad: WindowsConfigFake = .{};
-    bad.seed("invalid-json");
-    if (windowsConfig(std.testing.allocator, &bad)) |value| {
-        var unexpected = value;
-        unexpected.deinit();
-        return error.ExpectedLoadFailure;
-    } else |_| {}
-    try std.testing.expectEqual(@as(usize, 1), bad.writer_acquires);
-    try std.testing.expect(!bad.writer_owned and bad.closes == 1);
 }
 
 fn testOtherProcessLock(root: []const u8, inherited: ?std.posix.fd_t, blocked: bool) !void {

@@ -8,7 +8,7 @@ const envelope = @import("microsoft_token_envelope.zig");
 const paths = @import("microsoft_token_path.zig");
 const journal = @import("auth_cleanup.zig");
 const fs = @import("content_fs.zig");
-const windows = @import("windows_durable_fs.zig");
+const atomic_store = @import("atomic_store.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Cancel = ?*const std.atomic.Value(bool);
@@ -23,7 +23,17 @@ pub const Stage = struct {
         try checkpoint(io, cancel);
     }
 };
-const Directory = if (builtin.os.tag == .windows) WindowsDirectory else PosixDirectory;
+const OwnedBytes = struct {
+    bytes: []u8,
+    allocation: []u8,
+    allocator: Allocator,
+
+    fn deinit(self: *OwnedBytes) void {
+        std.crypto.secureZero(u8, self.allocation);
+        self.allocator.free(self.allocation);
+        self.* = undefined;
+    }
+};
 
 pub const Store = struct {
     allocator: Allocator,
@@ -151,44 +161,17 @@ const Expected = struct {
     }
 };
 
-const WindowsDirectory = struct {
-    root: windows.Root,
-
-    fn init(store: Store, _: bool) !WindowsDirectory {
-        return .{ .root = try windows.openRoot(store.allocator, store.io, store.root, .private_journal) };
-    }
-    fn deinit(self: *WindowsDirectory) void {
-        windows.deinit(&self.root);
-    }
-    fn load(self: *WindowsDirectory, a: Allocator, name: []const u8) !?windows.OwnedBytes {
-        return windows.load(&self.root, a, name, envelope.max_envelope_bytes);
-    }
-    fn publish(self: *WindowsDirectory, _: Allocator, expected: *Expected, bytes: []const u8) !void {
-        const check: windows.PrecommitCheck = .{ .context = expected, .run = checkBeforeMove };
-        if (expected.previous == null) return windows.publishNew(&self.root, expected.name, bytes, check);
-        try windows.publish(&self.root, expected.name, bytes, check);
-    }
-    fn checkBeforeMove(ctx: ?*anyopaque, root: *windows.Root) anyerror!void {
-        const expected: *Expected = @ptrCast(@alignCast(ctx.?));
-        const self: *WindowsDirectory = @fieldParentPtr("root", root);
-        try expected.check(self, root.allocator);
-    }
-    fn remove(self: *WindowsDirectory, name: []const u8) !void {
-        try windows.removeCiphertext(&self.root, name);
-    }
-};
-
-const PosixDirectory = struct {
+const Directory = struct {
     dir: ?Io.Dir,
     io: Io,
 
-    fn init(store: Store, create: bool) !PosixDirectory {
+    fn init(store: Store, create: bool) !Directory {
         return .{ .dir = try journal.openStorageDir(store.io, store.root, create), .io = store.io };
     }
-    fn deinit(self: *PosixDirectory) void {
+    fn deinit(self: *Directory) void {
         if (self.dir) |dir| dir.close(self.io);
     }
-    fn load(self: *PosixDirectory, a: Allocator, name: []const u8) !?windows.OwnedBytes {
+    fn load(self: *Directory, a: Allocator, name: []const u8) !?OwnedBytes {
         const dir = self.dir orelse return null;
         const file = fs.openRegular(dir, self.io, name) catch |err| switch (err) {
             error.FileNotFound => return null,
@@ -196,7 +179,7 @@ const PosixDirectory = struct {
         };
         defer file.close(self.io);
         const stat = try file.stat(self.io);
-        if (stat.permissions.toMode() & 0o7777 != 0o600) return error.InsecureCiphertext;
+        if (builtin.os.tag != .windows) { if (stat.permissions.toMode() & 0o7777 != 0o600) return error.InsecureCiphertext; }
         if (stat.size > envelope.max_envelope_bytes) return error.FileTooLarge;
         const buffer = try a.alloc(u8, @as(usize, @intCast(stat.size)) + 1);
         errdefer a.free(buffer);
@@ -204,15 +187,13 @@ const PosixDirectory = struct {
         if (n != stat.size) return error.StorageFailure;
         return .{ .bytes = buffer[0..n], .allocation = buffer, .allocator = a };
     }
-    fn publish(self: *PosixDirectory, a: Allocator, expected: *Expected, bytes: []const u8) !void {
+    fn publish(self: *Directory, a: Allocator, expected: *Expected, bytes: []const u8) !void {
         const dir = self.dir orelse return error.StorageFailure;
         try expected.check(self, a);
         var buf: [100]u8 = undefined;
         const temporary = try std.fmt.bufPrint(&buf, ".{s}.pending", .{expected.name});
-        // With one root writer, a previous crash can only leave an unpublished
-        // envelope here. Keep this name derivable from the journal reference.
         try self.unlinkRegular(temporary);
-        const file = try dir.createFile(self.io, temporary, .{ .exclusive = true, .permissions = .fromMode(0o600) });
+        const file = try dir.createFile(self.io, temporary, .{ .exclusive = true, .permissions = atomic_store.privatePermissions(false) });
         self.stageFile(file, bytes) catch |err| {
             try self.unlinkRegular(temporary);
             return err;
@@ -223,20 +204,20 @@ const PosixDirectory = struct {
         };
         try fs.syncDir(dir, self.io);
     }
-    fn stageFile(self: *PosixDirectory, file: Io.File, bytes: []const u8) !void {
+    fn stageFile(self: *Directory, file: Io.File, bytes: []const u8) !void {
         defer file.close(self.io);
-        try file.setPermissions(self.io, .fromMode(0o600));
+        if (builtin.os.tag != .windows) try file.setPermissions(self.io, .fromMode(0o600));
         try file.writeStreamingAll(self.io, bytes);
         try file.sync(self.io);
     }
-    fn commit(self: *PosixDirectory, a: Allocator, expected: *Expected, temporary: []const u8) !void {
+    fn commit(self: *Directory, a: Allocator, expected: *Expected, temporary: []const u8) !void {
         try expected.check(self, a);
         const dir = self.dir.?;
         if (expected.previous == null) {
             dir.renamePreserve(temporary, dir, expected.name, self.io) catch |err| return if (err == error.PathAlreadyExists) error.ReferenceInUse else err;
         } else try dir.rename(temporary, dir, expected.name, self.io);
     }
-    fn unlinkRegular(self: *PosixDirectory, name: []const u8) !void {
+    fn unlinkRegular(self: *Directory, name: []const u8) !void {
         const dir = self.dir orelse return;
         const file = fs.openRegular(dir, self.io, name) catch |err| switch (err) {
             error.FileNotFound => return,
@@ -245,7 +226,7 @@ const PosixDirectory = struct {
         file.close(self.io);
         try dir.deleteFile(self.io, name);
     }
-    fn remove(self: *PosixDirectory, name: []const u8) !void {
+    fn remove(self: *Directory, name: []const u8) !void {
         const dir = self.dir orelse return;
         var buf: [100]u8 = undefined;
         try self.unlinkRegular(try std.fmt.bufPrint(&buf, ".{s}.pending", .{name}));

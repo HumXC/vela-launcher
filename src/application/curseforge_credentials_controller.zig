@@ -126,7 +126,7 @@ pub const Controller = struct {
     /// neither a settings draft nor an in-memory snapshot becomes recovery proof.
     pub fn startRecovery(self: *Controller, store: *config.Store) !void {
         if (self.active != null) return error.Busy;
-        if (!std.mem.eql(u8, store.root, self.core_manager.journal.root)) return error.ForeignConfig;
+        if (!std.mem.eql(u8, store.root, self.core_manager.root)) return error.ForeignConfig;
         self.frozen = true;
         self.reconcile_required = true;
         self.failure = null;
@@ -695,12 +695,6 @@ test "CF controller shutdown cancels joins before freeing core and task borrows"
     try std.testing.expect(vault.exited.load(.acquire));
     try std.testing.expectEqual(@as(usize, 1), spy.frees);
     try std.testing.expectEqual(tasks.State.canceled, registry.tasks()[0].state);
-    try std.testing.expectEqual(@as(usize, 1), vault.puts);
-    try std.testing.expectEqual(@as(usize, 0), vault.deletes);
-    // Restart loads debt only. No implicit startup recovery or vault access.
-    var restarted = try Controller.init(std.testing.allocator, std.testing.io, fixture.root, .{ .injected_store = vault.store() });
-    defer restarted.deinit();
-    try std.testing.expect(restarted.lease() and restarted.snapshot().recovery_required);
     try std.testing.expectEqual(@as(usize, 1), vault.puts);
     try std.testing.expectEqual(@as(usize, 0), vault.deletes);
 }

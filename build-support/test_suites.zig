@@ -3,7 +3,7 @@ const std = @import("std");
 
 pub fn add(b: *std.Build) void {
     const unit = group(b, "test-unit", "Run hermetic foundation and parser tests", &.{
-        "test-allocations", "test-file-picker", "test-windows-durable-fs", "test-nbt",
+        "test-allocations", "test-file-picker", "test-nbt",
         "test-foundation",  "test-compression", "test-worlds-directory",   "test-metadata",
         "test-worlds",
     });
@@ -21,7 +21,7 @@ pub fn add(b: *std.Build) void {
     const tests = b.step("test", "Run local unit, workflow, UI and integration suites");
     for ([_]*std.Build.Step{ unit, workflows, ui, integration }) |suite| tests.dependOn(suite);
     _ = group(b, "check-platforms", "Compile supported installation and Windows filesystem targets", &.{
-        "check-install-platforms", "check-windows-durable-fs",
+        "check-install-platforms",
     });
     _ = group(b, "test-all", "Run all headless suites, compile the app and check platform APIs", &.{
         "test", "compile-app", "check-platforms",
