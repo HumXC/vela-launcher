@@ -94,6 +94,15 @@ test "pack online prepare shows a task then confirms or reports failure and canc
             try std.testing.expectEqual(.confirm, page.ui.route);
             try std.testing.expectEqual(.none, result.task);
             try std.testing.expect(result.ready);
+            const pack_view = @import("ui/pack_view.zig");
+            try pack_view.setText(&page.ui.name, "My pack");
+            page.syncActive(false, services);
+            page.syncActive(true, services);
+            const resumed = try page.presentation(arena.allocator());
+            try std.testing.expectEqual(.confirm, page.ui.route);
+            try std.testing.expectEqualStrings("My pack", pack_view.text(&page.ui.name));
+            try std.testing.expect(resumed.ready);
+            try std.testing.expectEqualStrings(result.pack.?.name, resumed.pack.?.name);
         } else {
             try std.testing.expectEqual(if (scenario == 2) @as(@import("ui/pack_view.zig").Task, .canceled) else .failed, result.task);
             try std.testing.expectEqual(.detail, page.ui.route);

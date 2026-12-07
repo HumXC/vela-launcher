@@ -189,7 +189,7 @@ pub const Ui = struct {
     searched: bool = false,
     job: Job = .idle,
     proposal_current: bool = false,
-    needs_prepare: bool = false,
+    followup: enum { none, prepare, resolve } = .none,
     pending: ?Intent = null,
     confirm_open: bool = false,
     task_state: TaskState = .none,
@@ -247,7 +247,7 @@ pub const Ui = struct {
         if (self.job != .idle) backend.cancelMetadata();
         self.job = .idle;
         self.proposal_current = false;
-        self.needs_prepare = false;
+        self.followup = .none;
         self.pending = null;
         self.failure = null;
     }
@@ -284,7 +284,7 @@ pub const Ui = struct {
     }
     fn prepare(self: *Ui, backend: *content.Manager) !void {
         self.proposal_current = false;
-        self.needs_prepare = false;
+        self.followup = .none;
         const detail = self.frame() orelse return error.NoVersion;
         const version = detail.version() orelse return error.NoVersion;
         self.clearConfirm();
@@ -307,7 +307,7 @@ pub const Ui = struct {
         };
     }
     fn tickFallible(self: *Ui, backend: *content.Manager, allowed: bool) !void {
-        if (self.needs_prepare and allowed and self.job == .idle and !backend.isBusy()) try self.prepare(backend);
+        if (allowed and self.job == .idle and !backend.isBusy()) try self.startFollowup(backend);
         if (self.job == .install or self.job == .recover) {
             if (backend.active) |job| if (job.task) |task| {
                 self.task_details = task.details();
@@ -353,7 +353,7 @@ pub const Ui = struct {
                 const detail = self.frame() orelse return error.NoVersion;
                 detail.versions = try owned([]const providers.Version, detail.arena.allocator(), snapshot.versions);
                 detail.selected = 0;
-                if (detail.versions.len > 0 and allowed) try self.prepare(backend);
+                if (detail.versions.len > 0) self.followup = .prepare;
             },
             .prepare, .resolve => {
                 const detail = self.frame() orelse return error.NoVersion;
@@ -362,7 +362,7 @@ pub const Ui = struct {
                 detail.issues = &.{};
                 detail.candidates = try owned([]const providers.Version, detail.results.allocator(), snapshot.candidates);
                 detail.issues = try owned([]const providers.DependencyIssue, detail.results.allocator(), snapshot.dependency_issues);
-                if (allowed and try detail.prepareChoices()) try self.resolve(backend) else self.proposal_current = true;
+                if (try detail.prepareChoices()) self.followup = .resolve else self.proposal_current = true;
             },
             .install, .recover => {
                 if (snapshot.recovery_required) {
@@ -377,6 +377,16 @@ pub const Ui = struct {
                 }
             },
             .idle => {},
+        }
+        if (allowed) try self.startFollowup(backend);
+    }
+    fn startFollowup(self: *Ui, backend: *content.Manager) !void {
+        const next = self.followup;
+        self.followup = .none;
+        switch (next) {
+            .none => {},
+            .prepare => try self.prepare(backend),
+            .resolve => try self.resolve(backend),
         }
     }
     pub fn finish(self: *Ui, backend: *content.Manager, allowed: bool, active: bool) void {
@@ -411,8 +421,7 @@ pub const Ui = struct {
                 }
                 if (self.frames.pop()) |detail| detail.destroy(self.allocator);
                 self.clearConfirm();
-                self.needs_prepare = self.frame() != null;
-                if (!self.needs_prepare) self.route = .catalog;
+                if (self.frame() != null) self.followup = .prepare else self.route = .catalog;
             } else {
                 self.route = .local;
                 self.clearFrames();
@@ -428,7 +437,7 @@ pub const Ui = struct {
             self.confirm_open = false;
             self.task_state = .none;
             self.task_details = null;
-            self.needs_prepare = false;
+            self.followup = .none;
             self.clearConfirm();
             self.clearFrames();
             self.route = .local;
@@ -439,7 +448,7 @@ pub const Ui = struct {
             self.confirm_open = false;
             self.task_state = .none;
             self.task_details = null;
-            self.needs_prepare = self.route == .detail and self.frame() != null;
+            self.followup = if (self.route == .detail and self.frame() != null) .prepare else .none;
             self.clearConfirm();
             self.failure = null;
             return;

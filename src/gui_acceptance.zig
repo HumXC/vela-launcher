@@ -640,7 +640,7 @@ const Fixture = struct {
             detail.candidates = &.{};
             detail.issues = &.{};
             ui.proposal_current = false;
-            ui.needs_prepare = false;
+            ui.followup = .none;
             return;
         }
         if (f.content.isBusy() or ui.job != .idle or ui.pending != null or f.model.panel != .mods) return;
@@ -1516,7 +1516,7 @@ test "resource GUI detail previews keep optional and loading metadata isolated f
             try std.testing.expect(found and ui.currentProposal(f.content.snapshot()));
         } else {
             try std.testing.expectEqual(@as(usize, 0), detail.candidates.len);
-            try std.testing.expect(!ui.proposal_current and !ui.needs_prepare);
+            try std.testing.expect(!ui.proposal_current and ui.followup == .none);
             try std.testing.expect(!ui.currentProposal(f.content.snapshot()));
         }
     }

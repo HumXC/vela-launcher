@@ -53,10 +53,13 @@ const Fixture = struct {
         self.tmp.cleanup();
     }
     fn drain(self: *Fixture) !void {
+        try self.drainWithControls(true);
+    }
+    fn drainWithControls(self: *Fixture, allowed: bool) !void {
         for (0..6000) |_| {
             self.backend.tick();
-            self.ui.tick(&self.backend, true);
-            if (!self.backend.isBusy() and self.ui.job == .idle) return;
+            self.ui.tick(&self.backend, allowed);
+            if (!self.backend.isBusy() and self.ui.job == .idle and (!allowed or self.ui.followup == .none)) return;
             try std.testing.io.sleep(.fromMilliseconds(1), .awake);
         }
         return error.TestWorkerTimeout;
@@ -77,6 +80,30 @@ const Fixture = struct {
         try self.action(.{ .project = self.ui.catalog[0] });
     }
 };
+
+test "resource versions and dependency choices resume after controls unlock" {
+    var f: Fixture = undefined;
+    try f.initScenario(.{ .multiple_sodium = true });
+    defer f.deinit();
+    try openNavigationCatalog(&f);
+    f.ui.queue(.{ .project = f.ui.catalog[0] });
+    f.ui.finish(&f.backend, true, true);
+
+    try f.drainWithControls(false);
+    try std.testing.expect(f.ui.frame().?.version() != null);
+    try std.testing.expectEqual(.prepare, f.ui.followup);
+    f.ui.tick(&f.backend, true);
+    try std.testing.expectEqual(.prepare, f.ui.job);
+    try f.drainWithControls(false);
+    try std.testing.expectEqual(.resolve, f.ui.followup);
+    try std.testing.expect(!f.ui.currentProposal(f.backend.snapshot()));
+
+    try f.drain();
+    try std.testing.expect(f.ui.currentProposal(f.backend.snapshot()));
+    try std.testing.expect(f.backend.snapshot().proposal.?.ready);
+    try f.action(.confirm);
+    try std.testing.expect(f.ui.confirm_open);
+}
 
 test "resource download preserves root version through dependency navigation then installs with explicit confirmation" {
     var f: Fixture = undefined;

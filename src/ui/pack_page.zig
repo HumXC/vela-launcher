@@ -107,7 +107,8 @@ pub const Page = struct {
             self.lookup = .none;
             self.ui.discardPicker();
             if (!self.pinned()) {
-                self.installer.cancel(services);
+                // The confirmation draft owns its inspected plan until the user backs out.
+                if (self.ui.route != .confirm) self.installer.cancel(services);
                 self.opening = false;
             }
         }

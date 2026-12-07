@@ -218,7 +218,7 @@ test "mods page rebinding after deletion cancels stale page loads and global blo
     try backend.search("stale A", .mod, 0);
     ui.acquisition.job = .search;
     ui.acquisition.route = .catalog;
-    ui.acquisition.needs_prepare = true;
+    ui.acquisition.followup = .prepare;
     doc = .{ .instances = &.{second}, .selected_instance = second.id };
     const snapshot = try boundSnapshot(&model, &doc, &controller, &ui, &backend, true);
     try std.testing.expect(snapshot.failure == null);
@@ -226,7 +226,7 @@ test "mods page rebinding after deletion cancels stale page loads and global blo
     try std.testing.expectEqualStrings(second.id, ui.acquisition.instance.?.id);
     try std.testing.expectEqualStrings(second.id, backend.snapshot().instance.?.id);
     try std.testing.expectEqual(.idle, ui.acquisition.job);
-    try std.testing.expect(!ui.acquisition.needs_prepare);
+    try std.testing.expectEqual(.none, ui.acquisition.followup);
     try std.testing.expectEqual(.local, ui.acquisition.route);
     try std.testing.expect(!backend.active.?.current);
     ui.resource_menu.mode = .pinned;
@@ -244,7 +244,7 @@ test "mods page rebinding after deletion cancels stale page loads and global blo
     try std.testing.expect(configuration.snapshot().settings.resource_list_view);
     // Removing every instance also retires page-owned discovery state.
     ui.acquisition.job = .search;
-    ui.acquisition.needs_prepare = true;
+    ui.acquisition.followup = .resolve;
     doc.instances = &.{};
     const empty = try boundSnapshot(&model, &doc, &controller, &ui, &backend, true);
     try std.testing.expectEqual(error.NoSelectedInstance, empty.failure.?);
