@@ -47,6 +47,7 @@ pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *co
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
     const current = selected(model, doc);
+    if (doc.instances.len == 0) components.emptyState(@src(), "暂无实例");
     for (doc.instances) |instance| {
         if (components.sidebarItem(@src(), instance.id, instance.name, .{
             .subtitle = instance.minecraft_version,
@@ -93,8 +94,44 @@ fn persistListView(store: *config.Store, list: bool) !void {
     try store.update(document);
 }
 
-pub fn draw(model: *const model_module.Model, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool) !void {
+fn drawNoInstanceState(pending: *?model_module.Msg, allow_navigation: bool) void {
+    const container = dvui.box(@src(), .{}, .{
+        .tag = "mods-empty-no-instance",
+        .expand = .both,
+        .padding = .all(0),
+        .margin = .all(0),
+        .background = false,
+    });
+    defer container.deinit();
+    const card = components.bentoPanel(@src(), .{
+        .expand = .none,
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .min_size_content = .{ .w = 320 },
+        .max_size_content = .width(420),
+        .margin = .all(0),
+    });
+    defer card.deinit();
+    components.title(@src(), "尚无实例");
+    _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+    components.text(@src(), "资源管理需要关联到具体实例，请先前往实例管理创建或导入一个实例。", theme.colors.muted);
+    _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
+    if (components.button(@src(), "前往实例管理", .{
+        .primary = true,
+        .enabled = allow_navigation,
+        .placement = .footer,
+        .tag = "mods-empty-open-instances",
+    })) pending.* = .open_instances;
+}
+
+pub fn draw(model: *const model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool) !void {
     ui.list = doc.settings.resource_list_view;
+    if (selected(model, doc) == null) {
+        ui.acquisition.cancelPageLoads(backend);
+        if (!ui.acquisition.locked()) ui.acquisition.reset();
+        drawNoInstanceState(pending, allow_mutations);
+        return;
+    }
     const snapshot = try boundSnapshot(model, doc, controller, ui, backend, allow_mutations);
     ui.acquisition.tick(backend, allow_mutations);
     if (allow_mutations and ui.acquisition.changed) {
@@ -104,6 +141,7 @@ pub fn draw(model: *const model_module.Model, doc: *const config.Document, contr
     if (ui.acquisition.route == .local) presentation.draw(ui, snapshot) else download_view.draw(&ui.acquisition, backend.snapshot(), allow_mutations, if (controller.published) |published| published.entries else &.{});
 }
 pub fn dialogs(model: *const model_module.Model, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool) !void {
+    if (selected(model, doc) == null) return;
     const snapshot = try boundSnapshot(model, doc, controller, ui, backend, allow_mutations);
     if (ui.acquisition.route == .local) presentation.drawDialogs(ui, snapshot) else download_view.drawDialogs(&ui.acquisition, backend.snapshot(), allow_mutations);
 }

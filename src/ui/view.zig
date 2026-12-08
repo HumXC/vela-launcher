@@ -710,7 +710,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         .java => if (!gates.java) java_view.drawPage(java_ui, manager, services.java_download_ui, services.java_download) else components.hint(@src(), "游戏或实例创建任务进行中，Java 配置暂不可更改"),
         .servers => if (!gates.instances) servers_view.draw(services.servers_ui, services.configuration, services.servers) else components.hint(@src(), "实例任务进行中，服务器配置暂不可更改"),
         .mods => if (services.mods) |controller| {
-            if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.draw(model, services.configuration.snapshot(), controller, ui, backend, !gates.content);
+            if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.draw(model, pending, services.configuration.snapshot(), controller, ui, backend, !gates.content);
         },
         .worlds => try worlds_view.drawWithEnabled(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds),
         .logs => try services.logs.draw(launcher),
