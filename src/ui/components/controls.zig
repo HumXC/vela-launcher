@@ -431,6 +431,7 @@ pub fn entryOptions(name: []const u8, options: EntryOptions) dvui.Options {
         .max_size_content = .width(if (options.kind == .number) geometry.content.w else 0),
         .padding = geometry.padding,
         .margin = .{ .h = options.gap_after },
+        .color_fill = if (options.standalone) .{ .color = theme.panelColor(theme.colors.surface) } else null,
     });
 }
 
@@ -545,6 +546,9 @@ pub fn standaloneDropdown(src: std.builtin.SourceLocation, name: []const u8, ent
         .gravity_x = null,
         .gravity_y = null,
         .margin = R.all(0),
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_fill_hover = .{ .color = theme.panelColor(theme.colors.selected_surface) },
+        .color_fill_press = .{ .color = theme.panelColor(theme.colors.pressed_surface) },
     }));
 }
 

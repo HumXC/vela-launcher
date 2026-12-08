@@ -90,7 +90,7 @@ pub fn entryBackdrop(data: *dvui.WidgetData) void {
     if (backdrop_image == null or backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100 or backdrop_settings.background_mode != .image or !data.visible()) return;
     const region = data.backgroundRectScale();
     const corners = data.options.cornersGet();
-    const color = data.options.color(.fill);
+    const color = dvui.ColorOrGradient{ .color = panelColor(colors.surface) };
     var material = surface.Material.start(region, corners) orelse return;
     defer material.finish();
     var settings = backdrop_settings;

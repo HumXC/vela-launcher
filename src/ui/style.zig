@@ -56,7 +56,7 @@ pub const Material = enum { panel, control, selected };
 
 pub fn materialColor(base: dvui.Color, percent: u8, material: Material) dvui.Color {
     const opacity = @as(f32, @floatFromInt(@min(percent, 100))) / 100;
-    const control = opacity * opacity;
+    const control = opacity * (0.4 + 0.6 * opacity);
     const alpha = switch (material) {
         .panel => opacity,
         .selected => (control + opacity) / 2,
@@ -70,7 +70,7 @@ pub fn materialColor(base: dvui.Color, percent: u8, material: Material) dvui.Col
 test "panel opacity keeps foregrounds solid and nested surfaces light" {
     for (appearance.presets) |preset| {
         const full_opacity = Palette.fromSettings(.{ .preset = preset });
-        for ([_]u8{ 60, 80, 100 }) |percent| {
+        for ([_]u8{ 10, 60, 80, 100 }) |percent| {
             const actual = Palette.fromSettings(.{ .preset = preset, .panel_opacity = percent });
             inline for (.{ "background", "foreground", "muted", "accent", "accent_border", "on_accent", "selected_text", "outline", "control_outline", "danger", "warning" }) |name| {
                 try std.testing.expectEqual(@field(full_opacity, name), @field(actual, name));

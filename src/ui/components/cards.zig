@@ -47,6 +47,8 @@ pub const SelectionCardOptions = struct {
     footer_text: ?[]const u8 = null,
     tooltip: ?[]const u8 = null,
     tag: ?[]const u8 = null,
+    /// True when placed inside a panel/sidebar/disclosure surface so it layers cleanly instead of repainting the root wallpaper.
+    nested: bool = false,
 };
 
 /// One selectable button with decorative children. Keep key stable across frames.
@@ -68,15 +70,19 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
         .corners = .all(theme.cardRadius()),
         .border = R.all(theme.sizing.control_border),
         .color_border = .{ .color = dvui.Color.transparent },
-        .color_fill = .{ .color = theme.panelColor(if (options.selected) theme.colors.selected_surface else theme.colors.surface) },
-        .color_fill_hover = .{ .color = theme.panelColor(if (options.enabled) theme.colors.selected_surface else theme.colors.surface) },
-        .color_fill_press = .{ .color = theme.panelColor(if (options.enabled) theme.colors.outline else theme.colors.surface) },
+        .color_fill = .{ .color = if (options.nested) (if (options.selected) theme.colors.selected_surface else theme.colors.sidebar) else theme.panelColor(if (options.selected) theme.colors.selected_surface else theme.colors.surface) },
+        .color_fill_hover = .{ .color = if (options.nested) (if (options.enabled or options.selected) theme.colors.selected_surface else theme.colors.sidebar) else theme.panelColor(if (options.enabled) theme.colors.selected_surface else theme.colors.surface) },
+        .color_fill_press = .{ .color = if (options.nested) (if (options.enabled) theme.colors.pressed_surface else if (options.selected) theme.colors.selected_surface else theme.colors.sidebar) else theme.panelColor(if (options.enabled) theme.colors.outline else theme.colors.surface) },
         .color_text = if (options.enabled) null else .{ .color = theme.colors.muted },
         .tab_index = if (options.enabled) null else 0,
     });
     defer control.deinit();
     buttonEvents(&control, options.enabled);
-    theme.panelFill(control.data(), control.style());
+    if (options.nested) {
+        theme.surface.buttonBackground(&control);
+    } else {
+        theme.panelFill(control.data(), control.style());
+    }
     if (options.visible) |visible| visible.* = control.data().visible();
     if (control.data().accesskit_node()) |node| {
         dvui.AccessKit.nodeSetSelected(node, options.selected);

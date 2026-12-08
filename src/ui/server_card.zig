@@ -52,5 +52,6 @@ pub fn draw(src: std.builtin.SourceLocation, server: config.Server, document: *c
         .status = status,
         .signal = signal,
         .tag = options.tag,
+        .nested = true,
     });
 }

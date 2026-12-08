@@ -55,6 +55,7 @@ pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.D
                     .bounded_text = true,
                     .description = instanceDescription(&instance),
                     .tag = fmt("game-instance-{s}", .{instance.id}),
+                    .nested = true,
                 })) pending.* = .{ .select_instance = instance.id };
             }
             cards.deinit();

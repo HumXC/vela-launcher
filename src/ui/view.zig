@@ -610,7 +610,7 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
             return;
         }
     }
-    if (components.selectionCard(@src(), "choose-game", configuredGameName(model, document), .{ .width = width, .tag = "sidebar-game-target" })) pending.* = game_action;
+    if (components.selectionCard(@src(), "choose-game", configuredGameName(model, document), .{ .width = width, .tag = "sidebar-game-target", .nested = true })) pending.* = game_action;
 }
 
 fn selectedAccount(document: *const config.Document) ?config.Account {

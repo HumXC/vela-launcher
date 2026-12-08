@@ -444,7 +444,7 @@ fn drawDetails(ui: *Ui) void {
         ui.draft.corner_radius = ([_]u8{ 0, 8, 12, 20 })[next];
         ui.edited();
     }
-    percentage(@src(), ui, "面板不透明度", &ui.draft.panel_opacity, 60);
+    percentage(@src(), ui, "面板不透明度", &ui.draft.panel_opacity, 10);
     components.fieldLabel(@src(), "面板模糊");
     const strength: usize = switch (ui.draft.panel_blur) {
         4 => 1,

@@ -78,7 +78,7 @@ pub fn validate(settings: Settings) !void {
     if (settings.panel_blur != 0 and settings.panel_blur != 4 and settings.panel_blur != 8 and settings.panel_blur != 16) return error.InvalidPanelBlur;
     if (settings.image_dimming > 100) return error.InvalidBackgroundDimming;
     if (settings.corner_radius != 0 and settings.corner_radius != 8 and settings.corner_radius != 12 and settings.corner_radius != 20) return error.InvalidCornerRadius;
-    if (settings.panel_opacity < 60 or settings.panel_opacity > 100) return error.InvalidPanelOpacity;
+    if (settings.panel_opacity < 10 or settings.panel_opacity > 100) return error.InvalidPanelOpacity;
     if (settings.image_path) |path| {
         if (path.len == 0 or path.len > 32768 or !std.unicode.utf8ValidateSlice(path) or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidBackgroundPath;
     }
@@ -95,6 +95,8 @@ test "appearance accepts RGB only and validates rendering limits" {
     try std.testing.expectError(error.InvalidBackgroundColor, parseHex("#12_345"));
     try std.testing.expectError(error.InvalidBackgroundColor, validate(.{ .background_color = 0xFF000000 }));
     try std.testing.expectError(error.InvalidBackgroundBlur, validate(.{ .image_blur = 255 }));
+    try validate(.{ .panel_opacity = 10 });
+    try std.testing.expectError(error.InvalidPanelOpacity, validate(.{ .panel_opacity = 9 }));
     try std.testing.expectError(error.InvalidPanelOpacity, validate(.{ .panel_opacity = 0 }));
     try std.testing.expectError(error.InvalidCornerRadius, validate(.{ .corner_radius = 255 }));
 }

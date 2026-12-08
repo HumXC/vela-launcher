@@ -304,6 +304,7 @@ fn drawSearch(ui: *Ui) void {
         .min_size_content = .height(@max(0, height - 2 * (inset_y + 1))),
         .padding = .{ .x = 16, .w = 16, .y = inset_y, .h = inset_y },
         .margin = .{ .h = style.spacing.row_gap },
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
     }));
     defer input.deinit();
     input.processEvents();
