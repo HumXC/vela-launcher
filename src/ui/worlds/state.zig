@@ -152,6 +152,8 @@ pub const Ui = struct {
     sync_initialized: bool = false,
     page_active: bool = false,
     entry_refresh_pending: bool = false,
+    was_running: bool = false,
+    return_refresh_after_ns: ?i128 = null,
     directory_open: ?OwnedDirectoryOpen = null,
 
     pub fn init(a: A) !Ui {
@@ -161,7 +163,10 @@ pub const Ui = struct {
     /// Record the visible route every frame, even when service dispatch is gated.
     pub fn setPageActive(self: *Ui, active: bool) void {
         if (active and !self.page_active) self.entry_refresh_pending = true;
-        if (!active) self.entry_refresh_pending = false;
+        if (!active) {
+            self.entry_refresh_pending = false;
+            self.return_refresh_after_ns = null;
+        }
         self.page_active = active;
     }
 
@@ -282,7 +287,9 @@ pub fn failureText(err: anyerror) []const u8 {
         error.InstanceRunning => "实例正在运行，请结束游戏后再修改存档。",
         error.InstanceBusy, error.Busy => "实例有其他操作进行中，请稍后重试。",
         error.SelectionChanged => "实例或存档已切换，请重新选择。",
-        else => fmt("操作失败：{s}", .{@errorName(err)}),
+        error.InstanceNotFound => "目标实例不存在，请重新选择。",
+        error.TargetRequired => "请先选择目标实例。",
+        else => @import("../error_text.zig").common(err) orelse fmt("操作失败：{s}", .{@errorName(err)}),
     };
 }
 
@@ -404,7 +411,11 @@ pub fn finish(ui: *Ui, store: *config.Store, manager: *worlds_manager.Manager) v
         return;
     };
     if (sync == .deferred) return;
-    const has_selected_instance = selectedInstance(store.snapshot()) != null;
+    const selected_inst = selectedInstance(store.snapshot());
+    const has_selected_instance = selected_inst != null;
+    const running_now = if (selected_inst) |inst| manager.isRunning(inst.id) else false;
+    if (ui.was_running and !running_now) ui.entry_refresh_pending = true;
+    ui.was_running = running_now;
     // A matching pending/active read already fulfills this entry. Never replace
     // it on another render or reentry; mutations keep the entry pending instead.
     if (ui.entry_refresh_pending and !mutationPending(manager)) {
@@ -447,6 +458,7 @@ pub fn finish(ui: *Ui, store: *config.Store, manager: *worlds_manager.Manager) v
             ui.failure = err;
             return;
         };
+        ui.return_refresh_after_ns = dvui.frameTimeNS() + std.time.ns_per_s;
         ui.failure = null;
     }
 }

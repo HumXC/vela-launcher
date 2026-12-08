@@ -49,6 +49,8 @@ pub const SelectionCardOptions = struct {
     tag: ?[]const u8 = null,
     /// True when placed inside a panel/sidebar/disclosure surface so it layers cleanly instead of repainting the root wallpaper.
     nested: bool = false,
+    /// Show the trailing circular selection checkmark when selected.
+    show_check: bool = true,
 };
 
 /// One selectable button with decorative children. Keep key stable across frames.
@@ -109,7 +111,7 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
             defer contents.deinit();
             if (options.avatar_text != null or options.avatar_source != null) {
                 // Reserve both fixed edges before laying out the expanding text block.
-                selectionCardCheck(options, true);
+                if (options.show_check) selectionCardCheck(options, true);
                 {
                     const avatar = dvui.box(@src(), .{}, .{
                         .min_size_content = dvui.Size.all(options.avatar_size),
@@ -160,7 +162,7 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
                 });
                 defer details.deinit();
                 const font = theme.headingFont();
-                const title_width = @max(0, content_width - options.avatar_size - 40);
+                const title_width = @max(0, content_width - options.avatar_size - (if (options.show_check) @as(f32, 40) else theme.spacing.card_gap));
                 const title_text = if (options.bounded_text) ellipsize(name, font, title_width) else avatarCardTitle(name, font, title_width);
                 controlText(@src(), title_text, control.style().override(.{ .font = font }));
                 selectionCardDetails(&control, options);
@@ -176,9 +178,9 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
                     });
                     defer heading.deinit();
                     // Reserve the right edge before laying out the expanding title.
-                    selectionCardCheck(options, false);
+                    if (options.show_check) selectionCardCheck(options, false);
                     const font = theme.headingFont();
-                    const title_width = @max(0, heading.data().contentRect().w - theme.sizing.selection_diameter - theme.sizing.row_gap);
+                    const title_width = @max(0, heading.data().contentRect().w - (if (options.show_check) theme.sizing.selection_diameter + theme.sizing.row_gap else @as(f32, 0)));
                     const title_text = if (options.bounded_text) ellipsize(name, font, title_width) else cardTitle(name, font, title_width);
                     controlText(@src(), title_text, control.style().override(.{ .font = font }));
                 }

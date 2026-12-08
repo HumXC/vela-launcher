@@ -357,6 +357,7 @@ pub fn tabButton(src: std.builtin.SourceLocation, name: []const u8, options: Tab
 pub const IconOptions = struct {
     enabled: bool = true,
     selected: bool = false,
+    destructive: bool = false,
     standalone: bool = false,
     tag: ?[]const u8 = null,
     /// Explicit outer size for compact task actions; a supplied rect takes precedence.
@@ -394,7 +395,8 @@ pub fn iconButton(src: std.builtin.SourceLocation, name: []const u8, asset: []co
         .padding = padding,
         .margin = if (options.rect != null) R.all(0) else .{ .w = theme.sizing.sidebar_action_gap },
         .corners = .all(theme.controlRadius()),
-        .color_text = if (!options.enabled) .{ .color = theme.colors.muted } else if (options.selected) .{ .color = theme.colors.accent } else null,
+        .color_border = if (options.destructive) .{ .color = style.colors.danger } else null,
+        .color_text = if (!options.enabled) .{ .color = theme.colors.muted } else if (options.destructive) .{ .color = style.colors.danger } else if (options.selected) .{ .color = theme.colors.accent } else null,
         .tab_index = if (options.enabled) null else 0,
     }));
     buttonState(&control, options.enabled, options.standalone);

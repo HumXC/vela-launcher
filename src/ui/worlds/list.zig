@@ -104,7 +104,6 @@ fn drawHeader(ui: *Ui, doc: *const config.Document, snapshot: worlds_manager.Sna
         }
         heading.deinit();
     }
-    if (components.button(@src(), "刷新", .{ .standalone = true, .icon = dvui.entypo.cw, .tag = "world-refresh", .placement = .footer, .enabled = enabled and !snapshot.worker_active and snapshot.instance != null and !ui.select_queued and ui.draft == null })) ui.refresh_queued = true;
     actions.deinit();
     if (snapshot.worker_active) {
         const task = components.toolbar(@src());
@@ -152,7 +151,7 @@ fn drawWorldActions(ui: *Ui, doc: *const config.Document, source: config.Instanc
     if (rename_clicked) ui.openWorld(.rename_display, source, world) catch |err| {
         ui.failure = err;
     };
-    const folder_clicked = if (compact) components.iconButton(@src(), "修改文件夹名称", dvui.entypo.folder, .{ .standalone = true, .tag = "world-rename-folder", .enabled = enabled, .size = action_size }) else components.button(@src(), "修改文件夹", .{ .standalone = true, .tag = "world-rename-folder", .enabled = enabled });
+    const folder_clicked = if (compact) components.iconButton(@src(), "修改文件夹名称", dvui.entypo.documents, .{ .standalone = true, .tag = "world-rename-folder", .enabled = enabled, .size = action_size }) else components.button(@src(), "修改文件夹", .{ .standalone = true, .tag = "world-rename-folder", .enabled = enabled });
     if (folder_clicked) ui.openWorld(.rename_folder, source, world) catch |err| {
         ui.failure = err;
     };
@@ -160,12 +159,24 @@ fn drawWorldActions(ui: *Ui, doc: *const config.Document, source: config.Instanc
     if (open_clicked) ui.queueDirectoryOpen(source, world.folder) catch |err| {
         ui.failure = err;
     };
-    if (components.button(@src(), "删除", .{ .standalone = true, .tag = "world-delete", .destructive = true, .enabled = enabled, .min_width = if (compact) 0 else theme.sizing.button_min_width })) ui.openWorld(.delete, source, world) catch |err| {
+    const delete_clicked = if (compact) components.iconButton(@src(), "删除", dvui.entypo.trash, .{ .standalone = true, .destructive = true, .tag = "world-delete", .enabled = enabled, .size = action_size }) else components.button(@src(), "删除", .{ .standalone = true, .tag = "world-delete", .destructive = true, .enabled = enabled });
+    if (delete_clicked) ui.openWorld(.delete, source, world) catch |err| {
         ui.failure = err;
     };
 }
 pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_manager.Manager, controls_enabled: bool) !void {
     const snapshot = manager.snapshot();
+    if (ui.return_refresh_after_ns) |after_ns| {
+        if (dvui.frameTimeNS() >= after_ns and !snapshot.worker_active and ui.draft == null) {
+            for (dvui.events()) |event| {
+                if (event.evt == .mouse and (event.evt.mouse.action == .press or event.evt.mouse.action == .focus)) {
+                    ui.return_refresh_after_ns = null;
+                    ui.entry_refresh_pending = true;
+                    break;
+                }
+            }
+        }
+    }
     const root = dvui.box(@src(), .{}, .{ .tag = "worlds-page", .expand = .both, .padding = R.all(0), .margin = R.all(0), .background = false });
     defer root.deinit();
     drawHeader(ui, doc, snapshot, controls_enabled);
@@ -240,6 +251,7 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
                 .status = worldStatus(world),
                 .status_color = if (world.access == .in_use) theme.colors.accent else theme.colors.warning,
                 .tag = fmt("world-card-{s}", .{world.folder}),
+                .show_check = false,
             })) {
                 ui.selectWorld(world.folder) catch |err| {
                     ui.failure = err;
@@ -279,7 +291,7 @@ fn drawBackups(ui: *Ui, source: config.Instance, backups: []const worlds.Backup,
             .color_border = .{ .color = theme.colors.outline },
             .corners = .all(theme.cardRadius()),
             .background = true,
-            .color_fill = .{ .color = theme.colors.surface },
+            .color_fill = .{ .color = theme.colors.sidebar },
         });
         {
             const info = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .w = if (compact) theme.spacing.row_gap else theme.spacing.card_gap }, .background = false });
