@@ -263,13 +263,13 @@ const AppState = struct {
     fn checkOwnedJavaDeletion(raw: ?*anyopaque) !void {
         const self = fromContext(raw);
         const phase = self.launcher.snapshot().phase;
-        if (phase == .preparing or phase == .running or self.instance_manager.isBusy() or self.ordinary_creation.ownership().merge(self.packs.installer.ownership()).pinned) return error.JavaInUse;
+        if (phase == .preparing or phase == .running or self.instance_manager.isBusy() or self.ordinary_creation.ownership().pinned) return error.JavaInUse;
     }
 
     fn reserveLaunch(raw: ?*anyopaque, instance_name: []const u8) !void {
         const self = fromContext(raw);
         try checkJavaForCreation(raw);
-        if (self.ordinary_creation.ownership().merge(self.packs.installer.ownership()).pinned) return error.InstanceBusy;
+        if (self.ordinary_creation.ownership().pinned) return error.InstanceBusy;
         self.leases.tick();
         const instance = instance_paths.findByName(self.configuration.snapshot(), instance_name) orelse return error.InstanceNotConfigured;
         try self.leases.reserveLaunch(instance.id);
@@ -400,7 +400,7 @@ const AppState = struct {
         self.mods_ui.acquisition.picker = &self.picker;
         self.ordinary_creation = try instance_creation_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .task_registry = &self.tasks });
         errdefer self.ordinary_creation.deinit(self.creationServices());
-        self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.tasks, &self.download_budget);
+        self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.ordinary_creation, &self.download_budget);
         errdefer self.packs.deinit(self.creationServices());
         self.packs.ui.picker_service = &self.picker;
         try self.window.init(win);
@@ -509,12 +509,12 @@ const AppState = struct {
         }
         try self.download_budget.setLimit(self.configuration.snapshot().settings.download_connections);
         try self.library.setDownloadConnections(self.configuration.snapshot().settings.download_connections);
-        if (!self.ordinary_creation.ownership().merge(self.packs.installer.ownership()).pinned) {
+        if (!self.ordinary_creation.ownership().pinned) {
             try self.java_download.setDownloadConnections(self.configuration.snapshot().settings.download_connections);
             self.instance_manager.setDownloadConnections(self.configuration.snapshot().settings.download_connections);
             try self.content.setDownloadConnections(self.configuration.snapshot().settings.download_connections);
         }
-        if (!self.ordinary_creation.ownership().merge(self.packs.installer.ownership()).pinned and !self.content.isBusy() and !self.content.snapshot().recovery_required) {
+        if (!self.ordinary_creation.ownership().pinned and !self.content.isBusy() and !self.content.snapshot().recovery_required) {
             const settings = self.configuration.snapshot().settings;
             var cf_policy: content_manager.CurseForgePolicy = .{
                 .enabled = settings.curseforge_enabled and self.cf_credentials != null and !self.cfCredentialsLease(),

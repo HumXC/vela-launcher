@@ -31,7 +31,7 @@ pub const Runtime = struct {
     pub fn tick(self: Runtime, allow_mutations: bool) void {
         // Capture ownership before advancing either coordinator. Creation retains
         // its workers through cancellation and terminal presentation until joined.
-        const owners = self.ordinary_creation.ownership().merge(self.pack_creation.ownership());
+        const owners = self.ordinary_creation.ownership();
         self.library.tick();
         self.pack_catalog.tick();
         _ = owners.tickJava(self.java);
@@ -42,7 +42,7 @@ pub const Runtime = struct {
         self.worlds.tick();
         self.accounts.tick(self.store);
         _ = owners.tickInstances(self.instances, self.store, allow_mutations);
-        self.ordinary_creation.tickOrdinary(self.creationServices(), allow_mutations);
+        if (!self.pack_creation.isCreating()) self.ordinary_creation.tickOrdinary(self.creationServices(), allow_mutations);
         self.pack_creation.tickWithMutations(self.creationServices(), allow_mutations);
         self.content.tick();
         self.mods.tick(self.content);
@@ -52,11 +52,10 @@ pub const Runtime = struct {
 
     pub fn shutdownSummary(self: Runtime) @import("../core/shutdown.zig").Summary {
         var result: @import("../core/shutdown.zig").Summary = .{};
-        const ordinary = self.ordinary_creation.ownership();
-        const pack = self.pack_creation.ownership();
-        const owners = ordinary.merge(pack);
-        if (pack.pinned) result.add(.pack_install);
-        if (ordinary.pinned or (!pack.instances_publication and self.instances.isBusy() and self.instances.snapshot().operation == .creating)) result.add(.instance_install);
+        const owners = self.ordinary_creation.ownership();
+        const pack_creating = self.pack_creation.isCreating();
+        if (pack_creating) result.add(.pack_install);
+        if ((owners.pinned and !pack_creating) or (!owners.instances_publication and self.instances.isBusy() and self.instances.snapshot().operation == .creating)) result.add(.instance_install);
         if (self.java_download.isBusy() and !owners.java_download) result.add(.java_install);
         if (self.content.shutdownOperation()) |operation| result.add(operation);
         if (self.worlds.shutdownOperation()) |operation| result.add(operation);
@@ -87,7 +86,7 @@ pub const Runtime = struct {
 
     /// Workers are advanced by tick(false); pending short mutations still publish.
     pub fn finishShutdown(self: Runtime) void {
-        const owners = self.ordinary_creation.ownership().merge(self.pack_creation.ownership());
+        const owners = self.ordinary_creation.ownership();
         if (!owners.instances_publication) self.instances.finishShutdown(self.store);
         self.accounts.finishShutdown(self.store);
     }
@@ -117,8 +116,7 @@ pub const Runtime = struct {
         if (self.proxy_settings) |controller| if (controller.isBusy()) {
             count += 1;
         };
-        if (self.ordinary_creation.ownership().pinned) count += 1;
-        if (self.pack_creation.isBusy() or self.pack_creation.ownership().pinned) count += 1;
+        if (self.ordinary_creation.ownership().pinned or self.pack_creation.isBusy()) count += 1;
         return count;
     }
 };

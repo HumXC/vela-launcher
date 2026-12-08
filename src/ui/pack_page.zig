@@ -10,7 +10,7 @@ const paths_mod = @import("../core/instances.zig");
 const providers = @import("../core/content_providers.zig");
 const content = @import("../core/content_install.zig");
 const manifest = @import("../core/content_manifest.zig");
-const tasks = @import("../core/tasks.zig");
+const creation = @import("../application/instance_creation_controller.zig");
 const model = @import("model.zig");
 const A = std.mem.Allocator;
 pub const Page = struct {
@@ -31,10 +31,10 @@ pub const Page = struct {
     pending_offset: u32 = 0,
     download_connections: u16 = 8,
     download_budget: *@import("../core/downloader.zig").Budget,
-    pub fn init(a: A, io: std.Io, paths: *const paths_mod.Paths, registry: *tasks.Registry, download_budget: *@import("../core/downloader.zig").Budget) !Page {
+    pub fn init(a: A, io: std.Io, paths: *const paths_mod.Paths, coordinator: *creation.Controller, download_budget: *@import("../core/downloader.zig").Budget) !Page {
         var browser = try catalog.Controller.init(a, io, .{ .transport_options = .{ .allow_curseforge = true, .download_budget = download_budget, .cache_root = paths.cache } });
         errdefer browser.deinit();
-        const installer = try install.Controller.init(a, io, paths, .{ .creation_options = .{ .task_registry = registry }, .backend_options = .{ .transport_options = .{ .download_budget = download_budget, .cache_root = paths.cache } } });
+        const installer = try install.Controller.init(a, io, paths, coordinator, .{ .backend_options = .{ .transport_options = .{ .download_budget = download_budget, .cache_root = paths.cache } } });
         var ui = view.Ui.init(a);
         ui.icon_cache = @import("resource_icons.zig").Manager.init(a, io);
         return .{ .allocator = a, .io = io, .ui = ui, .browser = browser, .installer = installer, .download_budget = download_budget };
@@ -74,7 +74,7 @@ pub const Page = struct {
         // Official CDN documented at https://blog.curseforge.com/introducing-api-key-authentication-for-curseforge-file-downloads/
         options.backend_options.transport_options.approved_download_hosts = &.{ "cdn.modrinth.com", "edge.forgecdn.net" };
         options.backend_options.source_policy = self.policy;
-        const next = try install.Controller.init(self.allocator, self.io, &self.installer.core.paths, options);
+        const next = try install.Controller.init(self.allocator, self.io, &self.installer.core.paths, self.installer.core.creation, options);
         self.installer.deinit(services);
         self.installer = next;
         self.inspection_policy = self.policy;

@@ -2,6 +2,7 @@ const std = @import("std");
 const fixtures = @import("pack_install_fixture.zig");
 const page_mod = @import("ui/pack_page.zig");
 const install = @import("application/pack_install_controller.zig");
+const creation = @import("application/instance_creation_controller.zig");
 const config = @import("core/config.zig");
 const http = @import("core/http_transport.zig");
 const a = std.testing.allocator;
@@ -44,7 +45,9 @@ test "pack online prepare shows a task then confirms or reports failure and canc
         defer registry.deinit();
         var budget = try @import("core/downloader.zig").Budget.init(io, 8);
         defer budget.deinit();
-        var page = try page_mod.Page.init(a, io, &fixture.paths, &registry, &budget);
+        var coordinator = try creation.Controller.init(a, io, fixture.paths.root, .{ .task_registry = &registry });
+        defer coordinator.deinit(services);
+        var page = try page_mod.Page.init(a, io, &fixture.paths, &coordinator, &budget);
         defer page.deinit(services);
         try std.testing.expectEqualStrings(fixture.paths.cache, page.installer.core.options.backend_options.transport_options.cache_root.?);
         // Always release the fixture before Page joins its worker, including on assertion failure.
@@ -151,7 +154,9 @@ test "local pack inspection shows failure and cancellation in the task modal and
     defer registry.deinit();
     var budget = try @import("core/downloader.zig").Budget.init(io, 8);
     defer budget.deinit();
-    var page = try page_mod.Page.init(a, io, &fixture.paths, &registry, &budget);
+    var coordinator = try creation.Controller.init(a, io, fixture.paths.root, .{ .task_registry = &registry });
+    defer coordinator.deinit(services);
+    var page = try page_mod.Page.init(a, io, &fixture.paths, &coordinator, &budget);
     defer page.deinit(services);
     page.ui.active = true;
     page.ui.route = .local;

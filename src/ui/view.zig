@@ -198,9 +198,8 @@ const R = dvui.Rect;
 
 fn serviceGates(services: Services) @import("../application/creation_runtime.zig").Gates {
     const Ownership = @import("../application/creation_runtime.zig").Ownership;
-    const ordinary: Ownership = if (services.ordinary_creation) |controller| controller.ownership() else .{};
-    const pack: Ownership = if (services.packs) |page| page.installer.ownership() else .{};
-    return ordinary.merge(pack).gates(services.allow_mutations);
+    const owners: Ownership = if (services.ordinary_creation) |controller| controller.ownership() else if (services.packs) |page| page.installer.ownership() else .{};
+    return owners.gates(services.allow_mutations);
 }
 
 fn gatedTaskActionAllowed(action: ?instances_view.Action, allow_mutations: bool) bool {

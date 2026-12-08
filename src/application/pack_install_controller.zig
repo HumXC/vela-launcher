@@ -21,7 +21,6 @@ pub const Services = creation.Services;
 pub const Source = backend.Source;
 pub const OptionalChoice = backend.OptionalChoice;
 pub const Options = struct {
-    creation_options: creation.Options = .{},
     backend_options: backend.Options = .{},
 };
 pub const Phase = enum { idle, inspecting, ready, creating, complete, failed, canceled };
@@ -70,7 +69,7 @@ const Core = struct {
     options_arena: std.heap.ArenaAllocator,
     options: Options,
     choices_arena: std.heap.ArenaAllocator,
-    creation: creation.Controller,
+    creation: *creation.Controller,
     // Core is heap-stable and is destroyed only after both workers join.
     telemetry: tasks.Task = .{ .id = 0, .title = "Pack files", .kind = .modpack_install },
     worker: SingleWorker(InspectionJob),
@@ -94,7 +93,7 @@ const Core = struct {
 pub const Controller = struct {
     core: *Core,
 
-    pub fn init(a: A, io: Io, paths: *const paths_mod.Paths, options: Options) !Controller {
+    pub fn init(a: A, io: Io, paths: *const paths_mod.Paths, coordinator: *creation.Controller, options: Options) !Controller {
         const core = try a.create(Core);
         errdefer a.destroy(core);
         var owned_paths = try paths_mod.Paths.init(a, io, paths.root);
@@ -102,8 +101,6 @@ pub const Controller = struct {
         var arena: std.heap.ArenaAllocator = .init(a);
         errdefer arena.deinit();
         const owned_options = try backend.clone(Options, arena.allocator(), options);
-        var coordinator = try creation.Controller.init(a, io, paths.root, owned_options.creation_options);
-        errdefer coordinator.deinit(undefined);
         core.* = .{
             .a = a,
             .io = io,
@@ -115,6 +112,10 @@ pub const Controller = struct {
             .worker = SingleWorker(InspectionJob).init(a),
         };
         return .{ .core = core };
+    }
+
+    pub fn isCreating(self: *const Controller) bool {
+        return self.core.started and self.core.phase == .creating;
     }
 
     pub fn isBusy(self: *const Controller) bool {
@@ -348,7 +349,7 @@ pub const Controller = struct {
 
     pub fn deinit(self: *Controller, services: Services) void {
         const core = self.core;
-        core.creation.deinit(services);
+        if (core.started) core.creation.cancel(services);
         core.worker.deinit();
         core.clearInspection();
         core.choices_arena.deinit();

@@ -11,15 +11,6 @@ pub const Ownership = struct {
     java_download: bool = false,
     instances_publication: bool = false,
 
-    pub fn merge(self: Ownership, other: Ownership) Ownership {
-        return .{
-            .pinned = self.pinned or other.pinned,
-            .java_discovery = self.java_discovery or other.java_discovery,
-            .java_download = self.java_download or other.java_download,
-            .instances_publication = self.instances_publication or other.instances_publication,
-        };
-    }
-
     pub fn gates(self: Ownership, allow_mutations: bool) Gates {
         const blocked = self.pinned or !allow_mutations;
         return .{
@@ -89,13 +80,7 @@ test "creation ownership keeps draining work owned even when presentation is ter
     try std.testing.expectEqual(@as(usize, 1), instances.publications);
 }
 
-test "creation admission combines owners and shutdown without stopping generic cleanup" {
-    const ordinary: Ownership = .{ .pinned = true, .java_discovery = true };
-    const pack: Ownership = .{ .java_download = true, .instances_publication = true };
-    const joined = ordinary.merge(pack);
-    try std.testing.expect(joined.java_discovery and joined.java_download and joined.instances_publication);
-    const gates = joined.gates(true);
-    try std.testing.expect(gates.java and gates.instances and gates.content and gates.worlds);
+test "creation shutdown gates all services while idle" {
     const idle: Ownership = .{};
     const shutdown = idle.gates(false);
     try std.testing.expect(shutdown.java and shutdown.instances and shutdown.content and shutdown.worlds);
