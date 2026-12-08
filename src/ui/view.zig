@@ -549,7 +549,7 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
 fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, avatars: ?*avatar_manager.Manager) void {
     const account = selectedAccount(document);
     const name = if (account) |value| value.name else model.labels.choosePlayer;
-    const kind = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else "离线账户") else "未选择账号";
+    const kind: ?[]const u8 = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else "离线账户") else null;
     const side = components.sidebarPanel(@src());
     defer side.deinit();
     if (model.panel == .players or model.panel == .versions) {
@@ -564,7 +564,7 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
     {
         const name_font = theme.headingFont();
         const kind_font = theme.captionFont();
-        const text_height = name_font.textSize(name).h + theme.style.cards.sidebar_account_text_gap + kind_font.textSize(kind).h;
+        const text_height = name_font.textSize(name).h + if (kind) |label| theme.style.cards.sidebar_account_text_gap + kind_font.textSize(label).h else @as(f32, 0);
         const row_height = @max(theme.style.cards.sidebar_account_height - 2 * theme.style.cards.sidebar_account_padding_y, text_height);
         var player: dvui.ButtonWidget = undefined;
         player.init(@src(), .{ .draw_focus = false }, .{ .tag = "sidebar-player", .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .width(0), .padding = .{ .x = theme.style.cards.sidebar_account_padding_x - 1, .w = theme.style.cards.sidebar_account_padding_x - 1, .y = theme.style.cards.sidebar_account_padding_y - 1, .h = theme.style.cards.sidebar_account_padding_y - 1 }, .margin = R.all(0), .border = R.all(1), .corners = .all(theme.cardRadius()), .color_fill = .{ .color = theme.colors.sidebar }, .color_border = .{ .color = dvui.Color.transparent }, .label = .{ .text = model.labels.choosePlayer } });
@@ -580,11 +580,13 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
                 drawAccountAvatar(account, avatars);
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.style.cards.sidebar_account_gap) });
-            const details = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = text_height }, .padding = R.all(0), .margin = R.all(0) });
+            const details = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = text_height }, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0) });
             defer details.deinit();
-            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true }, .{ .font = name_font, .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0) });
-            gap(@src(), theme.spacing.detail_gap);
-            components.hint(@src(), kind);
+            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_y = 0.5 }, .{ .font = name_font, .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0) });
+            if (kind) |label| {
+                gap(@src(), theme.spacing.detail_gap);
+                components.hint(@src(), label);
+            }
         }
         theme.drawCardOutline(player.data(), player.focused());
         if (player.clicked()) pending.* = if (model.panel == .players) .back else .open_players;
@@ -628,8 +630,36 @@ fn drawAccountAvatar(account: ?config.Account, avatars: ?*avatar_manager.Manager
             avatar_image.draw(@src(), &face);
             return;
         } else |_| {}
+        const badge = dvui.box(@src(), .{}, .{
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(theme.controlRadius()),
+            .background = true,
+            .color_fill = .{ .color = theme.colors.accent },
+            .role = .none,
+        });
+        defer badge.deinit();
+        dvui.labelNoFmt(@src(), accountInitial(account), .{ .align_x = 0.5, .align_y = 0.5 }, .{ .gravity_x = 0.5, .gravity_y = 0.5, .font = theme.fontSized(theme.typography.avatar), .color_text = .{ .color = theme.style.colors.on_accent }, .padding = R.all(0), .margin = R.all(0), .background = false });
+        return;
     }
-    dvui.labelNoFmt(@src(), accountInitial(account), .{ .align_x = 0.5, .align_y = 0.5 }, .{ .gravity_x = 0.5, .gravity_y = 0.5, .font = theme.fontSized(theme.typography.avatar), .color_text = .{ .color = theme.style.colors.on_accent }, .padding = R.all(0), .margin = R.all(0) });
+    const placeholder = dvui.box(@src(), .{}, .{
+        .expand = .both,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.controlRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.colors.selected_surface },
+        .color_border = .{ .color = theme.colors.outline },
+        .role = .none,
+    });
+    defer placeholder.deinit();
+    components.fixedIcon(@src(), "no-account", dvui.entypo.plus, theme.sizing.sidebar_icon, .{
+        .gravity_x = 0.5,
+        .color_text = .{ .color = theme.colors.muted },
+    });
 }
 
 fn accountInitial(account: ?config.Account) []const u8 {
@@ -758,7 +788,7 @@ fn configuredGameName(model: *const state.Model, document: *const config.Documen
     if (document.selected_instance) |id| {
         if (instances.findById(document, id)) |instance| return instance.name;
     }
-    return if (model.active_game.len != 0) model.active_game.get() else "选择版本";
+    return if (model.active_game.len != 0) model.active_game.get() else "选择游戏";
 }
 
 fn syncSelectedGame(model: *state.Model, document: *const config.Document) void {
