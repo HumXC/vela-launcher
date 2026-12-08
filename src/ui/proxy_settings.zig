@@ -60,7 +60,7 @@ pub const Draft = struct {
         self.remove_password = false;
     }
     fn secretPending(self: *const Draft) bool {
-        return self.password_pending or self.remove_password or self.password.len != 0 or self.password.invalid;
+        return self.password_pending or self.remove_password or self.password.hasUserInput() or self.password.invalid;
     }
     pub fn needsSave(self: *const Draft) bool {
         return self.dirty or self.secretPending();
@@ -76,7 +76,7 @@ pub const Draft = struct {
             return next;
         }
         const port = std.fmt.parseInt(u16, std.mem.sliceTo(&self.port, 0), 10) catch return error.InvalidProxyPort;
-        const next: proxy.Settings = .{ .mode = self.mode, .protocol = self.protocol, .host = std.mem.sliceTo(&self.host, 0), .port = port, .username = std.mem.sliceTo(&self.username, 0), .bypass = std.mem.sliceTo(&self.bypass, 0), .credential_ref = if (self.remove_password or self.password.len != 0) null else committed.credential_ref };
+        const next: proxy.Settings = .{ .mode = self.mode, .protocol = self.protocol, .host = std.mem.sliceTo(&self.host, 0), .port = port, .username = std.mem.sliceTo(&self.username, 0), .bypass = std.mem.sliceTo(&self.bypass, 0), .credential_ref = if (self.remove_password or self.password.hasUserInput()) null else committed.credential_ref };
         try proxy.validateCredentialReuse(committed, next);
         try proxy.validate(next);
         return next;
@@ -245,8 +245,7 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
         }
     }
     switch (draft.mode) {
-        .direct => components.text(@src(), "不使用代理，保持默认网络行为。", theme.colors.muted),
-        .system => components.text(@src(), "读取系统与环境代理；未配置时直连。检测失败会明确提示。", theme.colors.muted),
+        .direct, .system => {},
         .manual => {
             components.fieldLabel(@src(), "代理协议");
             {
@@ -265,18 +264,31 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
             if (components.field(@src(), "端口", &draft.port, .{ .digits_only = true, .tag = "代理端口" })) draft.edited();
             if (components.field(@src(), "用户名（可选）", &draft.username, .{ .tag = "代理用户名" })) draft.edited();
             components.fieldLabel(@src(), "代理密码（可选）");
-            components.text(@src(), if (settings.proxy.credential_ref != null) "已保存密码；仅同一主机、端口、协议和用户名可留空保留。更改后请更新密码或移除凭据。" else "未保存密码；无需认证时留空。", theme.colors.muted);
-            if (draft.password.draw(!busy)) {
-                draft.remove_password = false;
-                draft.password_pending = true;
-                draft.edited();
+            const has_saved_password = settings.proxy.credential_ref != null;
+            if (has_saved_password and !draft.remove_password and !draft.password_pending and draft.password.len == 0 and !draft.password.placeholder_saved) {
+                draft.password.showSavedMask();
+            } else if (!has_saved_password and draft.password.placeholder_saved) {
+                draft.password.reset();
+            }
+            switch (draft.password.draw(!busy)) {
+                .none => {},
+                .edited => {
+                    draft.remove_password = false;
+                    draft.password_pending = true;
+                    draft.edited();
+                },
+                .cleared => {
+                    if (has_saved_password) {
+                        draft.remove_password = true;
+                        draft.password_pending = true;
+                        draft.edited();
+                    } else {
+                        draft.remove_password = false;
+                        draft.password_pending = false;
+                    }
+                },
             }
             if (draft.password.invalid) components.text(@src(), "密码须为有效文本，最多 512 字节，不含控制字符。", theme.colors.danger);
-            if (components.checkbox(@src(), &draft.remove_password, "移除已存密码（需点击更新密码）", !busy and settings.proxy.credential_ref != null)) {
-                if (draft.remove_password) draft.password.reset();
-                draft.password_pending = true;
-                draft.edited();
-            }
             if (components.field(@src(), "绕过代理（逗号分隔，支持域名与 IP）", &draft.bypass, .{ .tag = "代理绕过列表" })) draft.edited();
         },
     }
@@ -286,8 +298,7 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
         const feedback = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = dvui.Rect.all(0), .margin = .{ .h = theme.spacing.row_gap } });
         defer feedback.deinit();
         if (secret_pending) {
-            components.text(@src(), "密码编辑尚未提交，请点击更新密码。", theme.colors.muted);
-            if (components.button(@src(), "更新密码", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .save;
+            if (components.button(@src(), if (draft.remove_password) "移除密码" else "更新密码", .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .save;
         } else if (retry_needed) {
             if (components.button(@src(), "重试保存代理设置", .{ .enabled = !busy, .expand = true })) draft.command = .retry;
         }
@@ -296,9 +307,15 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
     {
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
         defer actions.deinit();
-        if (components.button(@src(), "测试连接", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .test_connection;
-        if (draft.mode == .system and components.button(@src(), "重新检测", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .detect;
-        if (busy and components.button(@src(), "取消代理操作", .{ .expand = true })) draft.command = .cancel;
+        if (components.button(@src(), "测试连接", .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .test_connection;
+        if (draft.mode == .system) {
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+            if (components.button(@src(), "重新检测", .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .detect;
+        }
+        if (busy) {
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+            if (components.button(@src(), "取消代理操作", .{ .expand = true, .placement = .footer })) draft.command = .cancel;
+        }
     }
     if (settings.proxy_pending_credential_ref != null) {
         components.text(@src(), "凭据更新尚待确认；恢复会保留当前密码并清理未使用的凭据。", theme.colors.danger);
@@ -316,7 +333,7 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
             components.text(@src(), if (snapshot.result.proxied) "测试目标使用代理" else "测试目标使用直连（可能命中绕过规则）", theme.colors.muted);
         }
         if (draft.result_stale and (snapshot.phase == .connected or snapshot.phase == .detected or snapshot.phase == .no_system_proxy)) components.text(@src(), "草稿已更改，请重新测试。", theme.colors.muted);
-    } else components.text(@src(), "代理测试与密码存储服务未连接；仍可保存不含密码的代理设置。", theme.colors.muted);
+    }
 }
 
 fn selectorRow(src: std.builtin.SourceLocation, labels: []const []const u8) *dvui.BoxWidget {
@@ -331,7 +348,7 @@ pub fn failureText(failure: anyerror) []const u8 {
         error.InvalidProxyAddress => "请检查代理主机、端口和绕过列表。",
         error.InvalidProxyUsername => "使用代理密码时必须填写用户名。",
         error.ProxyAuthenticationIncomplete => "认证信息尚未完整；请输入密码并点击更新密码，或清空用户名。",
-        error.ProxyCredentialsNeedUpdate => "代理端点或用户名已更改；请重新输入并更新密码，或勾选移除已存密码后点击更新密码。",
+        error.ProxyCredentialsNeedUpdate => "代理端点或用户名已更改；请重新输入并更新密码，或清空密码框后点击移除密码。",
         error.InvalidProxyPassword => "密码无效或超过 512 字节，请重新输入。",
         error.Busy => "代理操作进行中，请稍候或取消。",
         error.RecoveryRequired => "请先恢复代理凭据状态，再保存设置。",
@@ -380,23 +397,46 @@ fn copyText(buffer: []u8, text: []const u8) !void {
 /// Adapted from the existing masked key editor. Passwords also allow spaces and
 /// Unicode. Never preload a saved secret; block copy/cut/context and accessibility values.
 pub const PasswordEditor = struct {
+    const saved_mask_len: usize = 8;
+    pub const DrawAction = enum { none, edited, cleared };
+
     bytes: [513]u8 = @splat(0),
     len: usize = 0,
     invalid: bool = false,
+    placeholder_saved: bool = false,
+
     pub fn reset(self: *PasswordEditor) void {
         std.crypto.secureZero(u8, &self.bytes);
         self.len = 0;
         self.invalid = false;
+        self.placeholder_saved = false;
+    }
+    pub fn showSavedMask(self: *PasswordEditor) void {
+        std.crypto.secureZero(u8, &self.bytes);
+        @memset(self.bytes[0..saved_mask_len], 'x');
+        self.len = saved_mask_len;
+        self.invalid = false;
+        self.placeholder_saved = true;
+    }
+    pub fn hasUserInput(self: *const PasswordEditor) bool {
+        return !self.placeholder_saved and self.len != 0;
     }
     pub fn borrow(self: *const PasswordEditor) !?[]const u8 {
+        if (self.placeholder_saved) return null;
         if (self.invalid or !validPassword(self.bytes[0..self.len])) return error.InvalidProxyPassword;
         return if (self.len == 0) null else self.bytes[0..self.len];
+    }
+    fn clearSavedMask(self: *PasswordEditor, entry: *dvui.TextEntryWidget) void {
+        self.reset();
+        entry.setLen(0);
+        entry.textLayout.selection.* = .{};
     }
     fn sync(self: *PasswordEditor, entry: *dvui.TextEntryWidget) void {
         self.len = entry.len;
         std.crypto.secureZero(u8, self.bytes[self.len..]);
     }
     fn insert(self: *PasswordEditor, entry: *dvui.TextEntryWidget, text: []const u8, selected: bool) void {
+        if (self.placeholder_saved) self.clearSavedMask(entry);
         const selection = entry.textLayout.selectionGet(entry.len);
         if (selection.end < selection.start or !validPassword(text) or text.len > 512 - (entry.len - (selection.end - selection.start))) {
             self.invalid = true;
@@ -405,14 +445,15 @@ pub const PasswordEditor = struct {
         entry.textTyped(text, selected);
         self.invalid = false;
     }
-    pub fn draw(self: *PasswordEditor, enabled: bool) bool {
+    pub fn draw(self: *PasswordEditor, enabled: bool) DrawAction {
+        const was_saved_mask = self.placeholder_saved;
         var entry: dvui.TextEntryWidget = undefined;
         var opts = components.entryOptions("代理密码", .{});
         opts.role = .password_input;
         opts.id_extra = @intFromPtr(self);
         opts.name = "ProxyPasswordEditor";
         opts.tab_index = if (enabled) null else 0;
-        entry.init(@src(), .{ .text = .{ .buffer = self.bytes[0..512] }, .password_char = "*", .multiline = false, .cache_layout = false, .tree_sitter = null }, opts);
+        entry.init(@src(), .{ .text = .{ .buffer = self.bytes[0..512] }, .password_char = "•", .multiline = false, .cache_layout = false, .tree_sitter = null }, opts);
         defer entry.deinit();
         lockExports(&entry);
         if (entry.data().accesskit_node()) |node| {
@@ -451,9 +492,7 @@ pub const PasswordEditor = struct {
                     if (key.code == .escape and key.action == .down) {
                         event.handle(@src(), entry.data());
                         cancelled = true;
-                        self.reset();
-                        entry.setLen(0);
-                        entry.textLayout.selection.* = .{};
+                        self.clearSavedMask(&entry);
                         continue;
                     }
                 },
@@ -467,13 +506,21 @@ pub const PasswordEditor = struct {
             }
             const before = entry.len;
             entry.processEvent(event);
-            if (entry.len != before) self.invalid = false;
+            if (entry.len != before) {
+                if (self.placeholder_saved) {
+                    self.clearSavedMask(&entry);
+                } else {
+                    self.invalid = false;
+                }
+            }
             lockExports(&entry);
         };
         self.sync(&entry);
         entry.draw();
         lockExports(&entry);
-        return entry.text_changed or cancelled;
+        if (was_saved_mask and !self.placeholder_saved and self.len == 0) return .cleared;
+        if (entry.text_changed or cancelled) return if (!self.placeholder_saved and self.len == 0) .cleared else .edited;
+        return .none;
     }
 };
 fn lockExports(entry: *dvui.TextEntryWidget) void {
@@ -681,4 +728,16 @@ test "proxy autosave without controller cannot rebind a saved secret" {
     try std.testing.expectEqual(error.ProxyCredentialsNeedUpdate, draft.failure.?);
     try std.testing.expectEqualStrings("127.0.0.1", store.snapshot().settings.proxy.host);
     try std.testing.expectError(error.ProxyCredentialsNeedUpdate, draft.preflight(null, store.snapshot().settings));
+}
+
+test "proxy saved password mask hides dummy bytes from borrow and secretPending" {
+    var draft = try Draft.init(.{ .mode = .manual, .host = "localhost", .port = 8080, .username = "user", .credential_ref = "0123456789abcdef0123456789abcdef" });
+    defer draft.deinit();
+    draft.password.showSavedMask();
+    try std.testing.expect(draft.password.placeholder_saved);
+    try std.testing.expect(!draft.password.hasUserInput());
+    try std.testing.expect(!draft.secretPending());
+    try std.testing.expect((try draft.password.borrow()) == null);
+    const committed: proxy.Settings = .{ .mode = .manual, .host = "localhost", .port = 8080, .username = "user", .credential_ref = "0123456789abcdef0123456789abcdef" };
+    try std.testing.expectEqualStrings("0123456789abcdef0123456789abcdef", (try draft.value(committed)).credential_ref.?);
 }

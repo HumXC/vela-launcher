@@ -199,7 +199,7 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
     components.fieldLabel(@src(), "CurseForge API 密钥");
     const action = components.formActions(@src(), .{ .save_label = "保存密钥", .save_enabled = ui.key_pending == null and keyAllowed(.save_key, snapshot, content_busy) and ui.key_editor.readyForSave() });
     if (action == .cancel) ui.key_discard_queued = true;
-    components.text(@src(), if (configured) "已配置" else "未配置", theme.colors.muted);
+    if (configured) components.text(@src(), "已配置", theme.colors.muted);
     const result = result: {
         const row = fieldRow(@src());
         defer row.deinit();
