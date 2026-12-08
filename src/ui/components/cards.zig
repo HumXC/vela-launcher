@@ -344,17 +344,44 @@ fn boundedLines(value: []const u8, font: dvui.Font, width: f32) []const u8 {
     return result.items;
 }
 
+pub const DisclosurePanel = struct {
+    panel: *dvui.BoxWidget,
+    previous_clip: dvui.Rect.Physical,
+    previous_alpha: f32,
+
+    pub fn data(self: DisclosurePanel) *dvui.WidgetData {
+        return self.panel.data();
+    }
+
+    pub fn deinit(self: DisclosurePanel) void {
+        dvui.alphaSet(self.previous_alpha);
+        dvui.clipSet(self.previous_clip);
+        self.panel.deinit();
+    }
+};
+
 /// The group surface owns both its heading and expanded content.
-pub fn disclosurePanel(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, options: dvui.Options) *dvui.BoxWidget {
+pub fn disclosurePanel(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, options: dvui.Options) DisclosurePanel {
+    const was_expanded = expanded.*;
+    const pad_x = style.spacing.panel_compact_padding - style.sizing.control_border;
+    const pad_top = style.cards.disclosure_top - style.sizing.control_border;
     const panel = bentoPanel(src, (dvui.Options{
-        .padding = .{ .x = style.spacing.panel_compact_padding - style.sizing.control_border, .y = style.cards.disclosure_top - style.sizing.control_border, .w = style.spacing.panel_compact_padding - style.sizing.control_border, .h = if (expanded.*) style.spacing.panel_compact_padding - style.sizing.control_border else style.cards.disclosure_top - style.sizing.control_border },
+        .padding = .{ .x = pad_x, .y = pad_top, .w = pad_x, .h = if (expanded.*) pad_x else pad_top },
         .margin = .{ .h = style.spacing.group_gap },
     }).override(options));
-    disclosureHeader(src, key, name, expanded, style.cards.disclosure_gap);
-    return panel;
+    disclosureHeader(src, key, name, expanded);
+    panel.data().options.padding = .{ .x = pad_x, .y = pad_top, .w = pad_x, .h = if (expanded.*) pad_x else pad_top };
+    if (expanded.*) _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = style.cards.disclosure_gap } });
+    if (!was_expanded and expanded.*) {
+        dvui.animation(panel.data().id, "disc_open", .{ .end_time = 120_000, .easing = dvui.easing.outCubic });
+    }
+    const previous_clip = dvui.clip(panel.data().contentRectScale().r);
+    const body_alpha: f32 = if (!was_expanded and expanded.*) 0 else if (expanded.*) (if (dvui.animationGet(panel.data().id, "disc_open")) |a| a.value() else 1) else 1;
+    const previous_alpha = dvui.alpha(body_alpha);
+    return .{ .panel = panel, .previous_clip = previous_clip, .previous_alpha = previous_alpha };
 }
 
-fn disclosureHeader(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, content_gap: f32) void {
+fn disclosureHeader(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool) void {
     var control: dvui.ButtonWidget = undefined;
     const font = theme.headingFont();
     const height = style.cards.disclosure_height;
@@ -368,7 +395,7 @@ fn disclosureHeader(src: std.builtin.SourceLocation, key: []const u8, name: []co
         .font = font,
         .min_size_content = geometry.content,
         .padding = geometry.padding,
-        .margin = .{ .h = if (expanded.*) content_gap else 0 },
+        .margin = R.all(0),
         .corners = .all(theme.controlRadius()),
         .border = R.all(0),
         .background = false,

@@ -20,7 +20,7 @@ fn queueSidebarAction(ui: *Ui, action: Action, id: ?[]const u8, busy: bool, enab
 }
 
 pub fn sidebarPanel(src: std.builtin.SourceLocation) *dvui.BoxWidget {
-    return theme.panel(src, .{}, .{ .tag = "instance-sidebar", .expand = .both, .padding = R.all(metrics.sidebar_padding), .margin = .{ .x = theme.spacing.page_margin, .y = theme.spacing.page_margin, .h = theme.spacing.page_margin }, .corners = .all(theme.sidebarRadius()), .background = true, .color_fill = .{ .color = theme.panelColor(theme.colors.sidebar) } });
+    return theme.panel(src, .{}, .{ .tag = "instance-sidebar", .expand = .both, .padding = R.all(metrics.sidebar_padding), .margin = .{ .x = theme.spacing.page_margin, .y = theme.spacing.page_margin, .h = theme.spacing.page_margin }, .corners = .all(theme.sidebarRadius()), .background = true, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .border = R.all(1), .color_border = .{ .color = theme.colors.outline } });
 }
 
 pub fn sidebarHeading(src: std.builtin.SourceLocation) void {

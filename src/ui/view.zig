@@ -678,15 +678,15 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
 
     const previous = dvui.dataGet(null, parent_id, "content_panel", u64);
     if (previous == null or previous.? != key) {
-        dvui.animation(parent_id, "content_enter", .{ .end_time = 180_000, .easing = dvui.easing.outCubic });
+        dvui.animation(parent_id, "content_enter", .{ .end_time = 160_000, .easing = dvui.easing.outCubic });
     }
     dvui.dataSet(null, parent_id, "content_panel", key);
     const progress = if (dvui.animationGet(parent_id, "content_enter")) |a| a.value() else 1;
-    const offset = 8 * (1 - progress);
+    const offset = @round(12 * (1 - progress));
     const compact_home = model.panel == .home and (services.task_viewport_height orelse dvui.windowRect().h) < 520;
     const compact_instances = model.panel == .instances and (dvui.windowRect().w < theme.style.layout.compact_page_width or dvui.windowRect().h < theme.style.layout.compact_page_height);
     const padding: f32 = if (compact_home) theme.spacing.panel_compact_padding else if (compact_instances) theme.spacing.sidebar_padding else theme.spacing.page_padding;
-    const pane = dvui.box(@src(), .{}, .{ .id_extra = @backingInt(model.panel), .expand = .both, .padding = .{ .x = padding + offset, .w = padding - offset, .y = padding, .h = padding } });
+    const pane = dvui.box(@src(), .{}, .{ .id_extra = @backingInt(model.panel), .expand = .both, .padding = .{ .x = padding, .w = padding, .y = padding + offset, .h = @max(0, padding - offset) } });
     defer pane.deinit();
     const previous_clip = dvui.clip(pane.data().contentRectScale().r);
     defer dvui.clipSet(previous_clip);

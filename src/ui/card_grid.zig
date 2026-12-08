@@ -8,6 +8,7 @@ pub const Options = struct {
     min_width: f32 = 320,
     max_columns: usize = 3,
     gap: f32 = theme.spacing.card_gap,
+    row_height: f32 = 0,
     tag: ?[]const u8 = null,
 };
 
@@ -101,7 +102,7 @@ const Layout = struct {
         const previous = dvui.dataGetSlice(null, wd.id, "card_grid_heights", []f32) orelse &.{};
         var y: f32 = 0;
         for (rows, 0..) |*row, i| {
-            const height = if (i < previous.len) finiteNonnegative(previous[i]) else 0;
+            const height = if (i < previous.len) finiteNonnegative(previous[i]) else finiteNonnegative(options.row_height);
             row.* = .{ .y = y, .height = height };
             y += height;
             if (i + 1 < rows.len) y += geometry.gap;

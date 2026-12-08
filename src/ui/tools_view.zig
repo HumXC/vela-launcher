@@ -45,7 +45,7 @@ pub fn moreContent(model: *const state.Model, pending: *?state.Msg) void {
                 .{ "Java 管理", dvui.entypo.cog, state.Msg.open_java },
                 .{ "服务器", dvui.entypo.network, state.Msg.open_servers },
             };
-            var cards = card_grid.init(@src(), entries.len, .{ .min_width = 240, .tag = "game-tool-cards" });
+            var cards = card_grid.init(@src(), entries.len, .{ .min_width = 240, .row_height = theme.style.cards.management_height, .tag = "game-tool-cards" });
             defer cards.deinit();
             inline for (entries, 0..) |entry, index| {
                 const cell = cards.cell(@src(), index, entry[0]);

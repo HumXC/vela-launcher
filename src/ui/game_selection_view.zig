@@ -42,7 +42,7 @@ pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.D
         defer panel.deinit();
         if (model.game_instances_expanded) {
             if (document.instances.len == 0) components.emptyState(@src(), "暂无游戏实例，可在实例管理中新建或导入。");
-            var cards = card_grid.init(@src(), document.instances.len, .{ .min_width = minimum_width, .max_columns = theme.style.layout.picker_columns, .gap = theme.style.cards.picker_gap, .tag = "game-instance-cards" });
+            var cards = card_grid.init(@src(), document.instances.len, .{ .min_width = minimum_width, .max_columns = theme.style.layout.picker_columns, .gap = theme.style.cards.picker_gap, .row_height = theme.style.cards.game_height, .tag = "game-instance-cards" });
             for (document.instances, 0..) |instance, index| {
                 const cell = cards.cell(@src(), index, instance.id);
                 defer cell.deinit();
@@ -65,7 +65,7 @@ pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.D
         defer panel.deinit();
         if (model.game_servers_expanded) {
             const count = document.servers.len;
-            var cards = card_grid.init(@src(), count, .{ .min_width = minimum_width, .max_columns = theme.style.layout.picker_columns, .gap = theme.style.cards.picker_gap, .tag = "game-server-cards" });
+            var cards = card_grid.init(@src(), count, .{ .min_width = minimum_width, .max_columns = theme.style.layout.picker_columns, .gap = theme.style.cards.picker_gap, .row_height = theme.style.cards.server_height, .tag = "game-server-cards" });
             for (document.servers, 0..) |server, index| {
                 const cell = cards.cell(@src(), index, server.id);
                 defer cell.deinit();

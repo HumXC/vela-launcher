@@ -280,7 +280,7 @@ pub fn draw(ui: *Ui, snapshot: Snapshot) void {
     if (ui.list) {
         for (rows) |index| drawCard(ui, snapshot.rows[index], dvui.parentGet().data().contentRect().w, true);
     } else {
-        var grid = card_grid.init(@src(), rows.len, .{ .min_width = 280, .max_columns = 3, .tag = "mods-card-grid" });
+        var grid = card_grid.init(@src(), rows.len, .{ .min_width = 280, .max_columns = 3, .row_height = 128, .tag = "mods-card-grid" });
         defer grid.deinit();
         for (rows, 0..) |index, i| {
             const row = snapshot.rows[index];

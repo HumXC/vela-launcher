@@ -204,7 +204,7 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     {
         const text_inset = theme.style.cards.world_preview + 2 * theme.spacing.panel_compact_padding + theme.spacing.card_gap + theme.sizing.selection_diameter + theme.spacing.detail_gap;
         const minimum_width = @max(theme.style.layout.world_min_width, text_inset + theme.captionFont().textSize("最后游玩：2026-10-07 13:42").w);
-        var grid = card_grid.init(@src(), snapshot.worlds.len, .{ .min_width = minimum_width, .max_columns = 2, .tag = "world-card-grid" });
+        var grid = card_grid.init(@src(), snapshot.worlds.len, .{ .min_width = minimum_width, .max_columns = 2, .row_height = theme.style.cards.world_height, .tag = "world-card-grid" });
         defer grid.deinit();
         for (snapshot.worlds, 0..) |world, index| {
             const selected = sameId(ui.selected_world, world.folder);

@@ -202,7 +202,14 @@ pub fn formButton(src: std.builtin.SourceLocation, name: []const u8, enabled: bo
 }
 
 pub fn title(src: std.builtin.SourceLocation, name: []const u8) void {
-    textBlock(src, name, .{ .font = theme.titleFont() });
+    dvui.labelNoFmt(src, name, .{ .ellipsize = true }, .{
+        .font = theme.titleFont(),
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .background = false,
+        .padding = R.all(0),
+        .margin = R.all(0),
+    });
 }
 
 pub fn hint(src: std.builtin.SourceLocation, value: []const u8) void {
