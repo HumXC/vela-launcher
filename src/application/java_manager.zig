@@ -359,12 +359,17 @@ const State = struct {
         for (self.forgotten.items) |old| if (std.mem.eql(u8, old, path)) return true;
         return false;
     }
+    fn byMajorDesc(_: void, lhs: Runtime, rhs: Runtime) bool {
+        return lhs.major > rhs.major;
+    }
     fn refresh(self: *State, results: []const Runtime) !void {
         const a = self.arena.allocator();
         self.visible = .empty;
         self.search_visible = .empty;
         for (self.runtimes.items) |r| if (self.hiddenIndex(r.path) == null) try self.visible.append(a, r);
+        std.sort.insertion(Runtime, self.visible.items, {}, byMajorDesc);
         for (results) |r| if (self.hiddenIndex(r.path) == null and !self.isForgotten(r.path)) try self.search_visible.append(a, r);
+        std.sort.insertion(Runtime, self.search_visible.items, {}, byMajorDesc);
     }
     fn find(self: *const State, path: []const u8) ?usize {
         for (self.runtimes.items, 0..) |r, i| if (std.mem.eql(u8, r.path, path)) return i;
@@ -375,6 +380,8 @@ const Job = struct {
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     io: std.Io,
     path: []const u8,
+    jdks_root: ?[]const u8 = null,
+    depth_limit: usize = max_depth,
     thread: ?std.Thread = null,
     canceled: std.atomic.Value(bool) = .init(false),
     done: std.atomic.Value(bool) = .init(false),
@@ -391,21 +398,89 @@ const Job = struct {
         };
         self.done.store(true, .release);
     }
+    fn envValue(a: Allocator, comptime name: [:0]const u8) ?[]const u8 {
+        if (builtin.os.tag == .windows) {
+            return (std.process.Environ{ .block = .{ .use_global = true } }).getAlloc(a, name) catch null;
+        }
+        return if (std.c.getenv(name.ptr)) |val| std.mem.span(val) else null;
+    }
+    fn scanStandardDir(searcher: *Searcher, dir_path: []const u8, limit: usize) !void {
+        var dir = Dir.cwd().openDir(searcher.job.io, dir_path, .{ .iterate = true }) catch return;
+        defer dir.close(searcher.job.io);
+        searcher.walkLimited(dir, dir_path, 0, limit) catch |err| switch (err) {
+            error.SearchLimitExceeded => return,
+            else => return err,
+        };
+    }
+    fn scanStandardDirs(self: *Job, searcher: *Searcher) !void {
+        const a = self.arena.allocator();
+        if (self.jdks_root) |jdks| try scanStandardDir(searcher, jdks, 3);
+        switch (builtin.os.tag) {
+            .linux => {
+                for ([_][]const u8{ "/usr/lib/jvm", "/usr/java", "/run/current-system/sw/bin" }) |root| {
+                    try scanStandardDir(searcher, root, 3);
+                }
+                if (envValue(a, "HOME")) |home| {
+                    for ([_][]const u8{ ".sdkman/candidates/java", ".jdks", ".local/share/jdks", ".nix-profile/bin" }) |rel| {
+                        const joined = try std.fs.path.join(a, &.{ home, rel });
+                        try scanStandardDir(searcher, joined, 3);
+                    }
+                }
+            },
+            .macos => {
+                try scanStandardDir(searcher, "/Library/Java/JavaVirtualMachines", 4);
+                for ([_][]const u8{ "/opt/homebrew/opt", "/usr/local/opt" }) |root| {
+                    try scanStandardDir(searcher, root, 3);
+                }
+                if (envValue(a, "HOME")) |home| {
+                    const user_jvm = try std.fs.path.join(a, &.{ home, "Library/Java/JavaVirtualMachines" });
+                    try scanStandardDir(searcher, user_jvm, 4);
+                    for ([_][]const u8{ ".sdkman/candidates/java", ".jdks" }) |rel| {
+                        const joined = try std.fs.path.join(a, &.{ home, rel });
+                        try scanStandardDir(searcher, joined, 3);
+                    }
+                }
+            },
+            .windows => {
+                for ([_][]const u8{
+                    "C:\\Program Files\\Java",
+                    "C:\\Program Files\\Eclipse Adoptium",
+                    "C:\\Program Files\\AdoptOpenJDK",
+                    "C:\\Program Files\\Zulu",
+                    "C:\\Program Files\\Microsoft",
+                    "C:\\Program Files\\Amazon Corretto",
+                    "C:\\Program Files\\BellSoft",
+                    "C:\\Program Files (x86)\\Java",
+                }) |root| {
+                    try scanStandardDir(searcher, root, 3);
+                }
+                if (envValue(a, "USERPROFILE")) |profile| {
+                    try scanStandardDir(searcher, try std.fs.path.join(a, &.{ profile, ".jdks" }), 3);
+                }
+                if (envValue(a, "LOCALAPPDATA")) |local| {
+                    try scanStandardDir(searcher, try std.fs.path.join(a, &.{ local, "Programs", "Eclipse Adoptium" }), 3);
+                }
+                if (envValue(a, "PROGRAMDATA")) |pd| {
+                    try scanStandardDir(searcher, try std.fs.path.join(a, &.{ pd, "Oracle", "Java", "javapath" }), 1);
+                }
+            },
+            else => {},
+        }
+    }
     fn scan(self: *Job) !void {
         const a = self.arena.allocator();
         var searcher: Searcher = .{ .job = self, .start = std.Io.Clock.awake.now(self.io) };
         if (self.path.len == 0) {
-            const path = if (builtin.os.tag == .windows)
-                try (std.process.Environ{ .block = .{ .use_global = true } }).getAlloc(a, "PATH")
-            else
-                std.mem.span(std.c.getenv("PATH") orelse return error.PathEnvironmentMissing);
-            if (path.len > 64 * 1024) return error.SearchLimitExceeded;
-            var dirs = std.mem.splitScalar(u8, path, if (builtin.os.tag == .windows) ';' else ':');
-            while (dirs.next()) |dir| {
-                try searcher.check();
-                const candidate = try std.fs.path.join(a, &.{ if (dir.len == 0) "." else dir, java_name });
-                try searcher.candidate(candidate);
+            if (envValue(a, "PATH")) |path| {
+                if (path.len > 64 * 1024) return error.SearchLimitExceeded;
+                var dirs = std.mem.splitScalar(u8, path, if (builtin.os.tag == .windows) ';' else ':');
+                while (dirs.next()) |dir| {
+                    try searcher.check();
+                    const candidate = try std.fs.path.join(a, &.{ if (dir.len == 0) "." else dir, java_name });
+                    try searcher.candidate(candidate);
+                }
             }
+            try self.scanStandardDirs(&searcher);
         } else {
             const stat = try Dir.cwd().statFile(self.io, self.path, .{});
             switch (stat.kind) {
@@ -413,7 +488,7 @@ const Job = struct {
                 .directory => {
                     var dir = try Dir.cwd().openDir(self.io, self.path, .{ .iterate = true });
                     defer dir.close(self.io);
-                    try searcher.walk(dir, self.path, 0);
+                    try searcher.walkLimited(dir, self.path, 0, self.depth_limit);
                 },
                 else => return error.InvalidJavaSearchPath,
             }
@@ -449,22 +524,26 @@ const Searcher = struct {
         };
         try self.results.append(a, r);
     }
-    fn walk(self: *Searcher, dir: Dir, path: []const u8, depth: usize) anyerror!void {
+    fn walkLimited(self: *Searcher, dir: Dir, path: []const u8, depth: usize, limit: usize) anyerror!void {
         try self.check();
         const a = self.job.arena.allocator();
         // Direct checks follow bin links; recursive traversal never follows directory symlinks.
         try self.candidate(try std.fs.path.join(a, &.{ path, java_name }));
         try self.candidate(try std.fs.path.join(a, &.{ path, "bin", java_name }));
+        if (builtin.os.tag == .macos) {
+            try self.candidate(try std.fs.path.join(a, &.{ path, "Contents", "Home", "bin", java_name }));
+        }
+        if (depth >= limit) return;
         var it = dir.iterate();
         while (try it.next(self.job.io)) |entry| {
             try self.check();
             self.nodes += 1;
             if (self.nodes > max_nodes) return error.SearchLimitExceeded;
-            if (entry.kind != .directory or depth >= max_depth) continue;
+            if (entry.kind != .directory) continue;
             const child_path = try std.fs.path.join(a, &.{ path, entry.name });
             var child = dir.openDir(self.job.io, entry.name, .{ .iterate = true, .follow_symlinks = false }) catch continue;
             defer child.close(self.job.io);
-            try self.walk(child, child_path, depth + 1);
+            try self.walkLimited(child, child_path, depth + 1, limit);
         }
     }
 };
@@ -595,11 +674,20 @@ pub const Manager = struct {
         return self.failure;
     }
     pub fn search(self: *Manager, path: []const u8) !void {
+        return self.searchWithDepth(path, max_depth);
+    }
+    pub fn searchShallow(self: *Manager, path: []const u8) !void {
+        return self.searchWithDepth(path, 2);
+    }
+    fn searchWithDepth(self: *Manager, path: []const u8, depth_limit: usize) !void {
         if (self.active != null) return error.Busy;
         if (path.len > 0 and !validText(path, max_path)) return error.InvalidSearchPath;
         const job = try std.heap.page_allocator.create(Job);
-        job.* = .{ .io = self.io, .path = "" };
+        job.* = .{ .io = self.io, .path = "", .depth_limit = depth_limit };
         errdefer job.destroy();
+        if (std.fs.path.dirname(self.file)) |vela_dir| {
+            job.jdks_root = try std.fs.path.join(job.arena.allocator(), &.{ vela_dir, "jdks" });
+        }
         if (path.len > 0) {
             const cwd = try std.process.currentPathAlloc(self.io, job.arena.allocator());
             job.path = try std.fs.path.resolve(job.arena.allocator(), &.{ cwd, path });
@@ -607,6 +695,10 @@ pub const Manager = struct {
         job.thread = try std.Thread.spawn(.{}, Job.work, .{job});
         self.active = job;
         self.failure = null;
+    }
+    pub fn runtimeExists(self: *const Manager, path: []const u8) bool {
+        const stat = Dir.cwd().statFile(self.io, path, .{}) catch return false;
+        return stat.kind == .file;
     }
     pub fn cancelSearch(self: *Manager) void {
         if (self.active) |job| job.canceled.store(true, .release);

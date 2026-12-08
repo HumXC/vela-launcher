@@ -160,7 +160,8 @@ fn downloadLabel(major: u8, recommended: ?u8) []const u8 {
 }
 
 fn localLabel(runtime: java_manager.Runtime) []const u8 {
-    return fmt("Java {d} · {s}", .{ runtime.major, runtime.vendor });
+    var buf: [64]u8 = undefined;
+    return fmt("{s}", .{java_runtime.displayName(&buf, runtime.vendor, runtime.major)});
 }
 
 fn computeSelection(state: *const State, req: u32, registered: []const java_manager.Runtime, auto_local: ?java_manager.Runtime, rec: ?u8) struct { index: ?usize, label: []const u8 } {

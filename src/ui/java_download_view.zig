@@ -203,9 +203,9 @@ fn status(snapshot: java_download_controller.Snapshot, cancel_requested: bool) v
         .canceled => text(@src(), "已取消下载", true),
         .failed => {
             if (snapshot.failure) |err| {
-                feedback(@src(), frameFmt("下载失败：{s}", .{@errorName(err)}), theme.colors.danger);
+                feedback(@src(), failureMessage(err), theme.colors.danger);
             } else {
-                feedback(@src(), "下载失败", theme.colors.danger);
+                feedback(@src(), "下载失败，请重试。", theme.colors.danger);
             }
         },
     }
@@ -231,8 +231,8 @@ fn status(snapshot: java_download_controller.Snapshot, cancel_requested: bool) v
         text(@src(), "Java 路径", true);
         text(@src(), installed.java_path, true);
     }
-    if (snapshot.probe_failure) |err| feedback(@src(), frameFmt("Java 验证失败：{s}", .{@errorName(err)}), theme.colors.danger);
-    if (snapshot.registration_failure) |err| feedback(@src(), frameFmt("添加到管理列表失败：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (snapshot.probe_failure) |err| feedback(@src(), frameFmt("Java 验证失败：{s}", .{failureMessage(err)}), theme.colors.danger);
+    if (snapshot.registration_failure) |err| feedback(@src(), frameFmt("添加到管理列表失败：{s}", .{failureMessage(err)}), theme.colors.danger);
 }
 
 /// Reset presentation admission before drawing any page. Navigation does not cancel work.
@@ -281,10 +281,22 @@ fn drawBody(ui: *Ui, controller: *java_download_controller.Controller, enabled: 
     const busy = snapshot.phase == .running or ui.pending != null;
     selectors(ui, !enabled or busy);
     if (controller.hostPlatform()) |_| {} else |err| {
-        feedback(@src(), frameFmt("当前平台不受支持：{s}", .{@errorName(err)}), theme.colors.warning);
+        feedback(@src(), frameFmt("当前平台不受支持：{s}", .{failureMessage(err)}), theme.colors.warning);
     }
-    if (ui.failure) |err| feedback(@src(), frameFmt("无法开始下载：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (ui.failure) |err| feedback(@src(), failureMessage(err), theme.colors.danger);
     status(snapshot, ui.cancel_requested);
+}
+
+fn failureMessage(err: anyerror) []const u8 {
+    const shared = @import("error_text.zig");
+    return switch (err) {
+        error.UnsupportedRelease, error.UnsupportedPlatform => "当前平台或版本不受支持。",
+        error.JavaHidden => "该 Java 已被隐藏，请先恢复显示。",
+        error.TooManyRuntimes => "已注册的 Java 数量已达上限。",
+        error.InvalidJavaRuntime, error.InvalidJavaExecutable, error.InvalidJavaVersion => "下载的 Java 无法正常运行或版本无效。",
+        error.JavaArchitectureMismatch => "Java 架构与当前系统不匹配。",
+        else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
+    };
 }
 
 fn validateRequest(request: java_download_controller.Request) !void {

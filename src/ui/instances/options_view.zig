@@ -53,7 +53,8 @@ fn settingsFieldLabel(src: std.builtin.SourceLocation, name: []const u8, tag: []
 fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const java_module.Runtime, enabled: bool) void {
     settingsFieldLabel(src, "Java", "instance-settings-java-label");
     const choice = javaChoice(text(&ui.draft.java_path), registered_java);
-    const label = if (choice) |index| if (index == 0) "自动选择" else fmt("Java {d} · {s}", .{ registered_java[index - 1].major, registered_java[index - 1].vendor }) else "保留现有 Java 绑定";
+    var label_buf: [64]u8 = undefined;
+    const label = if (choice) |index| if (index == 0) "自动选择" else fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&label_buf, registered_java[index - 1].vendor, registered_java[index - 1].major)}) else "保留现有 Java 绑定";
     // A disabled picker keeps the dropdown line leading, not TextEntry glyph padding.
     const control_options = theme.controlOptions(@max(theme.bodyFont().lineHeight(), theme.bodyFont().textSize(label).h));
     if (enabled) {
@@ -70,7 +71,8 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
                 ui.failure = err;
             };
             for (registered_java, 0..) |runtime, index| {
-                if (picker.addChoiceLabel(fmt("Java {d} · {s}", .{ runtime.major, runtime.vendor }))) chooseJava(&ui.draft, registered_java, index + 1) catch |err| {
+                var item_buf: [64]u8 = undefined;
+                if (picker.addChoiceLabel(fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&item_buf, runtime.vendor, runtime.major)}))) chooseJava(&ui.draft, registered_java, index + 1) catch |err| {
                     ui.failure = err;
                 };
             }

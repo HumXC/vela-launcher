@@ -31,6 +31,50 @@ pub const Architecture = enum {
     }
 };
 
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0 or haystack.len < needle.len) return false;
+    for (0..haystack.len - needle.len + 1) |i| {
+        if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
+    }
+    return false;
+}
+
+/// Concise distribution name for UI lists and selectors; null falls back to "Java <major>".
+pub fn shortVendor(vendor: []const u8) ?[]const u8 {
+    if (containsIgnoreCase(vendor, "zulu") or containsIgnoreCase(vendor, "azul")) return "Zulu";
+    if (containsIgnoreCase(vendor, "temurin") or containsIgnoreCase(vendor, "adoptium") or containsIgnoreCase(vendor, "adoptopenjdk")) return "Temurin";
+    if (containsIgnoreCase(vendor, "microsoft")) return "Microsoft OpenJDK";
+    if (containsIgnoreCase(vendor, "corretto") or containsIgnoreCase(vendor, "amazon")) return "Corretto";
+    if (containsIgnoreCase(vendor, "graalvm")) return "GraalVM";
+    if (containsIgnoreCase(vendor, "liberica") or containsIgnoreCase(vendor, "bellsoft")) return "Liberica";
+    if (containsIgnoreCase(vendor, "jetbrains")) return "JetBrains";
+    if (containsIgnoreCase(vendor, "openjdk") or
+        containsIgnoreCase(vendor, "red hat") or
+        containsIgnoreCase(vendor, "ubuntu") or
+        containsIgnoreCase(vendor, "debian") or
+        containsIgnoreCase(vendor, "arch") or
+        containsIgnoreCase(vendor, "nixos") or
+        containsIgnoreCase(vendor, "fedora") or
+        containsIgnoreCase(vendor, "suse")) return "OpenJDK";
+    return null;
+}
+
+pub fn displayName(buf: []u8, vendor: []const u8, major: u32) []const u8 {
+    if (shortVendor(vendor)) |name| {
+        return std.fmt.bufPrint(buf, "{s} {d}", .{ name, major }) catch "Java";
+    }
+    return std.fmt.bufPrint(buf, "Java {d}", .{major}) catch "Java";
+}
+
+/// Returns the JDK root directory when the executable lives in a standard `bin` folder.
+pub fn runtimeFolderPath(executable_path: []const u8) []const u8 {
+    const parent = std.fs.path.dirname(executable_path) orelse return executable_path;
+    if (std.ascii.eqlIgnoreCase(std.fs.path.basename(parent), "bin")) {
+        if (std.fs.path.dirname(parent)) |root| return root;
+    }
+    return parent;
+}
+
 pub fn host() Architecture {
     return switch (builtin.cpu.arch) {
         .x86 => .x86,
@@ -118,6 +162,18 @@ test "JVM architecture requires explicit known os.arch evidence" {
     try std.testing.expectError(error.MissingJavaArchitecture, parse("other.os.arch = amd64\n"));
     try std.testing.expectError(error.UnsupportedJavaArchitecture, parse("os.arch = riscv64\n"));
     try std.testing.expectError(error.UnsupportedJavaArchitecture, parse("os.arch = \n"));
+}
+
+test "Java displayName formats known distributions and falls back to Java major" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Zulu 21", displayName(&buf, "Azul Systems, Inc.", 21));
+    try std.testing.expectEqualStrings("Temurin 17", displayName(&buf, "Eclipse Adoptium", 17));
+    try std.testing.expectEqualStrings("OpenJDK 17", displayName(&buf, "OpenJDK", 17));
+    try std.testing.expectEqualStrings("Java 8", displayName(&buf, "Oracle Corporation", 8));
+    try std.testing.expectEqualStrings("Java 8", displayName(&buf, "Sun Microsystems Inc.", 8));
+    try std.testing.expectEqualStrings("Java 21", displayName(&buf, "Unknown", 21));
+    try std.testing.expectEqualStrings("/opt/jdk21", runtimeFolderPath("/opt/jdk21/bin/java"));
+    try std.testing.expectEqualStrings("/opt/custom", runtimeFolderPath("/opt/custom/java"));
 }
 
 test "JVM architecture and data model must agree" {
