@@ -162,6 +162,39 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
     _ = dvui.spacer(src, .{ .min_size_content = .{ .h = height } });
 }
 
+fn failureMessage(err: anyerror) []const u8 {
+    const shared = @import("error_text.zig");
+    return switch (err) {
+        error.InvalidServerName => "请输入服务器名称。",
+        error.InvalidServerPort, error.InvalidPort => "端口必须是 1 到 65535 之间的数字。",
+        error.InvalidAddress, error.InvalidServerAddress, error.EmptyAddress => "请输入有效的服务器地址。",
+        error.ServerNotFound => "找不到该服务器，可能已被删除。",
+        error.InstanceNotFound => "所选绑定实例不存在，请重新选择。",
+        else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
+    };
+}
+
+/// Splits pasted `host:port` into address and port buffers when unambiguous (excludes bare IPv6).
+fn splitPastedHostPort(draft: *Draft) void {
+    const raw = std.mem.trim(u8, text(&draft.address), " \t\r\n");
+    if (raw.len == 0) return;
+    const colon = std.mem.lastIndexOfScalar(u8, raw, ':') orelse return;
+    if (colon == 0 or colon + 1 >= raw.len) return;
+    const host = raw[0..colon];
+    const port_str = raw[colon + 1 ..];
+    // Ignore bare IPv6 like `::1`; allow bracketed `[::1]:25565`.
+    if (std.mem.indexOfScalar(u8, host, ':') != null and !(host[0] == '[' and host[host.len - 1] == ']')) return;
+    if (port_str.len > 5) return;
+    for (port_str) |ch| if (ch < '0' or ch > '9') return;
+    const port = std.fmt.parseInt(u16, port_str, 10) catch return;
+    if (port == 0) return;
+    @memset(&draft.port, 0);
+    @memcpy(draft.port[0..port_str.len], port_str);
+    var host_copy: [4097]u8 = @splat(0);
+    @memcpy(host_copy[0..host.len], host);
+    draft.address = host_copy;
+}
+
 fn changed(ui: *Ui) void {
     ui.dirty = true;
     ui.failure = null;
@@ -172,31 +205,40 @@ fn changed(ui: *Ui) void {
     }
 }
 
-fn drawEditor(ui: *Ui, doc: *const config.Document) void {
-    components.title(@src(), if (ui.adding) "添加服务器" else text(&ui.draft.name));
-    if (ui.adding) switch (components.formActions(@src(), .{ .save_label = "完成" })) {
-        .save => ui.queue(.save, null),
-        .cancel => ui.queue(.cancel_edit, null),
-        .none => {},
+fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Manager) void {
+    const title_text = if (ui.adding) "添加服务器" else blk: {
+        const name = std.mem.trim(u8, text(&ui.draft.name), " \t\r\n");
+        break :blk if (name.len > 0) name else "编辑服务器";
     };
+    components.title(@src(), title_text);
+    if (ui.adding) {
+        switch (components.formActions(@src(), .{ .save_label = "完成" })) {
+            .save => ui.queue(.save, null),
+            .cancel => ui.queue(.cancel_edit, null),
+            .none => {},
+        }
+    } else if (ui.draft.id) |id| {
+        const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .padding = R.all(0), .margin = .{ .y = theme.spacing.footer_gap }, .background = false, .tag = "server-editor-actions" });
+        defer actions.deinit();
+        const querying = manager.pickerSnapshot(id).state == .querying;
+        if (components.button(@src(), if (querying) "取消查询" else "刷新状态", .{ .standalone = true, .enabled = ui.deleting_id == null, .placement = .footer, .tag = "server-refresh" })) {
+            ui.queue(if (querying) .cancel_query else .refresh, id);
+        }
+        if (components.button(@src(), "删除", .{ .standalone = true, .tag = "server-delete", .destructive = true, .gravity_x = 1, .placement = .footer, .enabled = ui.deleting_id == null })) ui.queue(.ask_delete, id);
+    }
     gap(@src(), theme.spacing.page_title_gap);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", fmt("服务器操作失败：{s}", .{@errorName(err)}));
-    if (ui.failure != null and ui.dirty and !ui.adding and components.button(@src(), "重试", .{ .standalone = true })) ui.queue(.save, null);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
+    if (ui.failure != null and ui.dirty and !ui.adding and components.button(@src(), "重试保存", .{ .standalone = true })) ui.queue(.save, null);
     {
         const panel = components.formPanel(@src(), .{ .tag = "server-editor" });
         defer panel.deinit();
-        if (components.field(@src(), "名称", &ui.draft.name, .{ .gap_after = 0 })) changed(ui);
-    }
-    {
-        const panel = components.formPanel(@src(), .{ .tag = "server-address" });
-        defer panel.deinit();
-        if (components.field(@src(), "地址", &ui.draft.address, .{ .gap_after = 0 })) changed(ui);
-    }
-    {
-        const panel = components.formPanel(@src(), .{ .tag = "server-connection" });
-        defer panel.deinit();
+        if (components.field(@src(), "名称", &ui.draft.name, .{ .gap_after = theme.spacing.field_gap })) changed(ui);
+        if (components.field(@src(), "地址", &ui.draft.address, .{ .gap_after = theme.spacing.field_gap })) {
+            splitPastedHostPort(&ui.draft);
+            changed(ui);
+        }
         const fields = components.formRow(@src());
         defer fields.deinit();
         {
@@ -229,9 +271,6 @@ fn drawEditor(ui: *Ui, doc: *const config.Document) void {
             }
         }
     }
-    if (!ui.adding) {
-        if (ui.draft.id) |id| if (components.button(@src(), "删除", .{ .standalone = true, .tag = "server-delete", .destructive = true, .expand = true, .enabled = ui.deleting_id == null })) ui.queue(.ask_delete, id);
-    }
 }
 
 /// The caller owns the utility menu shell and footer; actions remain deferred.
@@ -251,17 +290,49 @@ pub fn drawSidebar(ui: *Ui, store: *config.Store, manager: *server_manager.Manag
     }
 }
 
+fn drawEmptyState(ui: *Ui) void {
+    const container = dvui.box(@src(), .{}, .{
+        .expand = .both,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer container.deinit();
+    const card = components.bentoPanel(@src(), .{
+        .tag = "servers-empty-card",
+        .expand = .none,
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .min_size_content = .{ .w = 320 },
+        .max_size_content = .width(420),
+        .margin = R.all(0),
+    });
+    defer card.deinit();
+    components.title(@src(), "尚无服务器");
+    gap(@src(), theme.spacing.row_gap);
+    components.text(@src(), "添加常用多人服务器并绑定游戏实例，即可在主页一键直连进入。", theme.colors.muted);
+    gap(@src(), theme.spacing.section_gap);
+    if (components.button(@src(), "添加服务器", .{
+        .primary = true,
+        .enabled = ui.deleting_id == null,
+        .gravity_x = 1,
+        .placement = .footer,
+        .tag = "servers-empty-add",
+    })) ui.queue(.add, null);
+}
+
 /// Right-hand content. Store and manager snapshots stay borrowed until finish.
 pub fn draw(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) void {
-    _ = manager;
     const doc = store.snapshot();
-    const page = dvui.box(@src(), .{}, .{ .expand = .both, .padding = R.all(0), .margin = R.all(0) });
+    const page = dvui.box(@src(), .{}, .{ .expand = .both, .padding = R.all(0), .margin = R.all(0), .background = false });
     defer page.deinit();
     if (ui.editor_open) {
-        drawEditor(ui, doc);
+        drawEditor(ui, doc, manager);
     } else if (doc.selected_server) |id| {
-        if (findServer(doc, id) != null) ui.queue(.edit, id);
-    } else components.emptyState(@src(), if (doc.servers.len == 0) "暂无服务器" else "从左侧选择服务器");
+        if (findServer(doc, id) != null) ui.queue(.edit, id) else if (doc.servers.len == 0) drawEmptyState(ui) else components.emptyState(@src(), "从左侧选择服务器");
+    } else if (doc.servers.len == 0) {
+        drawEmptyState(ui);
+    } else components.emptyState(@src(), "从左侧选择服务器");
 }
 
 fn clearBindingPrompt(ui: *Ui) void {
@@ -309,7 +380,7 @@ fn drawBindingPrompt(ui: *Ui, server: config.Server) void {
     const body = components.scrollBody(@src());
     defer body.deinit();
     components.text(@src(), "请先前往服务器编辑页面绑定实例，再启动游戏。", theme.colors.foreground);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "无法打开编辑页面", fmt("打开服务器编辑页面失败：{s}", .{@errorName(err)}));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "无法打开编辑页面", failureMessage(err));
 }
 
 pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
@@ -326,16 +397,23 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
     const server = findServer(doc, id) orelse return;
     const window = components.modal(@src(), "删除服务器", theme.style.dialogs.server_delete_height);
     defer window.deinit();
+    for (dvui.events()) |*event| {
+        if (!dvui.eventMatch(event, .{ .id = window.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = window.data().rectScale().r })) continue;
+        if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+            event.handle(@src(), window.data());
+            ui.queue(.cancel_delete, null);
+        }
+    }
     {
         const actions = components.modalActions(@src(), 2);
         defer actions.deinit();
         if (components.button(@src(), "取消", .{ .placement = .footer, .min_width = 120 })) ui.queue(.cancel_delete, null);
-        if (components.button(@src(), "确认删除", .{ .placement = .footer, .min_width = 152, .gravity_x = 1, .primary = true })) ui.queue(.delete, id);
+        if (components.button(@src(), "确认删除", .{ .placement = .footer, .min_width = 152, .gravity_x = 1, .primary = true, .destructive = true })) ui.queue(.delete, id);
     }
     const body = components.scrollBody(@src());
     defer body.deinit();
     components.text(@src(), fmt("删除服务器「{s}」？", .{server.name}), theme.colors.foreground);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", fmt("删除服务器失败：{s}", .{@errorName(err)}));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
 }
 
 pub fn selectLaunchTarget(store: *config.Store, manager: *server_manager.Manager, id: []const u8) !void {
@@ -404,9 +482,7 @@ fn save(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) !void {
     ui.dirty = false;
     ui.save_timer = null;
     if (ui.adding) {
-        ui.editor_open = false;
         ui.adding = false;
-        ui.draft.deinit(ui.allocator);
     }
 }
 fn delete(ui: *Ui, store: *config.Store, manager: *server_manager.Manager, id: []const u8) !void {
@@ -554,6 +630,21 @@ test "server drafts own strings preserve exact bindings and validate numeric por
     try std.testing.expectError(error.InvalidServerPort, draft.value());
     draft.port = .{ '6', '5', '5', '3', '6', 0 };
     try std.testing.expectError(error.InvalidServerPort, draft.value());
+}
+test "pasted host:port splits cleanly while preserving bare IPv6" {
+    var draft: Draft = .{};
+    const pasted = "play.example.com:25566";
+    @memcpy(draft.address[0..pasted.len], pasted);
+    splitPastedHostPort(&draft);
+    try std.testing.expectEqualStrings("play.example.com", text(&draft.address));
+    try std.testing.expectEqualStrings("25566", text(&draft.port));
+
+    var ipv6: Draft = .{};
+    const bare = "::1";
+    @memcpy(ipv6.address[0..bare.len], bare);
+    splitPastedHostPort(&ipv6);
+    try std.testing.expectEqualStrings("::1", text(&ipv6.address));
+    try std.testing.expectEqualStrings("25565", text(&ipv6.port));
 }
 test "server pending actions own IDs and replace prior requests" {
     var ui = Ui.init(std.testing.allocator);

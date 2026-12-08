@@ -79,7 +79,7 @@ pub fn selectedLaunch(doc: config.Document) !?LaunchDescriptor {
 }
 
 pub const Options = struct {
-    timeout_ms: u32 = 3000,
+    timeout_ms: u32 = 5000,
     protocol_version: i32 = -1,
     /// Optional shared token; caller must keep it alive until query is joined.
     cancellation: ?*const std.atomic.Value(bool) = null,
@@ -130,7 +130,10 @@ const Progress = struct {
 fn network(a: Allocator, io: Io, endpoint: Endpoint, options: Options, progress: *Progress) anyerror!void {
     try io.checkCancel();
     progress.diagnostics.phase = .resolving;
-    var resolved = try options.resolve_endpoint(a, io, endpoint.host, endpoint.port);
+    var resolved = options.resolve_endpoint(a, io, endpoint.host, endpoint.port) catch |err| switch (err) {
+        error.Canceled, error.OutOfMemory, error.ServiceUnavailable, error.InvalidAddress, error.InvalidPort => return err,
+        else => dns.Result{ .allocator = a, .target_host = try a.dupe(u8, endpoint.host), .target_port = endpoint.port, .used_srv = false },
+    };
     defer resolved.deinit();
     progress.diagnostics.used_srv = resolved.used_srv;
     progress.diagnostics.phase = .connecting;
@@ -148,7 +151,7 @@ fn network(a: Allocator, io: Io, endpoint: Endpoint, options: Options, progress:
     const status = &progress.status.?;
     status.connection = .{ .host = try status.arena.allocator().dupe(u8, resolved.target_host), .port = resolved.target_port, .used_srv = resolved.used_srv };
     progress.diagnostics.phase = .pong;
-    status.latency_ms = wire.finish(a, native.adapter(), exchange.started) catch |err| blk: {
+    status.latency_ms = wire.finish(a, native.adapter()) catch |err| blk: {
         if (err == error.Canceled or err == error.OutOfMemory) return err;
         status.latency_issue = err;
         break :blk null;

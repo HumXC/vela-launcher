@@ -2,7 +2,7 @@
 const std = @import("std");
 const status_model = @import("server_status.zig");
 const Allocator = std.mem.Allocator;
-pub const max_packet_bytes = 128 * 1024;
+pub const max_packet_bytes = 320 * 1024;
 pub const Endpoint = struct { host: []const u8, port: u16 };
 pub const Stream = struct {
     context: *anyopaque,
@@ -65,9 +65,10 @@ fn readPacket(a: Allocator, stream: Stream) ![]u8 {
     }
     return error.InvalidVarInt;
 }
-pub const Exchange = struct { status: status_model.OwnedStatus, started: i64 };
-/// Pipeline ping to accommodate servers which wait for it before sending status.
-/// The owner can retain a valid status even if the subsequent pong never arrives.
+pub const Exchange = struct { status: status_model.OwnedStatus };
+/// Standard Minecraft SLP sequence: send Handshake + Status Request, read Status
+/// Response, then send Ping and wait for Pong in finish(). Avoids pipelining Ping
+/// before Status Response so strict proxies/firewalls do not drop the connection.
 pub fn begin(a: Allocator, endpoint: Endpoint, protocol: i32, stream: Stream) !Exchange {
     if (endpoint.port == 0) return error.InvalidPort;
     if (endpoint.host.len == 0 or endpoint.host.len > 255) return error.InvalidAddress;
@@ -88,10 +89,6 @@ pub fn begin(a: Allocator, endpoint: Endpoint, protocol: i32, stream: Stream) !E
     try stream.send(h.buffered());
     try stream.send(writer.buffered());
     try stream.send(&.{ 1, 0 });
-    const started = stream.now_ms(stream.context);
-    var ping: [10]u8 = .{ 9, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
-    std.mem.writeInt(i64, ping[2..10], started, .big);
-    try stream.send(&ping);
     const response = try readPacket(a, stream);
     defer a.free(response);
     var offset: usize = 0;
@@ -99,9 +96,13 @@ pub fn begin(a: Allocator, endpoint: Endpoint, protocol: i32, stream: Stream) !E
     const json_length = try varInt(response, &offset);
     if (json_length > status_model.max_json_bytes) return error.PacketTooLarge;
     if (json_length != response.len - offset) return error.InvalidPacket;
-    return .{ .status = try status_model.parseStatus(a, response[offset..]), .started = started };
+    return .{ .status = try status_model.parseStatus(a, response[offset..]) };
 }
-pub fn finish(a: Allocator, stream: Stream, started: i64) !u64 {
+pub fn finish(a: Allocator, stream: Stream) !u64 {
+    const started = stream.now_ms(stream.context);
+    var ping: [10]u8 = .{ 9, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
+    std.mem.writeInt(i64, ping[2..10], started, .big);
+    try stream.send(&ping);
     const pong = try readPacket(a, stream);
     defer a.free(pong);
     if (pong.len != 9 or pong[0] != 1 or std.mem.readInt(i64, pong[1..9], .big) != started) return error.InvalidPacket;
@@ -111,7 +112,7 @@ pub fn finish(a: Allocator, stream: Stream, started: i64) !u64 {
 pub fn queryStream(a: Allocator, endpoint: Endpoint, protocol: i32, stream: Stream) !status_model.OwnedStatus {
     var exchange = try begin(a, endpoint, protocol, stream);
     errdefer exchange.status.deinit();
-    exchange.status.latency_ms = finish(a, stream, exchange.started) catch |err| blk: {
+    exchange.status.latency_ms = finish(a, stream) catch |err| blk: {
         if (err == error.Canceled or err == error.OutOfMemory) return err;
         exchange.status.latency_issue = err;
         break :blk null;

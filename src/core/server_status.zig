@@ -2,7 +2,7 @@
 const std = @import("std");
 const icons = @import("server_icon.zig");
 const Allocator = std.mem.Allocator;
-pub const max_json_bytes = 96 * 1024;
+pub const max_json_bytes = 256 * 1024;
 pub const max_motd_bytes = 16 * 1024;
 pub const Connection = struct { host: []const u8, port: u16, used_srv: bool };
 pub const OwnedStatus = struct {
@@ -154,11 +154,19 @@ pub fn parseStatus(allocator: Allocator, json: []const u8) !OwnedStatus {
     const a = arena.allocator();
     const value = std.json.parseFromSliceLeaky(std.json.Value, a, json, .{ .allocate = .alloc_always, .max_value_len = max_json_bytes }) catch |err| return if (err == error.OutOfMemory) err else error.InvalidJson;
     const root = try object(value);
-    const version = try object(root.get("version") orelse return error.InvalidStatus);
-    const name = try string(version.get("name") orelse return error.InvalidStatus);
-    if (name.len > 1024) return error.InvalidStatus;
-    const protocol = version.get("protocol") orelse return error.InvalidStatus;
-    if (protocol != .integer or protocol.integer < std.math.minInt(i32) or protocol.integer > std.math.maxInt(i32)) return error.InvalidStatus;
+    var name: []const u8 = "";
+    var protocol_val: i32 = 0;
+    if (root.get("version")) |version_value| {
+        const version = try object(version_value);
+        if (version.get("name")) |n| {
+            name = try string(n);
+            if (name.len > 1024) return error.InvalidStatus;
+        }
+        if (version.get("protocol")) |protocol| {
+            if (protocol != .integer or protocol.integer < std.math.minInt(i32) or protocol.integer > std.math.maxInt(i32)) return error.InvalidStatus;
+            protocol_val = @intCast(protocol.integer);
+        }
+    }
     var online: ?u32 = null;
     var maximum: ?u32 = null;
     if (root.get("players")) |players_value| {
@@ -185,5 +193,5 @@ pub fn parseStatus(allocator: Allocator, json: []const u8) !OwnedStatus {
             break :blk null;
         };
     } else null;
-    return .{ .arena = arena, .version = name, .protocol = @intCast(protocol.integer), .players_online = online, .players_max = maximum, .motd = motd, .description = description, .icon = icon, .icon_issue = icon_issue, .motd_issue = motd_issue };
+    return .{ .arena = arena, .version = name, .protocol = protocol_val, .players_online = online, .players_max = maximum, .motd = motd, .description = description, .icon = icon, .icon_issue = icon_issue, .motd_issue = motd_issue };
 }
