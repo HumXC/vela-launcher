@@ -104,7 +104,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
     }
     // This scroll area stays within the right pane.
     const reveal_settings_failure = ui.mode == .options and ui.settings_failure_scroll_pending and ui.failure != null;
-    const scroll = if (ui.mode != .create) dvui.scrollArea(@src(), .{ .horizontal = .none, .frame_viewport = if (reveal_settings_failure) dvui.Point{} else null }, .{ .tag = "instance-settings-body", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) }) else null;
+    const scroll = if (ui.mode != .create) components.scrollArea(@src(), .{ .horizontal = .none, .frame_viewport = if (reveal_settings_failure) dvui.Point{} else null }, .{ .tag = "instance-settings-body", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) }) else null;
     defer if (scroll) |area| area.deinit();
     if (reveal_settings_failure) if (scroll) |area| {
         area.si.scrollToOffset(.vertical, 0);

@@ -266,7 +266,7 @@ fn drawBackups(ui: *Ui, source: config.Instance, backups: []const worlds.Backup,
 
     // At the minimum supported window height, keep both scroll regions usable.
     const recovery_height: f32 = if (compact_height) theme.style.layout.recovery_compact_height else @min(theme.style.layout.recovery_max_height, dvui.windowRect().h * theme.style.layout.recovery_height_share);
-    const list = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "world-recovery-list", .expand = .horizontal, .max_size_content = .{ .w = 0, .h = recovery_height }, .padding = R.all(0), .margin = R.all(0), .background = false });
+    const list = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "world-recovery-list", .expand = .horizontal, .max_size_content = .{ .w = 0, .h = recovery_height }, .padding = R.all(0), .margin = R.all(0), .background = false });
     defer list.deinit();
     for (backups) |backup| {
         const row = dvui.box(@src(), .{ .dir = .horizontal }, .{

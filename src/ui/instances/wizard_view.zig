@@ -265,7 +265,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 wizardLoading(@src(), "instance-version-loading", "正在获取官方版本列表", catalogue.phase == .loading);
             }
             wizardSearch(@src(), "搜索版本", "instance-version-search", &ui.wizard.search, !locked);
-            const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-version-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+            const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-version-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             if (catalogue.failure) |err| {
                 components.text(@src(), fmt("版本列表：{s}", .{@errorName(err)}), theme.colors.muted);
@@ -310,7 +310,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 wizardLoading(@src(), "instance-loader-loading", "正在读取加载器版本", matches and loaders.phase == .working);
             }
             wizardSearch(@src(), "搜索加载器版本", "instance-loader-search", &ui.wizard.loader_search, !locked);
-            const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-loader-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+            const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-loader-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             if (matches) if (loaders.failure) |err| {
                 if (err != error.NonPublicAddress) {
@@ -336,7 +336,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
             if (count == 0 and loaders.phase != .working) components.text(@src(), if (matches and loaders.entries.len != 0) "没有匹配的版本" else "此 Minecraft 版本暂无可用加载器版本，可继续使用原版。", theme.colors.muted);
         },
         .confirm => {
-            const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-confirm-body", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+            const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-confirm-body", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             wizardName(ui, !locked);
             validateName(doc, text(&ui.draft.name), null) catch |err| components.text(@src(), switch (err) {

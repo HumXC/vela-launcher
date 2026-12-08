@@ -75,7 +75,7 @@ pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime f
     text(@src(), message, theme.bodyFont(), .{ .y = if (compact) 76 else 88, .w = width, .h = 24 }, status_color);
     _ = dvui.separator(@src(), .{ .rect = .{ .y = if (compact) 108 else 128, .w = width, .h = 1 }, .padding = .all(0), .margin = .all(0), .color_border = .{ .color = theme.colors.outline } });
     {
-        const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .rect = .{ .y = body_y, .w = width, .h = @max(0, hint_y - body_y - 16) }, .padding = .all(0), .margin = .all(0), .background = false });
+        const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .rect = .{ .y = body_y, .w = width, .h = @max(0, hint_y - body_y - 16) }, .padding = .all(0), .margin = .all(0), .background = false });
         defer scroll.deinit();
         if (snapshot.proposal) |proposal| {
             var visible_index: usize = 0;

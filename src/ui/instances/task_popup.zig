@@ -105,7 +105,7 @@ fn drawDeleteConfirmation(ui: *Ui, enabled: bool) void {
         if (deleteModalButton(@src(), "取消删除", "instance-delete-confirm-cancel", deleteDismissalAllowed(ui), false, button_width, first_frame)) ui.queue(.close, null);
         if (deleteModalButton(@src(), "永久删除", "instance-delete-confirm-submit", deleteConfirmationAllowed(ui, enabled), true, button_width, false)) ui.queue(.confirm, null);
     }
-    const body = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{
+    const body = components.scrollArea(@src(), .{ .horizontal = .none }, .{
         .tag = "instance-delete-confirm-body",
         .expand = .both,
         .padding = R.all(0),
@@ -239,7 +239,7 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         const finished_install = ui.task.operation == .creating and ui.task.phase == .complete;
         if (deleteModalButton(@src(), if (unfinished) "取消" else if (finished_install) "完成" else "关闭", if (unfinished) "instance-task-cancel" else "instance-task-close", allowed, true, button_width, dvui.firstFrame(modal.data().id))) ui.queue(if (unfinished) .cancel else .close_task, null);
     }
-    const body = dvui.scrollArea(@src(), .{ .horizontal = .none, .vertical = if (deleting) .auto else .none }, .{
+    const body = components.scrollArea(@src(), .{ .horizontal = .none, .vertical = if (deleting) .auto else .none }, .{
         .tag = "instance-task-body",
         .expand = .both,
         .max_size_content = .width(0),
@@ -306,7 +306,7 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
     else
         components.modalSection(@src(), .{ .expand = true, .gap_after = 0, .tag = "instance-task-files-panel" });
     defer file_panel.deinit();
-    const files = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{
+    const files = components.scrollArea(@src(), .{ .horizontal = .none }, .{
         .tag = "instance-task-files",
         .expand = .both,
         .max_size_content = .{ .w = 0, .h = 0 },

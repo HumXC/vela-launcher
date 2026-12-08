@@ -141,7 +141,7 @@ pub fn drawWithOptions(registry: *tasks.Registry, options: Options) !void {
         } else {
             const height = rowHeight(options);
             const size = viewportSize(total, height, options);
-            const scroll = dvui.scrollArea(@src(), .{}, .{ .tag = "task-viewport", .expand = .horizontal, .min_size_content = .{ .h = size.min }, .max_size_content = .height(size.max), .background = false, .border = R.all(0), .padding = R.all(0), .margin = R.all(0) });
+            const scroll = components.scrollArea(@src(), .{}, .{ .tag = "task-viewport", .expand = .horizontal, .min_size_content = .{ .h = size.min }, .max_size_content = .height(size.max), .background = false, .border = R.all(0), .padding = R.all(0), .margin = R.all(0) });
             defer scroll.deinit();
             // Overscan one row in each direction, keeping widgets bounded by viewport size.
             const first = @min(total, @as(usize, @intFromFloat(@floor(@max(0, scroll.si.viewport.y) / height))) -| 1);

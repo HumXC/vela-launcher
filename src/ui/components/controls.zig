@@ -590,8 +590,227 @@ pub fn toggle(src: std.builtin.SourceLocation, value: *bool, name: []const u8, e
 }
 
 
+const scrollbar_reveal_ns: i128 = 1_200 * std.time.ns_per_ms;
+const scrollbar_edge_px: f32 = 24;
+const scrollbar_gutter_gap: f32 = 6;
+
+const ScrollBarReveal = struct {
+    rect: dvui.Rect.Physical = .{},
+    scale: f32 = 1,
+    subwindow: ?dvui.Id = null,
+    last_si_ptr: usize = 0,
+    last_y: f32 = 0,
+    last_x: f32 = 0,
+    last_active_v_ns: i128 = 0,
+    last_active_h_ns: i128 = 0,
+    dragging_v: bool = false,
+    drag_offset_y: f32 = 0,
+    target_v: bool = false,
+    fade_from: f32 = 0,
+    fade_to: f32 = 0,
+    target_hover: bool = false,
+    hover_from: f32 = 0,
+    hover_to: f32 = 0,
+    own_si: dvui.ScrollInfo = .{},
+};
+
+fn animLerp(id: dvui.Id, name: []const u8, from: f32, to: f32) f32 {
+    const progress = if (dvui.animationGet(id, name)) |a| a.value() else 1.0;
+    return from + (to - from) * progress;
+}
+
+/// Scroll area with auto-hiding overlay scrollbars: hidden at rest, revealed
+/// briefly after scrolling or while the pointer approaches the scroll edge.
+/// The vertical bar is drawn in the right gutter outside content cards.
+pub fn scrollArea(src: std.builtin.SourceLocation, init_opts: dvui.ScrollAreaWidget.InitOpts, opts: dvui.Options) *dvui.ScrollAreaWidget {
+    const parent_id = dvui.parentGet().data().id;
+    const line: u32 = src.line;
+    const extra: usize = opts.id_extra orelse 0;
+    const state_id = parent_id.update(src.file).update(src.fn_name).update(std.mem.asBytes(&line)).update(std.mem.asBytes(&extra));
+    const state = dvui.dataGetPtrDefault(null, state_id, "_vela_sb", ScrollBarReveal, .{});
+
+    var effective = init_opts;
+    if (effective.scroll_info == null) {
+        if (init_opts.vertical) |mode| state.own_si.vertical = mode;
+        if (init_opts.horizontal) |mode| state.own_si.horizontal = mode;
+        effective.scroll_info = &state.own_si;
+    }
+    const si = effective.scroll_info.?;
+    const si_ptr = @intFromPtr(si);
+    const now = dvui.frameTimeNS();
+
+    if (state.last_si_ptr != si_ptr) {
+        state.last_si_ptr = si_ptr;
+        state.last_y = si.viewport.y;
+        state.last_x = si.viewport.x;
+        state.dragging_v = false;
+    } else {
+        if (@abs(si.viewport.y - state.last_y) > 0.5) {
+            state.last_y = si.viewport.y;
+            state.last_active_v_ns = now;
+        }
+        if (@abs(si.viewport.x - state.last_x) > 0.5) {
+            state.last_x = si.viewport.x;
+            state.last_active_h_ns = now;
+        }
+    }
+
+    const max_v = si.scrollMax(.vertical);
+    const max_h = si.scrollMax(.horizontal);
+    const can_v = init_opts.vertical != .none and init_opts.vertical_bar != .hide and max_v > 0.5;
+    const can_h = init_opts.horizontal != .none and init_opts.horizontal_bar != .hide and max_h > 0.5;
+    if (!can_v) state.dragging_v = false;
+
+    const win_r = dvui.windowRectScale().r;
+    var near_v = false;
+    var near_h = false;
+    if ((can_v or can_h) and !state.rect.empty()) {
+        if (state.subwindow) |subwin| {
+            const edge = scrollbar_edge_px * state.scale;
+            const gutter_right = @min(state.rect.x + state.rect.w + (scrollbar_gutter_gap + 14) * state.scale, win_r.x + win_r.w);
+            for (dvui.events()) |event| {
+                if (event.evt == .mouse and event.evt.mouse.action == .position and event.evt.mouse.floating_win == subwin) {
+                    const p = event.evt.mouse.p;
+                    if (can_v and p.y >= state.rect.y and p.y <= state.rect.y + state.rect.h and p.x >= state.rect.x + state.rect.w - 10 * state.scale and p.x <= gutter_right) {
+                        near_v = true;
+                    }
+                    if (can_h and p.x >= state.rect.x and p.x <= state.rect.x + state.rect.w and p.y >= state.rect.y + state.rect.h - edge and p.y <= state.rect.y + state.rect.h) {
+                        near_h = true;
+                    }
+                }
+            }
+        }
+    }
+    if (near_v or state.dragging_v) state.last_active_v_ns = now;
+    if (near_h) state.last_active_h_ns = now;
+
+    var remaining_ns: i128 = 0;
+    const show_v = if (!can_v) false else if (near_v or state.dragging_v) true else blk: {
+        if (state.last_active_v_ns != 0) {
+            const elapsed = now - state.last_active_v_ns;
+            if (elapsed >= 0 and elapsed < scrollbar_reveal_ns) {
+                remaining_ns = @max(remaining_ns, scrollbar_reveal_ns - elapsed);
+                break :blk true;
+            }
+            state.last_active_v_ns = 0;
+        }
+        break :blk false;
+    };
+    const show_h = if (!can_h) false else if (near_h) true else blk: {
+        if (state.last_active_h_ns != 0) {
+            const elapsed = now - state.last_active_h_ns;
+            if (elapsed >= 0 and elapsed < scrollbar_reveal_ns) {
+                remaining_ns = @max(remaining_ns, scrollbar_reveal_ns - elapsed);
+                break :blk true;
+            }
+            state.last_active_h_ns = 0;
+        }
+        break :blk false;
+    };
+
+    if (remaining_ns > 0) {
+        const micros = std.math.clamp(@divTrunc(remaining_ns, std.time.ns_per_us), 1, std.math.maxInt(i32));
+        dvui.timer(state_id.update("sb-hide"), @intCast(micros));
+    }
+
+    const current_fade = animLerp(state_id, "sb-fade", state.fade_from, state.fade_to);
+    if (show_v != state.target_v) {
+        state.target_v = show_v;
+        state.fade_from = current_fade;
+        state.fade_to = if (show_v) 1.0 else 0.0;
+        if (show_v) {
+            dvui.animation(state_id, "sb-fade", .{ .end_time = 140_000, .easing = dvui.easing.outCubic });
+        } else {
+            dvui.animation(state_id, "sb-fade", .{ .end_time = 260_000, .easing = dvui.easing.outCubic });
+        }
+    }
+    const visibility = std.math.clamp(animLerp(state_id, "sb-fade", state.fade_from, state.fade_to), 0, 1);
+
+    const emphasized = near_v or state.dragging_v;
+    const current_hover = animLerp(state_id, "sb-hover", state.hover_from, state.hover_to);
+    if (emphasized != state.target_hover) {
+        state.target_hover = emphasized;
+        state.hover_from = current_hover;
+        state.hover_to = if (emphasized) 1.0 else 0.0;
+        dvui.animation(state_id, "sb-hover", .{ .end_time = 120_000, .easing = dvui.easing.outCubic });
+    }
+    const hover_t = std.math.clamp(animLerp(state_id, "sb-hover", state.hover_from, state.hover_to), 0, 1);
+
+    // Vertical scrollbar is rendered by us in the right gutter so it does not cover cards.
+    effective.vertical_bar = .hide;
+    effective.horizontal_bar = if (init_opts.horizontal_bar == .hide) .hide else if (show_h) .auto_overlay else .hide;
+
+    const area = dvui.scrollArea(src, effective, opts);
+    const rs = area.data().rectScale();
+    const subwin = dvui.subwindowCurrentId();
+    state.rect = rs.r;
+    state.scale = rs.s;
+    state.subwindow = subwin;
+
+    if (can_v and visibility > 0.01 and !rs.r.empty()) {
+        const bar_w = (5.0 + 2.0 * hover_t) * rs.s;
+        const bar_x = @min(rs.r.x + rs.r.w + scrollbar_gutter_gap * rs.s, win_r.x + win_r.w - bar_w - 4 * rs.s);
+        const track_y = rs.r.y + 2 * rs.s;
+        const track_h = @max(0, rs.r.h - 4 * rs.s);
+        if (track_h > 0) {
+            const total_h = si.viewport.h + max_v;
+            const thumb_h = @min(track_h, @max(28 * rs.s, track_h * (si.viewport.h / @max(1, total_h))));
+            const travel = @max(0, track_h - thumb_h);
+            var fraction = if (max_v > 0) std.math.clamp(si.viewport.y / max_v, 0, 1) else 0;
+            var thumb_y = track_y + travel * fraction;
+            const hit_rect: dvui.Rect.Physical = .{ .x = bar_x - 4 * rs.s, .y = track_y, .w = bar_w + 8 * rs.s, .h = track_h };
+
+            if (show_v or state.dragging_v) {
+                for (dvui.events()) |*event| {
+                    if (event.evt != .mouse) continue;
+                    const mouse = event.evt.mouse;
+                    if (state.dragging_v and mouse.action == .release and mouse.button == .left) {
+                        state.dragging_v = false;
+                        state.last_active_v_ns = now;
+                        event.handle(@src(), area.data());
+                        continue;
+                    }
+                    if (mouse.floating_win != subwin and !state.dragging_v) continue;
+                    if (!event.handled and mouse.action == .press and mouse.button == .left and hit_rect.contains(mouse.p)) {
+                        state.dragging_v = true;
+                        if (mouse.p.y >= thumb_y and mouse.p.y <= thumb_y + thumb_h) {
+                            state.drag_offset_y = mouse.p.y - thumb_y;
+                        } else {
+                            state.drag_offset_y = thumb_h / 2;
+                            const jumped = std.math.clamp(mouse.p.y - state.drag_offset_y, track_y, track_y + travel);
+                            si.viewport.y = if (travel > 0) ((jumped - track_y) / travel) * max_v else 0;
+                            state.last_y = si.viewport.y;
+                        }
+                        state.last_active_v_ns = now;
+                        event.handle(@src(), area.data());
+                    } else if (state.dragging_v and mouse.action == .position) {
+                        const next_y = std.math.clamp(mouse.p.y - state.drag_offset_y, track_y, track_y + travel);
+                        si.viewport.y = if (travel > 0) ((next_y - track_y) / travel) * max_v else 0;
+                        state.last_y = si.viewport.y;
+                        state.last_active_v_ns = now;
+                    }
+                }
+            }
+
+            fraction = if (max_v > 0) std.math.clamp(si.viewport.y / max_v, 0, 1) else 0;
+            thumb_y = track_y + travel * fraction;
+            const prev_clip = dvui.clipGet();
+            const clip_x = @min(prev_clip.x, bar_x - 1);
+            const clip_r = @max(prev_clip.x + prev_clip.w, bar_x + bar_w + 1);
+            const wide_clip = win_r.intersect(.{ .x = clip_x, .y = prev_clip.y, .w = clip_r - clip_x, .h = prev_clip.h });
+            dvui.clipSet(wide_clip);
+            defer dvui.clipSet(prev_clip);
+            const base_alpha: f32 = if (state.dragging_v) 215.0 else (130.0 + 55.0 * hover_t);
+            var thumb_color = theme.colors.muted;
+            thumb_color.a = @intFromFloat(@round(base_alpha * visibility));
+            theme.surface.fill(.{ .r = .{ .x = bar_x, .y = thumb_y, .w = bar_w, .h = thumb_h }, .s = rs.s }, .all(bar_w / 2), .{ .color = thumb_color });
+        }
+    }
+    return area;
+}
+
 pub fn scrollBody(src: std.builtin.SourceLocation) *dvui.ScrollAreaWidget {
-    return dvui.scrollArea(src, .{ .horizontal = .none }, .{ .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+    return scrollArea(src, .{ .horizontal = .none }, .{ .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
 }
 
 /// Content-bearing Bento panels share one surface, inset, and spacing rhythm.

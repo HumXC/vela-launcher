@@ -23,7 +23,7 @@ fn plain(src: std.builtin.SourceLocation, dir: @FieldType(dvui.BoxWidget.InitOpt
     return dvui.box(src, .{ .dir = dir }, (dvui.Options{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .background = false }).override(options));
 }
 fn rememberedScroll(src: std.builtin.SourceLocation, info: *dvui.ScrollInfo) *dvui.ScrollAreaWidget {
-    return dvui.scrollArea(src, .{ .horizontal = .none, .scroll_info = info }, .{ .expand = .both, .background = false, .padding = .all(0), .margin = .all(0), .border = .all(0) });
+    return components.scrollArea(src, .{ .horizontal = .none, .scroll_info = info }, .{ .expand = .both, .background = false, .padding = .all(0), .margin = .all(0), .border = .all(0) });
 }
 fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");

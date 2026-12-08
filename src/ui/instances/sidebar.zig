@@ -41,7 +41,7 @@ pub fn drawSidebar(ui: *Ui, store: *config.Store, manager: *manager_module.Manag
     if (components.sidebarAction(@src(), "new-instance", "新建实例", .{ .icon = dvui.entypo.plus, .selected = ui.mode == .create, .enabled = allowed })) queueSidebarAction(ui, .create, null, busy, enabled);
     if (components.sidebarAction(@src(), "get-modpacks", "获取整合包", .{ .selected = ui.mode == .packs, .enabled = allowed })) queueSidebarAction(ui, .packs, null, busy, enabled);
     _ = dvui.separator(@src(), .{ .tag = "instance-sidebar-separator", .expand = .horizontal, .margin = .{ .y = theme.spacing.sidebar_separator_before, .h = theme.spacing.sidebar_separator_after } });
-    const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-sidebar-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+    const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-sidebar-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
     defer scroll.deinit();
     if (doc.instances.len == 0) components.text(@src(), "暂无实例", theme.colors.muted);
     for (doc.instances) |instance| {

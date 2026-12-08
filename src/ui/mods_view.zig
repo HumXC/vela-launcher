@@ -521,7 +521,7 @@ pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
         dvui.labelNoFmt(@src(), components.ellipsize(entry.version orelse "版本未知", theme.bodyFont(), width), .{}, .{ .rect = .{ .x = 88, .y = 40, .w = width, .h = 24 }, .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = .all(0), .margin = .all(0), .background = false });
     }
     dvui.labelNoFmt(@src(), "依赖", .{}, .{ .font = theme.headingFont(), .min_size_content = .height(24), .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (compact) 8 else 16 }, .background = false, .color_text = .{ .color = theme.colors.foreground } });
-    const dependencies = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .max_size_content = .width(0), .padding = .{ .x = 8, .w = 8, .y = 4, .h = 4 }, .margin = .{ .h = if (compact) 8 else 24 }, .border = .all(1), .corners = .all(theme.cardRadius()), .background = true, .color_fill = .{ .color = theme.colors.inset }, .color_border = .{ .color = theme.colors.outline }, .tag = "mods-dependencies" });
+    const dependencies = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .max_size_content = .width(0), .padding = .{ .x = 8, .w = 8, .y = 4, .h = 4 }, .margin = .{ .h = if (compact) 8 else 24 }, .border = .all(1), .corners = .all(theme.cardRadius()), .background = true, .color_fill = .{ .color = theme.colors.inset }, .color_border = .{ .color = theme.colors.outline }, .tag = "mods-dependencies" });
     defer dependencies.deinit();
     if (entry.dependencies.len == 0) components.hint(@src(), if (entry.parse_failure != null) "无法读取依赖" else "没有声明依赖");
     for (entry.dependencies, 0..) |dependency, i| {

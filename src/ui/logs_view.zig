@@ -132,7 +132,7 @@ pub const View = struct {
             // Diagnostics can grow after exit or copy; keep their own bounded
             // scroll area so the output targets and log viewport stay reachable.
             const diagnostics_height = @min(theme.sizing.control_height, @max(2 * theme.spacing.panel_compact_padding, theme.monoFont().lineHeight() + theme.spacing.row_gap));
-            const status_area = dvui.scrollArea(@src(), .{ .horizontal = .none, .vertical_bar = .auto }, .{ .tag = "logs-status", .expand = .horizontal, .min_size_content = .{ .h = diagnostics_height }, .max_size_content = .height(diagnostics_height), .padding = R.all(0), .margin = R.all(0), .background = false });
+            const status_area = components.scrollArea(@src(), .{ .horizontal = .none, .vertical_bar = .auto }, .{ .tag = "logs-status", .expand = .horizontal, .min_size_content = .{ .h = diagnostics_height }, .max_size_content = .height(diagnostics_height), .padding = R.all(0), .margin = R.all(0), .background = false });
             {
                 defer status_area.deinit();
                 try self.status(controller, count);
@@ -181,7 +181,7 @@ pub const View = struct {
             defer viewport.deinit();
             const before = self.scroll.viewport.y;
             var user_scroll: dvui.Point = .{};
-            const area = dvui.scrollArea(@src(), .{ .scroll_info = &self.scroll, .vertical_bar = .show, .horizontal_bar = .auto, .user_scroll = &user_scroll }, .{ .tag = "logs-viewport", .expand = .both, .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.background) }, .padding = R.all(0), .margin = R.all(0), .corners = .all(0) });
+            const area = components.scrollArea(@src(), .{ .scroll_info = &self.scroll, .vertical_bar = .show, .horizontal_bar = .auto, .user_scroll = &user_scroll }, .{ .tag = "logs-viewport", .expand = .both, .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.background) }, .padding = R.all(0), .margin = R.all(0), .corners = .all(0) });
             // Scrollbars process input during area initialization, before the
             // container starts tracking user_scroll. Capture that movement now;
             // deinit also clamps after viewport growth, which is not user input.

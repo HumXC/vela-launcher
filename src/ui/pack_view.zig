@@ -235,7 +235,7 @@ pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {
             if (components.button(@src(), confirm_label, .{ .standalone = true, .enabled = ready and state.ready and text(&ui.name).len != 0, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-install" })) ui.queue(.install);
         }
     }
-    const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none, .scroll_info = if (ui.route == .catalog) &ui.catalog_scroll else &ui.detail_scroll }, .{ .expand = .both, .background = false, .padding = .all(0), .margin = .all(0), .border = .all(0) });
+    const scroll = components.scrollArea(@src(), .{ .horizontal = .none, .scroll_info = if (ui.route == .catalog) &ui.catalog_scroll else &ui.detail_scroll }, .{ .expand = .both, .background = false, .padding = .all(0), .margin = .all(0), .border = .all(0) });
     defer scroll.deinit();
     // Task failures belong to the task dialog, including after it is dismissed.
     const display_failure: ?anyerror = if (state.task == .none and ui.failure != state.failure) ui.failure else null;
@@ -436,7 +436,7 @@ pub fn dialogs(ui: *Ui, state: Presentation, allowed: bool) void {
     var total_buffer: [64]u8 = undefined;
     var speed_buffer: [64]u8 = undefined;
     {
-        const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{ .rect = .{ .y = layout.body_y, .w = width, .h = @max(0, layout.hint_y - layout.body_y - 16) }, .padding = .all(0), .margin = .all(0), .background = false });
+        const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .rect = .{ .y = layout.body_y, .w = width, .h = @max(0, layout.hint_y - layout.body_y - 16) }, .padding = .all(0), .margin = .all(0), .background = false });
         defer scroll.deinit();
         for (state.details.files[0..@min(state.details.file_count, state.details.files.len)], 0..) |*file, index| {
             const percent = metrics.fraction(file.received, file.total);

@@ -34,7 +34,7 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
             if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .destructive = true, .placement = .footer })) choice = .cancel_and_quit;
         }
         {
-            const content = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{
+            const content = components.scrollArea(@src(), .{ .horizontal = .none }, .{
                 .tag = "shutdown-information",
                 .expand = .both,
                 .padding = R.all(0),
