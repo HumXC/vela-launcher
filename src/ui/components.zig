@@ -33,6 +33,7 @@ pub const entryOptions = controls.entryOptions;
 pub const entry = controls.entry;
 pub const field = controls.field;
 pub const dropdown = controls.dropdown;
+pub const standaloneDropdown = controls.standaloneDropdown;
 pub const CheckboxOptions = controls.CheckboxOptions;
 pub const checkboxOptions = controls.checkboxOptions;
 pub const checkboxStyled = controls.checkboxStyled;

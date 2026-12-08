@@ -61,6 +61,12 @@ pub fn renderImage(source: dvui.ImageSource, region: dvui.RectScale, options: dv
     try dvui.renderImage(source, region, resolved);
 }
 
+pub fn outlineRect(rs: dvui.RectScale, corners_in: dvui.CornerRect, width: f32, color: dvui.ColorOrGradient) void {
+    if (width <= 0) return;
+    const corners = corners_in.finalize(null);
+    rs.r.insetAll(width * rs.s / 2).stroke(corners.scale(rs.s, dvui.CornerRect.Physical), .{ .thickness = width * rs.s, .color = color.scale(rs.s), .after = true });
+}
+
 /// A stroke shares the fill's outer contour at every width, including keyboard focus.
 pub fn outline(data: *dvui.WidgetData, width: f32, color: dvui.ColorOrGradient) void {
     if (!data.visible() or width <= 0) return;

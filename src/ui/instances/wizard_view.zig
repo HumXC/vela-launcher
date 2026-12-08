@@ -50,6 +50,7 @@ fn wizardSearch(src: std.builtin.SourceLocation, name: []const u8, tag: []const 
     input.init(src, .{ .text = .{ .buffer = buffer }, .placeholder = name }, components.entryOptions(name, .{ .tag = tag }).override(.{ .margin = .{ .h = if (dvui.windowRect().h < 480) theme.spacing.row_gap else theme.spacing.section_gap }, .tab_index = if (enabled) null else 0 }));
     defer input.deinit();
     if (enabled) input.processEvents();
+    theme.entryBackdrop(input.data());
     input.draw();
 }
 
@@ -159,6 +160,7 @@ fn wizardName(ui: *Ui, enabled: bool) void {
             dvui.refresh(null, @src(), input.data().id);
         }
     }
+    theme.entryBackdrop(input.data());
     input.draw();
 }
 

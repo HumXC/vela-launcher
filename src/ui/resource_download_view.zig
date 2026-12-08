@@ -87,6 +87,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             // click until the first glyph. Keep that click from moving typed text.
             if (was_empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
             if (input.data().id == dvui.focusedWidgetId()) input.init_opts.placeholder = null;
+            theme.entryBackdrop(input.data());
             input.draw();
             input.deinit();
         }
@@ -97,7 +98,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             defer source_row.deinit();
             var choice: usize = if (ui.provider == .modrinth) 0 else 1;
             const previous = choice;
-            _ = components.dropdown(@src(), "资源来源", &.{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else "CurseForge（未配置）" }, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
+            _ = components.standaloneDropdown(@src(), "资源来源", &.{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else "CurseForge（未配置）" }, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
             if (components.button(@src(), if (ui.job == .search) "搜索中…" else "搜索", .{ .standalone = true, .enabled = ready, .primary = true, .placement = .footer, .min_width = 96, .tag = "resource-search" })) ui.queue(.search);
             if (choice != previous and ready) {
                 if (choice == 1 and !snapshot.curseforge_available) ui.failure = error.ProviderDisabled else ui.queue(.{ .provider = if (choice == 0) .modrinth else .curseforge });

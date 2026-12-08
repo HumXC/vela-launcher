@@ -296,6 +296,7 @@ fn drawSearch(ui: *Ui) void {
     }));
     defer input.deinit();
     input.processEvents();
+    theme.entryBackdrop(input.data());
     input.draw();
 }
 fn drawToolbar(ui: *Ui) void {
@@ -325,7 +326,7 @@ fn drawToolbar(ui: *Ui) void {
     const controls = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = if (narrow) .horizontal else .none, .gravity_x = if (narrow) 0 else 1, .padding = .all(0), .margin = .all(0), .background = false });
     defer controls.deinit();
     const sort_geometry = theme.controlGeometry(theme.bodyFont().lineHeight(), height, 0, 16, 1);
-    _ = components.dropdown(@src(), "排序", &.{ "名称 A–Z", "名称 Z–A", "文件时间：最新", "文件时间：最早" }, .{ .choice = &sort_index }, .{}, .{ .tag = "mods-sort", .expand = if (narrow) .horizontal else .none, .min_size_content = .{ .w = if (narrow) 0 else 180, .h = height }, .max_size_content = .width(if (narrow) 0 else 180), .padding = sort_geometry.padding, .margin = .{ .w = 8 } });
+    _ = components.standaloneDropdown(@src(), "排序", &.{ "名称 A–Z", "名称 Z–A", "文件时间：最新", "文件时间：最早" }, .{ .choice = &sort_index }, .{}, .{ .tag = "mods-sort", .expand = if (narrow) .horizontal else .none, .min_size_content = .{ .w = if (narrow) 0 else 180, .h = height }, .max_size_content = .width(if (narrow) 0 else 180), .padding = sort_geometry.padding, .margin = .{ .w = 8 } });
     if (components.iconButton(@src(), "网格", dvui.entypo.grid, .{ .standalone = true, .selected = !ui.list, .size = height, .tag = "mods-grid" })) ui.queue(.{ .list_view = false }) catch |err| {
         ui.failure = err;
     };

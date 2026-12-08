@@ -264,6 +264,7 @@ pub fn draw(
         }));
         defer picker.deinit();
         if (picker.dropped()) {
+            theme.popupBackdrop(dvui.parentGet().data());
             if (auto_local) |local| {
                 if (picker.addChoiceLabel(fmt("自动选择（Java {d} · 已安装）", .{local.major}))) state.selectAuto();
                 for (registered) |runtime| {

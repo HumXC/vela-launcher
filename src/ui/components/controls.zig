@@ -363,6 +363,7 @@ pub const EntryOptions = struct {
     gap_after: f32 = style.spacing.field_gap,
     enabled: bool = true,
     digits_only: bool = false,
+    standalone: bool = false,
 };
 
 /// Custom editors (including credentials) share these options without exposing secrets.
@@ -391,6 +392,7 @@ pub fn entry(src: std.builtin.SourceLocation, name: []const u8, buffer: []u8, op
         control.processEvents();
         if (options.digits_only) control.filterIn("0123456789");
     } else if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetDisabled(node);
+    if (options.standalone) theme.entryBackdrop(control.data());
     control.draw();
     if (@import("builtin").is_test) {
         if (options.tag) |name_tag| {
@@ -428,9 +430,70 @@ fn dropdownOptions(name: []const u8, entries: []const []const u8) dvui.Options {
     });
 }
 
+fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) bool {
+    const selected_idx: ?usize = switch (choice) {
+        .choice => |ptr| ptr.*,
+        .choice_nullable => |ptr| ptr.*,
+    };
+    const label: ?[]const u8 = if (selected_idx) |idx| (if (idx < entries.len) entries[idx] else null) else null;
+    var dd: dvui.DropdownWidget = undefined;
+    dd.init(src, .{
+        .selected_index = selected_idx,
+        .label = label,
+        .placeholder = init_opts.placeholder,
+    }, options);
+    defer dd.deinit();
+    var changed = false;
+    if (dd.dropped()) {
+        theme.popupBackdrop(dvui.parentGet().data());
+        for (entries, 0..) |entry_label, i| {
+            if (dd.addChoiceLabel(entry_label)) {
+                switch (choice) {
+                    .choice => |ptr| {
+                        if (ptr.* != i) changed = true;
+                        ptr.* = i;
+                    },
+                    .choice_nullable => |ptr| {
+                        if (ptr.* == null or ptr.*.? != i) changed = true;
+                        ptr.* = i;
+                    },
+                }
+            }
+        }
+    }
+    return changed;
+}
+
 /// Shared control geometry with explicit per-form tags and layout overrides.
 pub fn dropdown(src: std.builtin.SourceLocation, name: []const u8, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) bool {
-    return dvui.dropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options));
+    return runDropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options));
+}
+
+/// Standalone dropdown rendered directly over wallpaper with panel blur backdrop.
+pub fn standaloneDropdown(src: std.builtin.SourceLocation, name: []const u8, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) bool {
+    const resolved = dropdownOptions(name, entries).override(options);
+    const wrapper = dvui.box(src, .{}, .{
+        .expand = resolved.expand,
+        .min_size_content = resolved.min_size_content,
+        .max_size_content = resolved.max_size_content,
+        .gravity_x = resolved.gravity_x,
+        .gravity_y = resolved.gravity_y,
+        .rect = resolved.rect,
+        .margin = resolved.margin,
+        .padding = R.all(0),
+        .border = R.all(0),
+        .corners = resolved.corners orelse .all(theme.controlRadius()),
+        .background = false,
+    });
+    defer wrapper.deinit();
+    theme.controlBackdrop(wrapper.data());
+    return runDropdown(@src(), entries, choice, init_opts, resolved.override(.{
+        .expand = .horizontal,
+        .rect = null,
+        .gravity_x = null,
+        .gravity_y = null,
+        .margin = R.all(0),
+    }));
 }
 
 pub const CheckboxOptions = struct {

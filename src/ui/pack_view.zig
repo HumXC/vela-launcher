@@ -170,7 +170,7 @@ const fmt = components.fmt;
 fn plain(src: std.builtin.SourceLocation, dir: @FieldType(dvui.BoxWidget.InitOptions, "dir"), options: dvui.Options) *dvui.BoxWidget {
     return dvui.box(src, .{ .dir = dir }, (dvui.Options{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .background = false }).override(options));
 }
-fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []const u8, buffer: []u8) void {
+fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []const u8, buffer: []u8, standalone: bool) void {
     var input: dvui.TextEntryWidget = undefined;
     const font = theme.bodyFont();
     const geometry = theme.textEntryGeometry(font.textHeight(), 0);
@@ -180,6 +180,7 @@ fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []cons
     input.processEvents();
     if (empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
     if (input.data().id == dvui.focusedWidgetId()) input.init_opts.placeholder = null;
+    if (standalone) theme.entryBackdrop(input.data());
     input.draw();
     input.deinit();
 }
@@ -254,11 +255,11 @@ fn searchControls(ui: *Ui, state: Presentation, ready: bool) void {
         {
             const query = plain(@src(), .vertical, .{ .margin = .{ .w = if (narrow) 0 else 16 } });
             defer query.deinit();
-            entry(@src(), "搜索整合包", "搜索名称或关键词", &ui.query);
+            entry(@src(), "搜索整合包", "搜索名称或关键词", &ui.query, true);
         }
         const source = plain(@src(), .horizontal, .{ .expand = if (narrow) .horizontal else .none, .min_size_content = .width(if (narrow) 0 else 324), .max_size_content = .width(if (narrow) 0 else 324), .margin = .{ .y = if (narrow) 8 else 0 } });
         defer source.deinit();
-        if (components.dropdown(@src(), "整合包来源", &.{ "Modrinth", if (state.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载" }, .{ .choice = &ui.provider_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .w = 8 }, .tag = "pack-source" }) and ready and ui.provider_choice == 2) ui.queue(.search);
+        if (components.standaloneDropdown(@src(), "整合包来源", &.{ "Modrinth", if (state.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载" }, .{ .choice = &ui.provider_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .w = 8 }, .tag = "pack-source" }) and ready and ui.provider_choice == 2) ui.queue(.search);
         if (components.button(@src(), if (state.busy) "搜索中…" else "搜索", .{ .enabled = ready, .primary = true, .min_width = 96, .placement = .footer, .tag = "pack-search" })) ui.queue(.search);
     }
     const filters = plain(@src(), .horizontal, .{ .margin = .{ .h = 16 } });
@@ -266,9 +267,9 @@ fn searchControls(ui: *Ui, state: Presentation, ready: bool) void {
     {
         const game = plain(@src(), .vertical, .{ .margin = .{ .w = 16 } });
         defer game.deinit();
-        entry(@src(), "游戏版本筛选", "全部游戏版本", &ui.minecraft);
+        entry(@src(), "游戏版本筛选", "全部游戏版本", &ui.minecraft, true);
     }
-    _ = components.dropdown(@src(), "加载器筛选", &.{ "全部加载器", "Fabric", "Forge", "NeoForge", "Quilt" }, .{ .choice = &ui.loader_choice }, .{}, .{ .expand = .horizontal, .margin = .all(0), .tag = "pack-loader" });
+    _ = components.standaloneDropdown(@src(), "加载器筛选", &.{ "全部加载器", "Fabric", "Forge", "NeoForge", "Quilt" }, .{ .choice = &ui.loader_choice }, .{}, .{ .expand = .horizontal, .margin = .all(0), .tag = "pack-loader" });
 }
 fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
     if (state.busy) {
@@ -347,7 +348,7 @@ fn local(ui: *Ui, state: Presentation, ready: bool) void {
         const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 }, .margin = .{ .h = 16 } });
         defer card.deinit();
         components.fieldLabel(@src(), "整合包文件");
-        entry(@src(), "整合包归档", "选择 .mrpack 或 .zip 文件", &ui.archive);
+        entry(@src(), "整合包归档", "选择 .mrpack 或 .zip 文件", &ui.archive, false);
         if (components.button(@src(), "选择文件", .{ .enabled = ready, .tag = "pack-choose-archive" })) ui.queue(.choose_archive);
         if (components.button(@src(), "读取文件", .{ .enabled = ready and text(&ui.archive).len != 0 })) ui.queue(.inspect_archive);
         components.hint(@src(), "支持 Modrinth .mrpack 与 CurseForge 整合包 .zip。");
@@ -366,7 +367,7 @@ fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
         const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 }, .margin = .{ .h = 16 }, .tag = "pack-name-card" });
         defer card.deinit();
         components.fieldLabel(@src(), "实例名称");
-        entry(@src(), "实例名称", "输入实例名称", &ui.name);
+        entry(@src(), "实例名称", "输入实例名称", &ui.name, false);
     }
     if (state.pack) |pack| {
         packSummary(pack);

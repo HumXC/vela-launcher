@@ -67,6 +67,7 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
             ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
         }
         if (picker.dropped()) {
+            theme.popupBackdrop(dvui.parentGet().data());
             if (picker.addChoiceLabel("自动选择")) chooseJava(&ui.draft, registered_java, 0) catch |err| {
                 ui.failure = err;
             };

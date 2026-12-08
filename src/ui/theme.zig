@@ -69,6 +69,58 @@ pub fn panelFill(data: *dvui.WidgetData, state: dvui.Options) void {
     surface.fill(material.bounds(), .{}, color);
 }
 
+/// Paints the blurred wallpaper behind a standalone control (input or dropdown)
+/// before the widget paints its own translucent surface fill and border.
+pub fn controlBackdrop(data: *dvui.WidgetData) void {
+    if (dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return;
+    if (backdrop_image == null or backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100 or backdrop_settings.background_mode != .image or !data.visible()) return;
+    const region = data.backgroundRectScale();
+    const corners = data.options.cornersGet();
+    var material = surface.Material.start(region, corners) orelse return;
+    defer material.finish();
+    var settings = backdrop_settings;
+    settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+    background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+}
+
+/// Repaints a standalone TextEntryWidget interior with blurred wallpaper + surface
+/// fill after init() (which already painted its fill) and before draw() renders text.
+pub fn entryBackdrop(data: *dvui.WidgetData) void {
+    if (dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return;
+    if (backdrop_image == null or backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100 or backdrop_settings.background_mode != .image or !data.visible()) return;
+    const region = data.backgroundRectScale();
+    const corners = data.options.cornersGet();
+    const color = data.options.color(.fill);
+    var material = surface.Material.start(region, corners) orelse return;
+    defer material.finish();
+    var settings = backdrop_settings;
+    settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+    background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+    surface.fill(material.bounds(), .{}, color);
+}
+
+/// Applies backdrop blur + translucent panel tint to a floating dropdown/menu
+/// popup after its container is installed and before its items are drawn.
+pub fn popupBackdrop(data: *dvui.WidgetData) void {
+    const subwindow_id = dvui.subwindowCurrentId();
+    var target = data;
+    var depth: usize = 0;
+    while (target.id != subwindow_id and depth < 8) : (depth += 1) {
+        target = target.parent.data();
+    }
+    const region = target.borderRectScale();
+    const corners = dvui.CornerRect.all(controlRadius());
+    const previous_clip = dvui.clipGet();
+    dvui.clipSet(region.r);
+    defer dvui.clipSet(previous_clip);
+    modalBackdrop(region, corners);
+    if (comptime dvui.Backend.support_read_pixels) {
+        if (backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100) return;
+        surface.fill(region, corners, .{ .color = panelColor(colors.surface) });
+        surface.outlineRect(region, corners, 1, .{ .color = colors.control_outline });
+    }
+}
+
 pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
     if (!hasBackdrop(data)) {
         data.borderAndBackground(.{ .fill_color = state.color_fill });

@@ -129,7 +129,7 @@ pub fn drawHomeWithOptions(ui: *Ui, doc: *const config.Document, compact: bool) 
     };
     defer choices.deinit(ui.allocator);
     var choice = choices.choice;
-    if (components.dropdown(@src(), "启动目标", choices.labels, .{ .choice_nullable = &choice }, .{ .placeholder = "当前服务器不可用", .null_selectable = false }, .{ .tag = "home-server-target" })) {
+    if (components.standaloneDropdown(@src(), "启动目标", choices.labels, .{ .choice_nullable = &choice }, .{ .placeholder = "当前服务器不可用", .null_selectable = false }, .{ .tag = "home-server-target" })) {
         if (choice) |index| {
             if (choices.ids[index]) |id| ui.queue(.select, id) else ui.queue(.clear_server, null);
         }
