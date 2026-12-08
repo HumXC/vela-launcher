@@ -18,6 +18,7 @@ pub const Ui = struct {
     allow_mutations: bool = true,
     picker: ?*file_picker.Service = null,
     ticket: ?file_picker.Ticket = null,
+    last_image_dir: ?[]u8 = null,
     draft: appearance.Settings,
     baseline: appearance.Settings,
     hex: [32]u8 = @splat(0),
@@ -51,6 +52,7 @@ pub const Ui = struct {
         self.discardPicker();
         self.preview_image.deinit();
         self.applied_image.deinit();
+        if (self.last_image_dir) |dir| self.a.free(dir);
         freeSettings(self.a, self.draft);
         freeSettings(self.a, self.baseline);
         self.* = undefined;
@@ -134,6 +136,12 @@ pub fn beginFrame(ui: *Ui, store: *config.Store) void {
         if (result.failure) |err| {
             ui.failure = err;
         } else if (result.path) |path| {
+            if (std.fs.path.dirname(path)) |dir| {
+                if (ui.a.dupe(u8, dir)) |owned_dir| {
+                    if (ui.last_image_dir) |old| ui.a.free(old);
+                    ui.last_image_dir = owned_dir;
+                } else |_| {}
+            }
             ui.setPath(path) catch |err| {
                 ui.failure = err;
             };
@@ -186,11 +194,18 @@ pub fn drawBackground(ui: *Ui, store: *config.Store, bounds: R) void {
     if (settings.background_mode == .image) if (image) |artwork| background.draw(artwork, settings, screen);
 }
 
-fn imageName(path: []const u8) []const u8 {
-    const name = std.fs.path.basename(path);
-    const directory = std.fs.path.dirname(path) orelse return name;
-    const parent = std.fs.path.dirname(directory) orelse return name;
-    return if (std.mem.eql(u8, std.fs.path.basename(directory), "backgrounds") and std.mem.eql(u8, std.fs.path.basename(parent), ".vela")) "已保存的背景图片" else name;
+fn isManagedBackground(path: []const u8) bool {
+    const directory = std.fs.path.dirname(path) orelse return false;
+    const parent = std.fs.path.dirname(directory) orelse return false;
+    return std.mem.eql(u8, std.fs.path.basename(directory), "backgrounds") and std.mem.eql(u8, std.fs.path.basename(parent), ".vela");
+}
+
+fn pickerDefaultDir(ui: *const Ui) []const u8 {
+    if (ui.last_image_dir) |dir| return dir;
+    if (ui.draft.image_path) |path| {
+        if (!isManagedBackground(path)) return std.fs.path.dirname(path) orelse "";
+    }
+    return "";
 }
 
 pub fn draw(ui: *Ui, store: *config.Store) !void {
@@ -230,7 +245,7 @@ fn drawFooter(ui: *Ui, store: *config.Store) void {
     const compact = width < 440;
     const footer = dvui.box(@src(), .{ .dir = if (compact) .vertical else .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .min_size_content = .height(if (compact) 108 else 48), .padding = .all(0), .margin = .{ .y = 16 } });
     defer footer.deinit();
-    if (components.button(@src(), "恢复默认", .{ .tag = "theme-defaults", .placement = .footer, .standalone = true, .min_width = 0 })) ui.pending = .defaults;
+    if (components.button(@src(), "恢复默认", .{ .tag = "theme-defaults", .enabled = !settingsEqual(ui.draft, .{}), .placement = .footer, .standalone = true, .min_width = 0 })) ui.pending = .defaults;
     const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_x = 1, .padding = .all(0), .margin = .{ .y = if (compact) 12 else 0 } });
     defer actions.deinit();
     _ = dvui.spacer(@src(), .{ .expand = .horizontal });
@@ -359,17 +374,19 @@ fn drawBackgroundControls(ui: *Ui) void {
             } else {
                 _ = dvui.spacer(@src(), .{ .min_size_content = .{ .w = thumbnail_width, .h = thumbnail_width * 9 / 16 }, .margin = .{ .w = 16 } });
             }
-            const information = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5 });
+            const information = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .background = false });
             defer information.deinit();
-            components.text(@src(), if (ui.draft.image_path) |path| imageName(path) else "尚未选择图片", theme.colors.muted);
             if (components.shouldAlert(ui.preview_image.failure, &ui.alerted_preview_failure)) |err| components.alert(@src(), "背景图片错误", failureMessage(err));
-            if (ui.preview_image.job != null) components.text(@src(), "正在处理图片…", theme.colors.muted);
-            const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .{ .y = 8 } });
+            if (ui.preview_image.job != null) {
+                components.text(@src(), "正在处理图片…", theme.colors.muted);
+                _ = dvui.spacer(@src(), .{ .min_size_content = .height(8) });
+            }
+            const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .all(0), .background = false });
             defer actions.deinit();
             _ = dvui.spacer(@src(), .{ .expand = .horizontal });
-            if (components.button(@src(), if (ui.draft.image_path == null) "选择图片" else "替换图片", .{ .enabled = ui.ticket == null and ui.picker != null, .tag = "theme-image-choose", .min_width = 0 })) ui.pending = .choose_image;
+            if (components.button(@src(), if (ui.draft.image_path == null) "选择图片" else "替换图片", .{ .enabled = ui.ticket == null and ui.picker != null, .tag = "theme-image-choose", .placement = .footer, .min_width = 0 })) ui.pending = .choose_image;
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(12) });
-            if (components.button(@src(), "移除图片", .{ .enabled = ui.draft.image_path != null, .tag = "theme-image-remove", .min_width = 0 })) ui.pending = .remove_image;
+            if (components.button(@src(), "移除图片", .{ .enabled = ui.draft.image_path != null, .tag = "theme-image-remove", .placement = .footer, .min_width = 0 })) ui.pending = .remove_image;
         }
         if (ui.preview_image.failure != null and components.button(@src(), "重新读取图片", .{ .min_width = 0 })) ui.pending = .retry_image;
         components.hint(@src(), "PNG、JPEG、WebP · 最大 32 MiB、2400 万像素");
@@ -481,7 +498,7 @@ fn execute(ui: *Ui, store: *config.Store, command: Command) !void {
         .choose_image => {
             const picker = ui.picker orelse return error.FilePickerUnavailable;
             if (ui.ticket != null) return;
-            ui.ticket = try picker.request(.{ .kind = .file, .title = "选择背景图片", .default_path = ui.draft.image_path orelse "", .extensions = background.extensions });
+            ui.ticket = try picker.request(.{ .kind = .file, .title = "选择背景图片", .default_path = pickerDefaultDir(ui), .extensions = background.extensions });
             ui.edited();
         },
         .remove_image => {
@@ -601,13 +618,22 @@ pub fn dialogs(ui: *Ui, store: *config.Store) !void {
     if (ui.navigation == null and !ui.close_requested) return;
     const dialog = components.modal(@src(), "保存主题更改？", 420);
     defer dialog.deinit();
+    for (dvui.events()) |*event| {
+        if (!dvui.eventMatch(event, .{ .id = dialog.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = dialog.data().rectScale().r })) continue;
+        if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+            event.handle(@src(), dialog.data());
+            ui.pending = .cancel_navigation;
+        }
+    }
     components.text(@src(), "主题草稿尚未保存。保存后离开，或放弃本次更改。", theme.colors.foreground);
     if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "主题操作失败", failureMessage(err));
-    const actions = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .{ .y = 16 } });
+    const actions = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .{ .y = 16 }, .background = false });
     defer actions.deinit();
-    if (components.button(@src(), "保存并离开", .{ .enabled = ui.canApply(store), .primary = true, .expand = true, .tag = "theme-navigation-save" })) ui.pending = .save_navigation;
-    if (components.button(@src(), "放弃更改", .{ .expand = true, .tag = "theme-navigation-discard" })) ui.pending = .discard_navigation;
-    if (components.button(@src(), "取消", .{ .expand = true, .tag = "theme-navigation-cancel" })) ui.pending = .cancel_navigation;
+    if (components.button(@src(), "保存并离开", .{ .enabled = ui.canApply(store), .primary = true, .expand = true, .placement = .footer, .tag = "theme-navigation-save" })) ui.pending = .save_navigation;
+    _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
+    if (components.button(@src(), "放弃更改", .{ .expand = true, .destructive = true, .placement = .footer, .tag = "theme-navigation-discard" })) ui.pending = .discard_navigation;
+    _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
+    if (components.button(@src(), "取消", .{ .expand = true, .placement = .footer, .tag = "theme-navigation-cancel" })) ui.pending = .cancel_navigation;
 }
 
 test "dirty theme navigation preserves drafts and permits discard during shutdown" {
