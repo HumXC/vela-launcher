@@ -78,44 +78,8 @@ pub const Options = struct {
 fn probeJava(_: ?*anyopaque, a: A, io: Io, path: []const u8, cancel: ?*const CancelToken) !java_manager.Runtime {
     return java_manager.probe(a, io, path, cancel);
 }
-fn copiedErrorValue(comptime T: type) bool {
-    return switch (@typeInfo(T)) {
-        .error_set => true,
-        .optional => |info| copiedErrorValue(info.child),
-        else => false,
-    };
-}
-fn clone(comptime T: type, a: A, value: T) anyerror!T {
-    switch (@typeInfo(T)) {
-        .@"struct" => |info| {
-            var result: T = undefined;
-            inline for (info.field_names, info.field_types) |field_name, field_type| {
-                @field(result, field_name) = if (comptime copiedErrorValue(field_type)) @field(value, field_name) else try clone(field_type, a, @field(value, field_name));
-            }
-            return result;
-        },
-        .@"union" => |info| {
-            const tag = std.meta.activeTag(value);
-            inline for (info.field_names, info.field_types) |field_name, field_type| if (std.mem.eql(u8, field_name, @tagName(tag))) {
-                return @unionInit(T, field_name, if (comptime copiedErrorValue(field_type)) @field(value, field_name) else try clone(field_type, a, @field(value, field_name)));
-            };
-            unreachable;
-        },
-        .optional => |info| {
-            if (comptime copiedErrorValue(info.child)) return value;
-            return if (value) |v| try clone(info.child, a, v) else null;
-        },
-        .pointer => |info| {
-            if (info.size != .slice) return value;
-            const out = try a.alloc(info.child, value.len);
-            for (value, out) |v, *dest| {
-                dest.* = if (comptime copiedErrorValue(info.child)) v else try clone(info.child, a, v);
-            }
-            return out;
-        },
-        else => return value,
-    }
-}
+
+const clone = @import("../core/pack_install.zig").clone;
 fn textEqual(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
@@ -468,7 +432,6 @@ const Core = struct {
     services: ?Services = null,
     phase: Phase = .idle,
     failure: ?anyerror = null,
-    publication_failure: bool = false,
     serial: u64 = 0,
     last_generation: u64 = 0,
     role: ?JavaRole = null,
@@ -477,7 +440,6 @@ const Core = struct {
     download_token: ?DownloadToken = null,
     instance_owned: bool = false,
     cancel_requested: bool = false,
-    stopping: bool = false,
 
     fn registry(self: *Core) *tasks.Registry {
         return self.options.task_registry orelse &self.private_registry;
@@ -511,7 +473,6 @@ const Core = struct {
     }
     fn fail(self: *Core, err: anyerror) void {
         self.failure = if (err == error.Canceled) null else err;
-        self.publication_failure = false;
         self.cancelOwned();
     }
     fn beginCleanup(self: *Core) void {
@@ -660,7 +621,6 @@ pub const Controller = struct {
         core.phase = .preparing;
         core.failure = null;
         core.cancel_requested = false;
-        core.stopping = false;
         core.role = null;
         core.discovered = false;
     }
@@ -727,12 +687,10 @@ pub const Controller = struct {
         try core.captureCreated();
         services.instances.publish(services.store) catch |err| {
             core.failure = err;
-            core.publication_failure = true;
             return err;
         };
         core.instance_owned = false;
         core.failure = null;
-        core.publication_failure = false;
         core.job.?.task.?.reportDetails(services.instances.snapshot().details);
         core.phase = .cleaning;
     }

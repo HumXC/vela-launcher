@@ -67,7 +67,8 @@ test "pack online prepare shows a task then confirms or reports failure and canc
         defer arena.deinit();
         for (0..5000) |_| {
             if (download.entered.load(.acquire)) break;
-            if (page.installer.core.job.?.done.load(.acquire)) return page.installer.core.job.?.failure orelse error.DownloadEndedBeforeCallback;
+            page.installer.tickWithMutations(services, true);
+            if (page.installer.snapshot().phase != .inspecting) return page.installer.snapshot().failure orelse error.DownloadEndedBeforeCallback;
             try io.sleep(.fromMilliseconds(1), .awake);
         }
         try std.testing.expect(download.entered.load(.acquire));
@@ -84,9 +85,10 @@ test "pack online prepare shows a task then confirms or reports failure and canc
             page.finish(&model, &navigation, services, true);
         }
         download.release.store(true, .release);
-        page.installer.core.job.?.thread.?.join();
-        page.installer.core.job.?.thread = null;
-        page.installer.tickWithMutations(services, true);
+        while (page.installer.core.worker.isBusy()) {
+            page.installer.tickWithMutations(services, true);
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
         page.tickPresentation(services, true);
         try std.testing.expect(!page.opening);
         const result = try page.presentation(arena.allocator());
@@ -117,7 +119,7 @@ test "pack online prepare shows a task then confirms or reports failure and canc
                     try std.testing.expectEqual(@as(u64, bytes.len), result.details.received);
                 }
                 try std.testing.expectEqual(.failed, result.details.files[0].state);
-                try std.testing.expect(page.installer.core.job == null);
+                try std.testing.expect(page.installer.core.inspection == null and !page.installer.core.worker.isBusy());
                 try std.testing.expectEqualDeep(result.details, page.installer.details());
             }
             if (scenario == 4) {
@@ -127,7 +129,7 @@ test "pack online prepare shows a task then confirms or reports failure and canc
                 try std.testing.expectEqualStrings("assets", result.details.files[1].path());
                 try std.testing.expectEqual(error.ProtectedPath, result.details.files[1].failure.?);
                 try std.testing.expectEqualStrings("解压或检查整合包失败", @import("ui/pack_view.zig").failureStage(result.details.stage));
-                try std.testing.expect(page.installer.core.job == null);
+                try std.testing.expect(page.installer.core.inspection == null and !page.installer.core.worker.isBusy());
                 try std.testing.expectEqualDeep(result.details, page.installer.details());
             }
             page.ui.queue(.dismiss);
@@ -171,8 +173,10 @@ test "local pack inspection shows failure and cancellation in the task modal and
             page.ui.queue(.cancel);
             page.finish(&model, &navigation, services, true);
         }
-        page.installer.core.job.?.thread.?.join();
-        page.installer.core.job.?.thread = null;
+        while (page.installer.core.worker.isBusy()) {
+            page.installer.tickWithMutations(services, true);
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
         page.installer.tickWithMutations(services, true);
         page.tickPresentation(services, true);
         const result = try page.presentation(arena.allocator());

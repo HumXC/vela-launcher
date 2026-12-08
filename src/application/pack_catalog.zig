@@ -56,27 +56,7 @@ pub const Snapshot = struct {
 };
 const Request = union(enum) { search: Search, versions: struct { project: providers.Project, filter: Filter } };
 
-fn copy(comptime T: type, a: A, value: T) anyerror!T {
-    switch (@typeInfo(T)) {
-        .@"struct" => |info| {
-            var out: T = undefined;
-            inline for (info.field_names, info.field_types) |name, F| @field(out, name) = try copy(F, a, @field(value, name));
-            return out;
-        },
-        .@"union" => |info| {
-            inline for (info.field_names, info.field_types) |name, F| if (std.meta.activeTag(value) == @field(info.tag_type.?, name)) return @unionInit(T, name, try copy(F, a, @field(value, name)));
-            unreachable;
-        },
-        .optional => |info| return if (value) |v| try copy(info.child, a, v) else null,
-        .pointer => |info| {
-            if (info.size != .slice) return value;
-            const out = try a.alloc(info.child, value.len);
-            for (value, out) |v, *dest| dest.* = try copy(info.child, a, v);
-            return out;
-        },
-        else => return value,
-    }
-}
+const copy = @import("../core/pack_install.zig").clone;
 fn available(options: Options) bool {
     const ref = options.curseforge.credential_ref orelse return false;
     return options.curseforge.enabled and options.curseforge.terms_approved and

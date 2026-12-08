@@ -103,31 +103,7 @@ const Request = union(enum) {
     recover: []const u8,
 };
 
-fn clone(comptime T: type, a: A, value: T) anyerror!T {
-    switch (@typeInfo(T)) {
-        .@"struct" => |info| {
-            var result: T = undefined;
-            inline for (info.field_names, info.field_types) |field_name, field_type| @field(result, field_name) = try clone(field_type, a, @field(value, field_name));
-            return result;
-        },
-        .@"union" => |info| {
-            const tag = std.meta.activeTag(value);
-            inline for (info.field_names, info.field_types) |field_name, field_type| if (tag == @field(info.tag_type.?, field_name)) return @unionInit(T, field_name, try clone(field_type, a, @field(value, field_name)));
-            unreachable;
-        },
-        .optional => |info| {
-            if (@typeInfo(info.child) == .error_set) return value;
-            return if (value) |some| try clone(info.child, a, some) else null;
-        },
-        .pointer => |info| {
-            if (info.size != .slice) @compileError("Only slices are cloned");
-            const result = try a.alloc(info.child, value.len);
-            for (value, result) |item, *dest| dest.* = try clone(info.child, a, item);
-            return result;
-        },
-        else => return value,
-    }
-}
+const clone = @import("../core/pack_install.zig").clone;
 const Selection = struct {
     arena: std.heap.ArenaAllocator,
     instance: config.Instance,
