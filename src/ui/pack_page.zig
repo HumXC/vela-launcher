@@ -8,6 +8,7 @@ const instances_ui = @import("instances_view.zig");
 const config = @import("../core/config.zig");
 const paths_mod = @import("../core/instances.zig");
 const providers = @import("../core/content_providers.zig");
+const pack_cache = @import("../core/pack_cache_index.zig");
 const content = @import("../core/content_install.zig");
 const manifest = @import("../core/content_manifest.zig");
 const creation = @import("../application/instance_creation_controller.zig");
@@ -133,7 +134,10 @@ pub const Page = struct {
             self.lookup = .none;
             if (self.ui.active) {
                 if (result.failure) |err| {
-                    self.ui.failure = err;
+                    // When viewing a downloaded pack offline, keep its locally loaded cached versions.
+                    if (!(kind == .versions and self.ui.prefer_cached_version and self.ui.versions.len > 0)) {
+                        self.ui.failure = err;
+                    }
                 } else {
                     switch (kind) {
                         .search => {
@@ -146,7 +150,15 @@ pub const Page = struct {
                             self.ui.offset = self.pending_offset;
                             self.ui.catalog_scroll = .{};
                         },
-                        .versions => try self.ui.acceptVersions(result.versions),
+                        .versions => {
+                            const cached = try self.allocator.alloc(bool, result.versions.len);
+                            defer self.allocator.free(cached);
+                            const cache_root = self.browser.options.transport_options.cache_root;
+                            for (result.versions, cached) |v, *slot| {
+                                slot.* = if (cache_root) |root| pack_cache.isVersionCached(self.allocator, self.io, root, v) else false;
+                            }
+                            try self.ui.acceptVersions(result.versions, cached, self.ui.prefer_cached_version);
+                        },
                         .none => unreachable,
                     }
                 }
@@ -156,6 +168,11 @@ pub const Page = struct {
         if (self.opening and !state.busy) {
             self.opening = false;
             if (self.ui.active and state.phase == .ready) {
+                if (self.browser.options.transport_options.cache_root) |root| {
+                    if (self.ui.project) |project| if (self.ui.version()) |version| {
+                        pack_cache.record(self.allocator, self.io, root, project, version) catch {};
+                    };
+                }
                 self.ui.return_route = .detail;
                 self.ui.task_visible = false;
                 try self.confirm(services);
@@ -222,11 +239,64 @@ pub const Page = struct {
         const game = std.mem.trim(u8, view.text(&self.ui.submitted_minecraft), " ");
         return .{ .minecraft_version = if (game.len == 0) null else game, .loader = loader(self.ui.submitted_loader) };
     }
+    fn loadCachedCatalog(self: *Page, query: [513]u8, minecraft: [65]u8, selected_loader: usize) !void {
+        self.browser.cancel();
+        self.lookup = .none;
+        const game = std.mem.trim(u8, view.text(&minecraft), " ");
+        const mc_opt: ?[]const u8 = if (game.len == 0) null else game;
+        const loader_opt = loader(selected_loader);
+        var projects: std.ArrayList(providers.Project) = .empty;
+        defer projects.deinit(self.allocator);
+        var loaded: ?pack_cache.Owned = if (self.browser.options.transport_options.cache_root) |root| try pack_cache.load(self.allocator, self.io, root) else null;
+        defer if (loaded) |*owned| owned.deinit();
+        if (loaded) |owned| {
+            for (owned.entries) |entry| {
+                if (!pack_cache.matchesFilter(entry, view.text(&query), mc_opt, loader_opt)) continue;
+                var duplicate = false;
+                for (projects.items) |existing| {
+                    if (existing.provider == entry.provider and std.mem.eql(u8, existing.id, entry.project_id)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) try projects.append(self.allocator, pack_cache.toProject(entry));
+            }
+        }
+        try self.ui.acceptCatalog(projects.items, projects.items.len);
+        if (self.ui.icon_cache) |*icons| icons.resetRequests();
+        self.ui.submitted_query = query;
+        self.ui.submitted_minecraft = minecraft;
+        self.ui.submitted_loader = selected_loader;
+        self.ui.submitted_provider = 2;
+        self.ui.offset = 0;
+        self.ui.catalog_scroll = .{};
+    }
+    fn loadCachedVersions(self: *Page, project: providers.Project) !void {
+        const root = self.browser.options.transport_options.cache_root orelse return;
+        var loaded = try pack_cache.load(self.allocator, self.io, root);
+        defer loaded.deinit();
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const aa = arena.allocator();
+        var versions: std.ArrayList(providers.Version) = .empty;
+        for (loaded.entries) |entry| {
+            if (entry.provider != project.provider or !std.mem.eql(u8, entry.project_id, project.id)) continue;
+            try versions.append(aa, try pack_cache.toVersion(aa, entry));
+        }
+        if (versions.items.len == 0) return;
+        const flags = try aa.alloc(bool, versions.items.len);
+        @memset(flags, true);
+        try self.ui.acceptVersions(versions.items, flags, true);
+    }
     fn search(self: *Page, offset: u32, fresh: bool) !void {
         const query = if (fresh) self.ui.query else self.ui.submitted_query;
         const minecraft = if (fresh) self.ui.minecraft else self.ui.submitted_minecraft;
         const selected_loader = if (fresh) self.ui.loader_choice else self.ui.submitted_loader;
         const provider = if (fresh) self.ui.provider_choice else self.ui.submitted_provider;
+        if (provider == 2) {
+            try self.loadCachedCatalog(query, minecraft, selected_loader);
+            return;
+        }
         const game = std.mem.trim(u8, view.text(&minecraft), " ");
         try self.browser.search(.{ .query = view.text(&query), .provider = if (provider == 0) .modrinth else .curseforge, .filter = .{ .minecraft_version = if (game.len == 0) null else game, .loader = loader(selected_loader) }, .offset = offset });
         self.pending_query = query;
@@ -274,6 +344,8 @@ pub const Page = struct {
             .project => |index| {
                 try self.resetInstaller(services);
                 try self.ui.openProject(index);
+                self.ui.prefer_cached_version = self.ui.submitted_provider == 2;
+                if (self.ui.prefer_cached_version) try self.loadCachedVersions(self.ui.project.?);
                 try self.browser.loadVersions(self.ui.project.?, self.filter());
                 self.lookup = .versions;
             },

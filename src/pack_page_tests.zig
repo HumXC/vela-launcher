@@ -56,7 +56,7 @@ test "pack online prepare shows a task then confirms or reports failure and canc
         page.installer.core.options.backend_options.transport_options.fixture_context = &download;
         try page.ui.acceptCatalog(&.{.{ .provider = .modrinth, .id = "project1", .name = "Fixture pack", .official_page = "https://modrinth.com/modpack/project1" }}, 1);
         try page.ui.openProject(0);
-        try page.ui.acceptVersions(&.{.{ .provider = .modrinth, .project_id = "project1", .id = "version1", .name = "Release", .minecraft_versions = &.{"1.20.1"}, .loaders = &.{"vanilla"}, .dependencies = &.{}, .files = &.{.{ .filename = "fixture.mrpack", .hashes = .{ .sha1 = &hash }, .size = bytes.len, .primary = true, .download = .{ .remote = "https://cdn.modrinth.com/fixture.mrpack" } }} }});
+        try page.ui.acceptVersions(&.{.{ .provider = .modrinth, .project_id = "project1", .id = "version1", .name = "Release", .minecraft_versions = &.{"1.20.1"}, .loaders = &.{"vanilla"}, .dependencies = &.{}, .files = &.{.{ .filename = "fixture.mrpack", .hashes = .{ .sha1 = &hash }, .size = bytes.len, .primary = true, .download = .{ .remote = "https://cdn.modrinth.com/fixture.mrpack" } }} }}, &.{false}, false);
         page.ui.active = true;
         var model: @import("ui/model.zig").Model = .{};
         var navigation = @import("ui/instances_view.zig").Ui.init(a);
