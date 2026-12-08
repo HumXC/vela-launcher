@@ -10,7 +10,8 @@ const ButtonOptions = controls.ButtonOptions;
 const FormAction = controls.FormAction;
 const FormOptions = controls.FormOptions;
 const button = controls.button;
-const action = controls.action;
+const bentoPanel = controls.bentoPanel;
+const textBlock = controls.textBlock;
 const scrollBody = controls.scrollBody;
 const text = controls.text;
 
@@ -59,7 +60,14 @@ pub const ModalSectionOptions = struct {
 };
 
 pub fn modalSection(src: std.builtin.SourceLocation, options: ModalSectionOptions) *dvui.BoxWidget {
-    return theme.panel(src, .{}, .{ .tag = options.tag, .expand = if (options.expand) .both else .horizontal, .max_size_content = .width(0), .min_size_content = .height(@max(0, options.min_height - 2 * style.spacing.panel_compact_padding)), .padding = R.all(style.spacing.panel_compact_padding - style.sizing.control_border), .margin = .{ .h = options.gap_after }, .border = R.all(style.sizing.control_border), .corners = .all(theme.cardRadius()), .background = true, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .color_border = .{ .color = theme.colors.outline } });
+    return bentoPanel(src, .{
+        .tag = options.tag,
+        .expand = if (options.expand) .both else .horizontal,
+        .min_size_content = .height(@max(0, options.min_height - 2 * style.spacing.panel_compact_padding)),
+        .padding = R.all(style.spacing.panel_compact_padding - style.sizing.control_border),
+        .margin = .{ .h = options.gap_after },
+        .corners = .all(theme.cardRadius()),
+    });
 }
 
 pub fn alert(src: std.builtin.SourceLocation, heading: []const u8, message: []const u8) void {
@@ -113,9 +121,16 @@ pub fn modalWithClose(src: std.builtin.SourceLocation, name: []const u8, request
 
 /// A left aligned 24 px title replaces the platform window header and separator.
 pub fn modalTitle(src: std.builtin.SourceLocation, name: []const u8, tag: ?[]const u8) void {
-    const label = dvui.textLayout(src, .{}, .{ .tag = tag, .label = .{ .text = name }, .role = .label, .tab_index = 0, .font = theme.titleFont(), .color_text = .{ .color = theme.colors.foreground }, .expand = .horizontal, .min_size_content = .height(style.dialogs.title_height), .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = style.dialogs.title_gap }, .background = false });
-    label.addText(name, .{});
-    label.deinit();
+    textBlock(src, name, .{
+        .tag = tag,
+        .label = .{ .text = name },
+        .role = .label,
+        .tab_index = 0,
+        .font = theme.titleFont(),
+        .color_text = .{ .color = theme.colors.foreground },
+        .min_size_content = .height(style.dialogs.title_height),
+        .margin = .{ .h = style.dialogs.title_gap },
+    });
 }
 
 /// Shared panel geometry for dialogs with custom task or focus headers.

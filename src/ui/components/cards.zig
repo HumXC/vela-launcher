@@ -11,6 +11,7 @@ const buttonEvents = controls.buttonEvents;
 const controlText = controls.controlText;
 const tooltip = controls.tooltip;
 const bentoPanel = controls.bentoPanel;
+const fixedIcon = controls.fixedIcon;
 
 pub const Signal = enum { unknown, good, fair, poor, offline };
 
@@ -392,15 +393,9 @@ fn disclosureHeader(src: std.builtin.SourceLocation, key: []const u8, name: []co
                 .role = .none,
             });
             defer glyph.deinit();
-            dvui.icon(@src(), "disclosure-chevron", if (expanded.*) dvui.entypo.chevron_down else dvui.entypo.chevron_right, .{}, control.style().override(.{
-                .min_size_content = dvui.Size.all(style.sizing.icon),
-                .max_size_content = .size(dvui.Size.all(style.sizing.icon)),
+            fixedIcon(@src(), "disclosure-chevron", if (expanded.*) dvui.entypo.chevron_down else dvui.entypo.chevron_right, style.sizing.icon, control.style().override(.{
                 .gravity_x = 0.5,
-                .gravity_y = 0.5,
                 .color_text = .{ .color = if (control.hover or control.focused()) style.colors.accent else style.colors.muted },
-                .padding = R.all(0),
-                .margin = R.all(0),
-                .role = .none,
             }));
         }
         dvui.labelNoFmt(@src(), name, .{ .align_y = 0.5 }, control.style().override(.{ .tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}-label", .{key}) catch null, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false, .role = .none, .tab_index = 0 }));
@@ -489,7 +484,7 @@ pub fn managementCard(src: std.builtin.SourceLocation, name: []const u8, asset: 
     {
         const contents = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 0.5 });
         defer contents.deinit();
-        dvui.icon(@src(), name, asset, .{}, card.style().override(.{ .min_size_content = dvui.Size.all(style.cards.management_icon), .color_text = .{ .color = style.colors.accent }, .role = .none, .padding = R.all(0), .margin = .{ .h = style.cards.management_icon_gap } }));
+        fixedIcon(@src(), name, asset, style.cards.management_icon, card.style().override(.{ .gravity_y = 0, .color_text = .{ .color = style.colors.accent }, .margin = .{ .h = style.cards.management_icon_gap } }));
         controlText(@src(), name, card.style().override(.{ .font = theme.headingFont(), .padding = R.all(0), .margin = R.all(0) }));
     }
     return card.clicked();

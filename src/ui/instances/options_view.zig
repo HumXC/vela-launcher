@@ -19,7 +19,6 @@ const failureMessage = inst_state.failureMessage;
 const taskFailureOwned = inst_state.taskFailureOwned;
 const validText = inst_state.validText;
 const wizardFooterButton = wizard.wizardFooterButton;
-const wizardButtonState = wizard.wizardButtonState;
 
 fn fmt(comptime format: []const u8, args: anytype) []const u8 {
     return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
@@ -85,7 +84,7 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
         control.init(src, .{ .grayed = true, .draw_focus = false }, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .role = .combo_box, .tab_index = 0, .margin = R.all(0) }));
         dvui.tag("instance-settings-java-control", .{ .id = control.data().id, .rect = control.data().borderRectScale().r, .visible = control.data().visible() });
         defer control.deinit();
-        wizardButtonState(&control, false, false);
+        components.buttonState(&control, false, false);
         dvui.labelNoFmt(@src(), label, .{}, control.style().override(.{ .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .gravity_y = 0.5, .expand = .horizontal, .background = false }));
         dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{ .gravity_x = 1, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .role = .none, .background = false }));
     }
@@ -112,7 +111,7 @@ fn installedDebug(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void 
     var control: dvui.ButtonWidget = undefined;
     control.init(src, .{ .grayed = !enabled, .draw_focus = enabled }, .{ .tag = "instance-settings-debug", .label = .{ .text = "调试启动" }, .role = .ak_switch, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .min_size_content = .{ .h = metrics.control_height }, .padding = R.all(0), .border = R.all(0), .margin = R.all(0), .background = false, .tab_index = if (enabled) null else 0 });
     defer control.deinit();
-    wizardButtonState(&control, enabled, false);
+    components.buttonState(&control, enabled, false);
     if (enabled and control.clicked()) ui.draft.debug_launch = !ui.draft.debug_launch;
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (ui.draft.debug_launch) .ak_true else .ak_false);
     dvui.labelNoFmt(@src(), "调试启动", .{}, .{ .tag = "instance-settings-debug-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });

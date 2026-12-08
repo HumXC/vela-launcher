@@ -33,20 +33,6 @@ fn searchMatches(value: []const u8, query: []const u8) bool {
     return false;
 }
 
-pub fn wizardButtonEvents(control: *dvui.ButtonWidget, enabled: bool) void {
-    if (control.data().accesskit_node()) |node| if (!enabled) {
-        dvui.AccessKit.nodeSetDisabled(node);
-        dvui.AccessKit.nodeRemoveAction(node, .click);
-        dvui.AccessKit.nodeRemoveAction(node, .focus);
-    };
-    if (enabled) control.processEvents() else control.processHover();
-}
-
-pub fn wizardButtonState(control: *dvui.ButtonWidget, enabled: bool, material: bool) void {
-    wizardButtonEvents(control, enabled);
-    theme.buttonBackground(control, .{ .material = material });
-}
-
 fn wizardTab(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8, selected: bool, enabled: bool, horizontal_padding: f32, gap: f32) bool {
     var control: dvui.ButtonWidget = undefined;
     const font = theme.bodyFont();
@@ -64,7 +50,7 @@ fn wizardTab(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8,
         .tab_index = if (enabled) null else 0,
     }), selected and enabled));
     defer control.deinit();
-    wizardButtonState(&control, enabled, !(selected and enabled));
+    components.buttonState(&control, enabled, !(selected and enabled));
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
     dvui.labelNoFmt(@src(), name, .{}, control.style().override(.{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, tag))), .font = theme.fontSized(metrics.control_font), .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false }));
     return enabled and control.clicked();
@@ -135,7 +121,7 @@ fn wizardVersionRow(src: std.builtin.SourceLocation, key: []const u8, name: []co
         .tab_index = if (enabled) null else 0,
     }, false));
     defer control.deinit();
-    wizardButtonState(&control, enabled, true);
+    components.buttonState(&control, enabled, true);
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
     {
         const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = metrics.card_height - 2 * metrics.card_padding_y - 2 }, .padding = R.all(0), .margin = R.all(0), .background = false });
@@ -202,7 +188,7 @@ pub fn wizardFooterButton(src: std.builtin.SourceLocation, name: []const u8, tag
         .tab_index = if (enabled) null else 0,
     }));
     defer control.deinit();
-    wizardButtonState(&control, enabled, !(primary and enabled));
+    components.buttonState(&control, enabled, !(primary and enabled));
     var label_style = theme.foregroundOptions(control.style());
     // Keep disabled labels readable after ButtonWidget averages grayed colors.
     if (!enabled) label_style.color_text = .{ .color = theme.colors.muted };

@@ -10,14 +10,12 @@ const metrics = inst_state.metrics;
 const Ui = inst_state.Ui;
 const Draft = inst_state.Draft;
 const text = inst_state.text;
-const wizard = @import("wizard_view.zig");
 const Action = inst_state.Action;
 const Mode = inst_state.Mode;
 const setText = inst_state.setText;
 const settingsMode = inst_state.settingsMode;
 const closeDeleteConfirmation = inst_state.closeDeleteConfirmation;
 const failureMessage = inst_state.failureMessage;
-const wizardButtonState = wizard.wizardButtonState;
 
 fn fmt(comptime format: []const u8, args: anytype) []const u8 {
     return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
@@ -53,7 +51,7 @@ fn deleteModalButton(src: std.builtin.SourceLocation, name: []const u8, tag: []c
     }));
     defer control.deinit();
     if (enabled and focus_on_entry) dvui.focusWidget(control.data().id, null, null);
-    wizardButtonState(&control, enabled, false);
+    components.buttonState(&control, enabled, false);
     var label_style = theme.foregroundOptions(control.style());
     if (!enabled) label_style.color_text = .{ .color = theme.colors.muted };
     const bounds = control.data().contentRect();
