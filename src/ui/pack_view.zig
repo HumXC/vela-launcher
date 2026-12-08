@@ -27,6 +27,7 @@ pub const Presentation = struct {
     fraction: ?f32 = null,
     details: @import("../core/tasks.zig").Details = .{},
     publication_pending: bool = false,
+    canceling: bool = false,
     failure: ?anyerror = null,
     java_preview: preview_types.Snapshot = .{},
     registered_java: []const java_manager.Runtime = &.{},
@@ -443,7 +444,7 @@ pub fn dialogs(ui: *Ui, state: Presentation, allowed: bool) void {
     if (state.task == .working) {
         if (state.publication_pending) {
             if (components.button(@src(), "重试保存配置", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.retry_publication);
-        } else if (components.button(@src(), "取消任务", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
+        } else if (components.button(@src(), if (state.canceling) "正在取消…" else "取消任务", .{ .enabled = allowed and !state.canceling, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
     } else if (state.task == .complete) {
         if (components.button(@src(), "查看实例", .{ .enabled = allowed, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.view_instance);
     } else {

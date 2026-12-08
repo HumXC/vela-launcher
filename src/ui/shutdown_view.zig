@@ -23,6 +23,7 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
                 .gravity_y = 1,
                 .padding = R.all(0),
                 .margin = .{ .y = theme.style.dialogs.footer_gap },
+                .background = false,
             });
             defer actions.deinit();
             if (components.button(@src(), "不退出", .{ .tag = "shutdown-keep-open", .expand = true, .primary = true, .placement = .footer })) choice = .keep_open;
@@ -30,7 +31,7 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
                 if (dvui.tagGet("shutdown-keep-open")) |button| dvui.focusWidget(button.id, null, null);
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
-            if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .placement = .footer })) choice = .cancel_and_quit;
+            if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .destructive = true, .placement = .footer })) choice = .cancel_and_quit;
         }
         {
             const content = dvui.scrollArea(@src(), .{ .horizontal = .none }, .{
@@ -38,9 +39,11 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
                 .expand = .both,
                 .padding = R.all(0),
                 .margin = R.all(0),
+                .border = R.all(0),
+                .background = false,
             });
             defer content.deinit();
-            const information = components.modalSection(@src(), .{ .min_height = 116, .gap_after = 0, .tag = "shutdown-information-panel" });
+            const information = components.modalSection(@src(), .{ .min_height = 0, .gap_after = 0, .tag = "shutdown-information-panel" });
             defer information.deinit();
             {
                 const question = dvui.textLayout(@src(), .{}, .{
@@ -66,7 +69,7 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
                 const status = dvui.textLayout(@src(), .{}, .{
                     .expand = .horizontal,
                     .padding = R.all(0),
-                    .margin = .{ .h = 16 },
+                    .margin = R.all(0),
                     .color_text = .{ .color = theme.colors.muted },
                     .background = false,
                 });

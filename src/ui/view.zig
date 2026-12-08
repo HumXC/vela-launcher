@@ -463,7 +463,8 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.accounts) |accounts| if (services.accounts_ui) |ui| accounts_view.finishWithAllowed(ui, services.configuration, accounts, !gates.instances);
     // Run packs.finish before instances_view so queued pack navigation settles in the same frame.
     if (services.packs) |packs| if (services.instances_ui) |ui| if (creationServices(services, manager)) |bound| {
-        packs.finish(model, ui, bound, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
+        const pack_allowed = services.allow_mutations and (packs.installer.ownership().pinned or !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
+        packs.finish(model, ui, bound, pack_allowed);
     };
     const instances_gated = gates.instances or (if (services.packs) |packs| packs.installer.ownership().pinned else false);
     if (!instances_gated) {

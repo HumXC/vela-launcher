@@ -410,7 +410,7 @@ pub const Page = struct {
         const total = if (details.stage == .downloading) details.total_bytes else details.total;
         const completed = if (details.stage == .downloading) details.received else details.completed;
         const fraction: ?f32 = if (total) |count| if (count > 0) @min(1, @as(f32, @floatFromInt(completed)) / @as(f32, @floatFromInt(count))) else null else null;
-        return .{ .busy = state.busy or self.browser.snapshot().busy, .curseforge_available = self.browser.snapshot().curseforge_available, .pack = pack, .manual = manual.items, .ready = state.phase == .ready and state.blocker == null, .failure = state.failure, .stage = stage, .details = details, .fraction = fraction, .publication_pending = state.failure != null and phase == .awaiting_publication, .task = if (!self.ui.task_visible) .none else switch (state.phase) {
+        return .{ .busy = state.busy or self.browser.snapshot().busy, .curseforge_available = self.browser.snapshot().curseforge_available, .pack = pack, .manual = manual.items, .ready = state.phase == .ready and state.blocker == null, .failure = state.failure, .stage = stage, .details = details, .fraction = fraction, .publication_pending = state.failure != null and phase == .awaiting_publication, .canceling = state.phase == .creating and phase == .cleaning, .task = if (!self.ui.task_visible) .none else switch (state.phase) {
             .complete => .complete,
             .failed => .failed,
             .canceled => .canceled,
