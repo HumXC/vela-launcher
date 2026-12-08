@@ -22,7 +22,6 @@ let
       ../build.zig.zon
       ../build-support
       ../src
-      ../scripts
     ];
   };
   deps = callPackage ../deps.nix {

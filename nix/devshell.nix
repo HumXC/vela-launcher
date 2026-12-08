@@ -16,6 +16,9 @@
   libusb1,
   alsa-lib,
   udev,
+  libsecret,
+  fontconfig,
+  xdg-utils,
   libxkbcommon,
   zulu21,
   zulu25,
@@ -45,12 +48,16 @@ let
           ;;
       ''}
       build|build-exe|build-lib|build-obj|test|run|translate-c)
-        exec ${zig}/bin/zig "$cmd" --color on "$@" \
-          2> >(sed '/failed command:/d' >&2)
+        status=0
+        ${zig}/bin/zig "$cmd" --color auto "$@" 2> >(sed '/failed command:/d' >&2) || status=$?
+        wait
+        exit "$status"
         ;;
       *)
-        exec ${zig}/bin/zig "$cmd" "$@" \
-          2> >(sed '/failed command:/d' >&2)
+        status=0
+        ${zig}/bin/zig "$cmd" "$@" 2> >(sed '/failed command:/d' >&2) || status=$?
+        wait
+        exit "$status"
         ;;
     esac
   '';
@@ -81,6 +88,8 @@ mkShellNoCC (
       glslang
       libxkbcommon
       zenity
+      fontconfig
+      xdg-utils
     ]
     ++ lib.optionals stdenv.hostPlatform.isDarwin [
       apple-sdk
@@ -102,6 +111,7 @@ mkShellNoCC (
       wayland
       udev
       libglvnd
+      libsecret
     ];
   }
   // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
