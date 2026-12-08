@@ -25,6 +25,8 @@ pub const Image = struct {
     variant_sizes: [4][2]u32 = .{ .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 } },
     digest: [32]u8,
     extension: []const u8,
+    io: ?std.Io = null,
+    source_size: u64 = 0,
 
     pub fn retain(self: *Image) *Image {
         self.refs += 1;
@@ -34,7 +36,7 @@ pub const Image = struct {
         self.refs -= 1;
         if (self.refs != 0) return;
         for (self.pixels) |pixels| if (pixels.len > 0) heap.free(pixels);
-        heap.free(self.bytes);
+        if (self.bytes.len > 0) heap.free(self.bytes);
         heap.free(self.path);
         heap.destroy(self);
     }
@@ -46,10 +48,24 @@ pub const Image = struct {
             else => 0,
         };
         if (index != 0 and self.pixels[index].len == 0 and self.pixels[0].len > 0) {
-            if (buildBlurredVariant(self.pixels[0], self.width, self.height, blur_radius)) |variant| {
+            const loaded: ?BlurredVariant = if (self.io) |io|
+                if (isManagedBackground(self.path) and self.source_size > 0)
+                    loadCachedVariant(io, self.path, blur_radius, self.source_size) catch null
+                else
+                    null
+            else
+                null;
+            if (loaded) |variant| {
                 self.pixels[index] = variant.pixels;
                 self.variant_sizes[index] = .{ variant.width, variant.height };
                 dvui.textureInvalidateCache((dvui.ImageSource{ .pixelsPMA = .{ .rgba = variant.pixels, .width = variant.width, .height = variant.height } }).hash());
+            } else if (buildBlurredVariant(self.pixels[0], self.width, self.height, blur_radius)) |variant| {
+                self.pixels[index] = variant.pixels;
+                self.variant_sizes[index] = .{ variant.width, variant.height };
+                dvui.textureInvalidateCache((dvui.ImageSource{ .pixelsPMA = .{ .rgba = variant.pixels, .width = variant.width, .height = variant.height } }).hash());
+                if (self.io) |io| if (isManagedBackground(self.path) and self.source_size > 0) {
+                    saveCachedVariant(io, self.path, blur_radius, self.source_size, variant.pixels, variant.width, variant.height) catch {};
+                };
             } else |_| {}
         }
         const active = if (self.pixels[index].len > 0) index else 0;
@@ -246,6 +262,10 @@ fn readImageBytes(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool))
 }
 
 fn decode(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool)) !*Image {
+    try checkCancelled(cancel);
+    if (isManagedBackground(path)) {
+        if (tryLoadManagedCache(io, path, cancel)) |cached| return cached;
+    }
     const bytes = try readImageBytes(io, path, cancel);
     errdefer heap.free(bytes);
     if (bytes.len < 12) return error.InvalidBackgroundImage;
@@ -338,7 +358,12 @@ fn decode(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool)) !*Image
         .variant_sizes = .{ .{ @intCast(out_w), @intCast(out_h) }, .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 } },
         .digest = @splat(0),
         .extension = if (png) "png" else if (jpeg) "jpg" else "webp",
+        .io = io,
+        .source_size = bytes.len,
     };
+    if (isManagedBackground(path)) {
+        saveCachedVariant(io, path, 0, bytes.len, base_pixels, @intCast(out_w), @intCast(out_h)) catch {};
+    }
     return image;
 }
 
@@ -433,12 +458,30 @@ fn subPixel(sum: *[4]u32, p: dvui.Color.PMA) void {
 /// Returns an owned absolute path. Retained original bytes survive source deletion.
 /// Content-addressed copies are retained on config failure (including uncertain publish).
 pub fn persist(image: *Image, a: A, io: std.Io, root: []const u8) ![]u8 {
+    var loaded_bytes: ?[]u8 = null;
+    defer if (loaded_bytes) |owned| heap.free(owned);
+    const raw = if (image.bytes.len > 0) image.bytes else blk: {
+        var never_cancel: std.atomic.Value(bool) = .init(false);
+        const fetched = try readImageBytes(io, image.path, &never_cancel);
+        loaded_bytes = fetched;
+        break :blk fetched;
+    };
     var digest = image.digest;
     if (std.mem.allEqual(u8, &digest, 0)) {
-        std.crypto.hash.sha2.Sha256.hash(image.bytes, &digest, .{});
+        std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
         image.digest = digest;
     }
-    return persistBytes(a, io, root, image.bytes, digest, image.extension);
+    const saved = try persistBytes(a, io, root, raw, digest, image.extension);
+    if (image.pixels[0].len > 0) {
+        saveCachedVariant(io, saved, 0, raw.len, image.pixels[0], image.width, image.height) catch {};
+        for ([_]u8{ 4, 8, 16 }, 1..) |radius, idx| {
+            if (image.pixels[idx].len > 0) {
+                const sz = image.variant_sizes[idx];
+                if (sz[0] > 0 and sz[1] > 0) saveCachedVariant(io, saved, radius, raw.len, image.pixels[idx], sz[0], sz[1]) catch {};
+            }
+        }
+    }
+    return saved;
 }
 
 fn persistBytes(a: A, io: std.Io, root: []const u8, bytes: []const u8, digest: [32]u8, extension: []const u8) ![]u8 {
@@ -463,6 +506,107 @@ fn persistBytes(a: A, io: std.Io, root: []const u8, bytes: []const u8, digest: [
     try fs.syncDir(vela, io);
     try fs.syncDir(parent, io);
     return path;
+}
+
+
+const cache_magic = "VLBG";
+const cache_version: u32 = 1;
+const cache_header_bytes = 24;
+
+fn isManagedBackground(path: []const u8) bool {
+    return std.mem.indexOf(u8, path, "/.vela/backgrounds/") != null or std.mem.indexOf(u8, path, "\\.vela\\backgrounds\\") != null;
+}
+
+fn cacheFilePath(path: []const u8, blur_radius: u8) ![]u8 {
+    return if (blur_radius == 0)
+        std.fmt.allocPrint(heap, "{s}.velabg", .{path})
+    else
+        std.fmt.allocPrint(heap, "{s}.blur{d}.velabg", .{ path, blur_radius });
+}
+
+fn extensionFromPath(path: []const u8) []const u8 {
+    if (std.ascii.endsWithIgnoreCase(path, ".png")) return "png";
+    if (std.ascii.endsWithIgnoreCase(path, ".webp")) return "webp";
+    return "jpg";
+}
+
+fn tryLoadManagedCache(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool)) ?*Image {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    if (stat.kind != .file or stat.size == 0 or stat.size > max_file_bytes) return null;
+    if (cancel.load(.acquire)) return null;
+    const base = loadCachedVariant(io, path, 0, stat.size) catch return null;
+    errdefer heap.free(base.pixels);
+    const owned_path = heap.dupe(u8, path) catch return null;
+    errdefer heap.free(owned_path);
+    const image = heap.create(Image) catch return null;
+    image.* = .{
+        .bytes = &.{},
+        .path = owned_path,
+        .width = base.width,
+        .height = base.height,
+        .pixels = .{ base.pixels, &.{}, &.{}, &.{} },
+        .variant_sizes = .{ .{ base.width, base.height }, .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 } },
+        .digest = @splat(0),
+        .extension = extensionFromPath(path),
+        .io = io,
+        .source_size = stat.size,
+    };
+    return image;
+}
+
+fn loadCachedVariant(io: std.Io, path: []const u8, blur_radius: u8, expected_source_size: u64) !BlurredVariant {
+    const cache_path = try cacheFilePath(path, blur_radius);
+    defer heap.free(cache_path);
+    const file = try std.Io.Dir.cwd().openFile(io, cache_path, .{});
+    defer file.close(io);
+    const stat = try file.stat(io);
+    if (stat.kind != .file or stat.size < cache_header_bytes) return error.InvalidCache;
+    var header: [cache_header_bytes]u8 = undefined;
+    var read_hdr: usize = 0;
+    while (read_hdr < header.len) {
+        const n = try file.readStreaming(io, &.{header[read_hdr..]});
+        if (n == 0) return error.InvalidCache;
+        read_hdr += n;
+    }
+    if (!std.mem.eql(u8, header[0..4], cache_magic)) return error.InvalidCache;
+    if (std.mem.readInt(u32, header[4..8], .little) != cache_version) return error.InvalidCache;
+    const w = std.mem.readInt(u32, header[8..12], .little);
+    const h = std.mem.readInt(u32, header[12..16], .little);
+    const src_size = std.mem.readInt(u64, header[16..24], .little);
+    if (src_size != expected_source_size or w == 0 or h == 0 or w > max_side or h > max_side) return error.InvalidCache;
+    const pixel_count = @as(usize, w) * @as(usize, h);
+    const byte_count = pixel_count * @sizeOf(dvui.Color.PMA);
+    if (stat.size != cache_header_bytes + byte_count) return error.InvalidCache;
+    const pixels = try heap.alloc(dvui.Color.PMA, pixel_count);
+    errdefer heap.free(pixels);
+    const dst = std.mem.sliceAsBytes(pixels);
+    var read_body: usize = 0;
+    while (read_body < dst.len) {
+        const n = try file.readStreaming(io, &.{dst[read_body..]});
+        if (n == 0) return error.InvalidCache;
+        read_body += n;
+    }
+    return .{ .pixels = pixels, .width = w, .height = h };
+}
+
+fn saveCachedVariant(io: std.Io, path: []const u8, blur_radius: u8, source_size: u64, pixels: []const dvui.Color.PMA, width: u32, height: u32) !void {
+    const cache_path = try cacheFilePath(path, blur_radius);
+    defer heap.free(cache_path);
+    const dir_path = std.fs.path.dirname(cache_path) orelse return;
+    const name = std.fs.path.basename(cache_path);
+    const dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{});
+    defer dir.close(io);
+    var header: [cache_header_bytes]u8 = undefined;
+    @memcpy(header[0..4], cache_magic);
+    std.mem.writeInt(u32, header[4..8], cache_version, .little);
+    std.mem.writeInt(u32, header[8..12], width, .little);
+    std.mem.writeInt(u32, header[12..16], height, .little);
+    std.mem.writeInt(u64, header[16..24], source_size, .little);
+    var atomic = try dir.createFileAtomic(io, name, .{ .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, &header);
+    try atomic.file.writeStreamingAll(io, std.mem.sliceAsBytes(pixels));
+    try atomic.replace(io);
 }
 
 pub fn rgb(value: u32) dvui.Color {
