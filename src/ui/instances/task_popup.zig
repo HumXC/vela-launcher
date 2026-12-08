@@ -17,9 +17,7 @@ const settingsMode = inst_state.settingsMode;
 const closeDeleteConfirmation = inst_state.closeDeleteConfirmation;
 const failureMessage = inst_state.failureMessage;
 
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 
 fn deleteDismissalAllowed(ui: *const Ui) bool {
     return ui.mode == .delete_confirm and !ui.delete_confirmation_locked and

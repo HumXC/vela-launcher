@@ -217,9 +217,7 @@ fn kindTitle(kind: local.Kind) []const u8 {
         .shader => "光影包",
     };
 }
-fn frameFmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const frameFmt = components.fmt;
 fn caption(src: std.builtin.SourceLocation, value: []const u8, font: dvui.Font, rect: ?R) void {
     const width = if (rect) |r| r.w else dvui.parentGet().data().contentRect().w;
     dvui.labelNoFmt(src, components.ellipsize(value, font, @max(0, width)), .{}, .{

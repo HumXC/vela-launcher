@@ -5,6 +5,11 @@ const theme = @import("../theme.zig");
 const style = @import("../style.zig");
 const R = dvui.Rect;
 
+/// Format a transient string in the current DVUI frame arena.
+pub fn fmt(comptime format: []const u8, args: anytype) []const u8 {
+    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
+}
+
 pub fn controlText(src: std.builtin.SourceLocation, value: []const u8, options: dvui.Options) void {
     const layout = dvui.textLayout(src, .{
         .break_lines = true,
@@ -140,10 +145,6 @@ pub fn emptyState(src: std.builtin.SourceLocation, value: []const u8) void {
     text(src, value, theme.colors.muted);
 }
 
-/// Standard inline action; use button options for primary actions or icons.
-pub fn action(src: std.builtin.SourceLocation, name: []const u8, enabled: bool) bool {
-    return button(src, name, .{ .enabled = enabled });
-}
 
 pub const FormAction = enum { none, save, cancel };
 pub const FormOptions = struct {

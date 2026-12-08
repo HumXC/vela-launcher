@@ -270,9 +270,7 @@ pub fn sameId(a: ?[]const u8, b: ?[]const u8) bool {
     if (a) |v| return if (b) |w| std.mem.eql(u8, v, w) else false;
     return b == null;
 }
-pub fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+pub const fmt = components.fmt;
 
 pub fn failureText(err: anyerror) []const u8 {
     return switch (err) {

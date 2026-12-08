@@ -8,9 +8,7 @@ const tasks = @import("../core/tasks.zig");
 const progress_view = @import("instance_task_view.zig");
 const components = @import("components.zig");
 const theme = @import("theme.zig");
-fn fmt(comptime pattern: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), pattern, args) catch "";
-}
+const fmt = components.fmt;
 const task_style = @import("download_task_style.zig");
 const text = task_style.text;
 fn fileProgress(ui: *state.Ui, path: []const u8) ?*const tasks.File {

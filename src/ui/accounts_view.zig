@@ -94,9 +94,7 @@ fn validVerificationUri(uri: []const u8) bool {
     }
     return false;
 }
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 fn phaseText(phase: accounts_manager.Phase) []const u8 {
     return switch (phase) {
         .idle => "未登录",
@@ -179,7 +177,6 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
                 .enabled = enabled and !snapshot.busy,
                 .width = cards.cardWidth(index),
                 .height = theme.style.cards.account_height,
-                .compact = true,
                 .stretch = true,
                 .bounded_text = true,
                 .description = if (account.kind == .offline) "离线账户" else "微软账户",

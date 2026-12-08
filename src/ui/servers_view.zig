@@ -156,9 +156,7 @@ pub fn drawHomeSummary(ui: *Ui, doc: *const config.Document, compact: bool) void
         }
     }
 }
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 fn gap(src: std.builtin.SourceLocation, height: f32) void {
     _ = dvui.spacer(src, .{ .min_size_content = .{ .h = height } });
 }

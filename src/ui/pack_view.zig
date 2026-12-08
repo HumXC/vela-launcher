@@ -144,9 +144,7 @@ pub fn setText(buffer: []u8, value: []const u8) !void {
     @memset(buffer, 0);
     @memcpy(buffer[0..value.len], value);
 }
-fn fmt(comptime f: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), f, args) catch "";
-}
+const fmt = components.fmt;
 fn plain(src: std.builtin.SourceLocation, dir: @FieldType(dvui.BoxWidget.InitOptions, "dir"), options: dvui.Options) *dvui.BoxWidget {
     return dvui.box(src, .{ .dir = dir }, (dvui.Options{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .background = false }).override(options));
 }

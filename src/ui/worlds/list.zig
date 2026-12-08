@@ -229,7 +229,6 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
                 .width = card_width,
                 .stretch = true,
                 .bounded_text = true,
-                .compact = true,
                 .height = theme.style.cards.world_height,
                 .tooltip = full_description,
                 .avatar_text = "存",
@@ -240,7 +239,6 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
                 .description = description,
                 .status = worldStatus(world),
                 .status_color = if (world.access == .in_use) theme.colors.accent else theme.colors.warning,
-                .status_gap = theme.spacing.row_gap,
                 .tag = fmt("world-card-{s}", .{world.folder}),
             })) {
                 ui.selectWorld(world.folder) catch |err| {

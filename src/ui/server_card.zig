@@ -14,9 +14,7 @@ pub const Options = struct {
     in_grid: bool = false,
 };
 
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 
 /// Shared server target presentation for Home, Choose Game and management.
 pub fn draw(src: std.builtin.SourceLocation, server: config.Server, document: *const config.Document, query: server_manager.Snapshot, options: Options) bool {
@@ -47,7 +45,6 @@ pub fn draw(src: std.builtin.SourceLocation, server: config.Server, document: *c
         .enabled = options.enabled,
         .width = options.width,
         .height = if (options.in_grid) style.cards.server_height else 0,
-        .compact = !options.in_grid,
         .bounded_text = true,
         .auto_tooltip = false,
         .stretch = options.in_grid,

@@ -23,9 +23,7 @@ const drawFormFailure = options_view.drawFormFailure;
 const settingsGap = options_view.settingsGap;
 const settingsLabelGap = options_view.settingsLabelGap;
 
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 
 fn searchMatches(value: []const u8, query: []const u8) bool {
     if (query.len > value.len) return false;

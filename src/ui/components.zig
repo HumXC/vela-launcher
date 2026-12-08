@@ -5,13 +5,13 @@ pub const sidebar = @import("components/sidebar.zig");
 pub const cards = @import("components/cards.zig");
 
 // Core controls, forms, typography, and tooltips
+pub const fmt = controls.fmt;
 pub const tooltip_hover_delay_us = controls.tooltip_hover_delay_us;
 pub const tooltip_gap_px = controls.tooltip_gap_px;
 pub const tooltip = controls.tooltip;
 pub const section = controls.section;
 pub const text = controls.text;
 pub const emptyState = controls.emptyState;
-pub const action = controls.action;
 pub const FormAction = controls.FormAction;
 pub const FormOptions = controls.FormOptions;
 pub const formActions = controls.formActions;
@@ -62,7 +62,6 @@ pub const modalPanel = modals.modalPanel;
 pub const ItemOptions = sidebar.ItemOptions;
 pub const sidebarItem = sidebar.sidebarItem;
 pub const sidebarAction = sidebar.sidebarAction;
-pub const sidebarTitle = sidebar.sidebarTitle;
 pub const sidebarPanel = sidebar.sidebarPanel;
 pub const sidebarNavigationButton = sidebar.sidebarNavigationButton;
 pub const sidebarFooter = sidebar.sidebarFooter;

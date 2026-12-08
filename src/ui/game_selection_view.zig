@@ -11,9 +11,7 @@ const servers_view = @import("servers_view.zig");
 const server_card = @import("server_card.zig");
 const R = dvui.Rect;
 
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 
 fn sameId(selected: ?[]const u8, id: []const u8) bool {
     return if (selected) |value| std.mem.eql(u8, value, id) else false;

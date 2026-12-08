@@ -46,9 +46,7 @@ pub fn suggestMajor(ui: *Ui, required: u32) void {
     if (!java_download.supported(ui.vendor, major)) ui.vendor = .azul;
 }
 
-fn frameFmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const frameFmt = components.fmt;
 
 fn gap(src: std.builtin.SourceLocation, height: f32) void {
     _ = dvui.spacer(src, .{ .min_size_content = .{ .h = height } });

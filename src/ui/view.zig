@@ -327,7 +327,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         if (services.instances_ui) |ui| if (services.instances) |manager_| {
             ui.creation_presented = if (services.ordinary_creation) |controller| controller.presentsCreation(manager_) else false;
         };
-        if (root.showSecond()) try content(model, snapshot, &pending, &command, manager, java_ui, launcher, services);
+        if (root.showSecond()) try content(model, snapshot, &pending, manager, java_ui, launcher, services);
     }
     if (services.packs) |packs| @import("pack_view.zig").dialogs(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations);
     if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogs(model, services.configuration.snapshot(), controller, ui, backend, !gates.content);
@@ -559,7 +559,7 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
     }
     const compact = side.data().contentRect().h < 440;
     const spacing: f32 = if (compact) theme.spacing.card_gap else 32;
-    components.sidebarTitle(@src(), "Vela Launcher", compact);
+    components.title(@src(), "Vela Launcher");
     gap(@src(), spacing);
     {
         const name_font = theme.headingFont();
@@ -639,8 +639,7 @@ fn accountInitial(account: ?config.Account) []const u8 {
     return name[0..@min(length, name.len)];
 }
 
-fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, command: *?tools.Command, manager: *java.Manager, java_ui: *java_view.Ui, launcher: *launch.Controller, services: Services) !void {
-    _ = command;
+fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, manager: *java.Manager, java_ui: *java_view.Ui, launcher: *launch.Controller, services: Services) !void {
     var gates = serviceGates(services);
     gates.java = gates.java or launchPinsJava(launcher.snapshot().phase);
     const parent_id = dvui.parentGet().data().id;

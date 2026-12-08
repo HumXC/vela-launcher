@@ -11,9 +11,7 @@ const theme = @import("theme.zig");
 const footer_button_width: f32 = 96;
 const footer_button_step = footer_button_width + theme.spacing.action_gap;
 
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 pub fn kindName(ui: *const state.Ui) []const u8 {
     return switch (ui.kind) {
         .mod => "模组",

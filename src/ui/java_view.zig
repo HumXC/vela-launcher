@@ -168,9 +168,7 @@ fn clippedLabel(src: std.builtin.SourceLocation, text: []const u8, small: bool) 
     });
 }
 
-fn frameFmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const frameFmt = components.fmt;
 
 fn runtimeDetails(runtime: java.Runtime) void {
     const details = dvui.box(@src(), .{}, .{

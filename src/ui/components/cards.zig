@@ -18,7 +18,6 @@ pub const Signal = enum { unknown, good, fair, poor, offline };
 pub const SelectionCardOptions = struct {
     /// Minimum outer height; taller fallback glyphs can still grow naturally.
     height: f32 = 0,
-    compact: bool = false,
     selected: bool = false,
     enabled: bool = true,
     /// Requested outer width, including padding and border; clamps to the parent.
@@ -34,7 +33,6 @@ pub const SelectionCardOptions = struct {
     visible: ?*bool = null,
     status: ?[]const u8 = null,
     status_color: ?dvui.Color = null,
-    status_gap: f32 = 12,
     signal: ?Signal = null,
     /// Fill a grid cell, including its shared row height.
     stretch: bool = false,

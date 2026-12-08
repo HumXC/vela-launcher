@@ -20,9 +20,7 @@ const taskFailureOwned = inst_state.taskFailureOwned;
 const validText = inst_state.validText;
 const wizardFooterButton = wizard.wizardFooterButton;
 
-fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-    return std.fmt.allocPrint(dvui.currentWindow().arena(), format, args) catch "";
-}
+const fmt = components.fmt;
 
 fn javaChoice(path: []const u8, registered_java: []const java_module.Runtime) ?usize {
     if (path.len == 0) return 0;

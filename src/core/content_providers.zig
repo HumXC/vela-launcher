@@ -491,10 +491,6 @@ pub const Client = struct {
         if (result.value.versions.len != 1 or !std.mem.eql(u8, result.value.versions[0].id, id)) return error.VersionMismatch;
         return result;
     }
-    /// Legacy Modrinth client is never authorized for CurseForge requests.
-    pub fn curseForge(_: Client) !void {
-        return error.ProviderDisabled;
-    }
 };
 pub fn encode(a: std.mem.Allocator, s: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
