@@ -10,6 +10,7 @@ const transport = @import("../../core/content_transport.zig");
 const packs = @import("../../core/pack_import.zig");
 const clone = @import("../../core/pack_install.zig").clone;
 const cm = @import("../content_manager.zig");
+const proposal_mod = @import("proposal.zig");
 const A = std.mem.Allocator;
 const Io = std.Io;
 
@@ -17,9 +18,9 @@ const Kind = cm.Kind;
 const Job = cm.Job;
 const Request = cm.Request;
 const ResolveRequest = cm.ResolveRequest;
-const readManifest = cm.readManifest;
-const makeProposal = cm.makeProposal;
-const observe = cm.observe;
+const readManifest = proposal_mod.readManifest;
+const makeProposal = proposal_mod.makeProposal;
+const observe = proposal_mod.observe;
 
 fn beforeMetadata(context: ?*anyopaque) anyerror!void {
     const job: *Job = @ptrCast(@alignCast(context.?));
