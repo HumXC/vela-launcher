@@ -1,0 +1,489 @@
+//! Core interactive controls, form primitives, typography, and tooltips.
+const std = @import("std");
+const dvui = @import("dvui");
+const theme = @import("../theme.zig");
+const style = @import("../style.zig");
+const R = dvui.Rect;
+
+pub fn controlText(src: std.builtin.SourceLocation, value: []const u8, options: dvui.Options) void {
+    const layout = dvui.textLayout(src, .{
+        .break_lines = true,
+        .process_events_in_deinit = false,
+        .focused = false,
+        .show_touch_draggables = false,
+    }, theme.foregroundOptions(options).override(.{
+        .expand = .horizontal,
+        .min_size_content = .{ .h = options.fontGet().textHeight() },
+        .max_size_content = .width(0),
+        .background = false,
+        .padding = R.all(0),
+        .margin = options.margin orelse R.all(0),
+        .tab_index = 0,
+        .role = .none,
+    }));
+    layout.addText(value, .{});
+    layout.deinit();
+}
+
+
+pub const tooltip_hover_delay_us = style.feedback.tooltip_delay_us;
+pub const tooltip_gap_px = style.feedback.tooltip_gap;
+
+/// Pass the triggering widget id, not its changing label or loop position.
+/// The hover rect stays exact; only placement includes the physical-pixel gap.
+/// Call every frame the control exists, including while it is disabled.
+pub fn tooltip(src: std.builtin.SourceLocation, control_id: dvui.Id, active_rect: dvui.Rect.Physical, value: []const u8) void {
+    const screen = dvui.windowRect();
+    const gap = tooltip_gap_px / dvui.windowNaturalScale();
+    const trigger = active_rect.toNatural();
+    const placement_rect: dvui.Rect.Natural = .{ .x = trigger.x - gap, .y = trigger.y - gap, .w = trigger.w + 2 * gap, .h = trigger.h + 2 * gap };
+    const side_width = @max(placement_rect.x - screen.x, screen.x + screen.w - placement_rect.x - placement_rect.w);
+    const horizontal = side_width >= @min(@as(f32, 160), screen.w / 2);
+    const available_width = if (horizontal) side_width else screen.w;
+    const content_width = @max(1, @min(@as(f32, 360), available_width - 2 * (theme.spacing.tooltip_padding + theme.sizing.control_border)));
+    const available_height = if (horizontal) screen.h else @max(placement_rect.y - screen.y, screen.y + screen.h - placement_rect.y - placement_rect.h);
+    const content_height = @max(1, available_height - 2 * (theme.spacing.tooltip_padding + theme.sizing.control_border));
+    var floating: dvui.FloatingTooltipWidget = undefined;
+    floating.init(src, .{
+        .active_rect = active_rect,
+        .position = .absolute,
+        .interactive = false,
+        .scale = 1,
+    }, .{
+        .id_extra = @as(usize, @truncate(@backingInt(control_id))),
+        .role = .tooltip,
+        .label = .{ .text = value },
+        .tab_index = 0,
+        .padding = R.all(theme.spacing.tooltip_padding),
+        .margin = R.all(0),
+        .max_size_content = .size(.{ .w = content_width, .h = content_height }),
+    });
+    var hovered = false;
+    for (dvui.events()) |*event| {
+        if (dvui.eventMatch(event, .{ .id = floating.data().id, .r = active_rect }) and
+            event.evt == .mouse and event.evt.mouse.action == .position) hovered = true;
+    }
+    const started = dvui.dataGetPtrDefault(null, floating.data().id, "_vela_hover_started", ?i128, null);
+    const now = dvui.currentWindow().frame_time_ns;
+    if (!hovered) {
+        started.* = null;
+    } else if (started.* == null) {
+        started.* = now;
+        dvui.timer(floating.data().id, tooltip_hover_delay_us);
+    }
+    const ready = if (started.*) |start| now - start >= @as(i128, tooltip_hover_delay_us) * std.time.ns_per_us else false;
+    // DVUI keeps only timers accessed this frame in its idle wakeup schedule.
+    if (hovered and !ready) _ = dvui.timerGet(floating.data().id);
+    // Measure at zero opacity during the delay, then show immediately without a fade.
+    const previous_alpha = dvui.alpha(if (ready) 1 else 0);
+    defer dvui.alphaSet(previous_alpha);
+    defer floating.deinit();
+    const start = dvui.Rect.Natural.fromPoint(placement_rect.topLeft()).toSize(.cast(floating.data().rect.size()));
+    floating.data().rect = .cast(dvui.placeOnScreen(screen, placement_rect, if (horizontal) .horizontal else .vertical, start));
+    if (floating.shown()) {
+        const label = dvui.textLayout(@src(), .{ .break_lines = true, .process_events_in_deinit = false }, .{
+            .max_size_content = .size(.{ .w = content_width, .h = content_height }),
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .tab_index = 0,
+        });
+        label.addText(value, .{});
+        label.deinit();
+        if (floating.data().accesskit_node()) |node| dvui.AccessKit.nodeSetLabel(node, dvui.currentWindow().arena().dupeSentinel(u8, value, 0) catch "");
+    }
+}
+
+pub fn section(src: std.builtin.SourceLocation, name: []const u8) void {
+    dvui.labelNoFmt(src, name, .{}, .{
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .font = theme.headingFont(),
+        .color_text = .{ .color = theme.colors.muted },
+        .background = false,
+        .padding = R.all(0),
+        .margin = .{ .y = theme.spacing.section_gap, .h = theme.spacing.section_label_gap },
+    });
+}
+
+/// Informational text never owns a panel fill; its containing control does.
+pub fn text(src: std.builtin.SourceLocation, value: []const u8, color: dvui.Color) void {
+    const layout = dvui.textLayout(src, .{}, .{
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .color_text = .{ .color = color },
+        .background = false,
+        .padding = R.all(0),
+        .margin = R.all(0),
+    });
+    layout.addText(value, .{});
+    layout.deinit();
+}
+
+pub fn emptyState(src: std.builtin.SourceLocation, value: []const u8) void {
+    text(src, value, theme.colors.muted);
+}
+
+/// Standard inline action; use button options for primary actions or icons.
+pub fn action(src: std.builtin.SourceLocation, name: []const u8, enabled: bool) bool {
+    return button(src, name, .{ .enabled = enabled });
+}
+
+pub const FormAction = enum { none, save, cancel };
+pub const FormOptions = struct {
+    save_enabled: bool = true,
+    cancel_enabled: bool = true,
+    save_label: []const u8 = "保存",
+    cancel_label: []const u8 = "取消",
+};
+
+pub fn formActions(src: std.builtin.SourceLocation, options: FormOptions) FormAction {
+    const footer = dvui.box(src, .{ .dir = .horizontal }, .{
+        .expand = .horizontal,
+        .gravity_y = 1,
+        .min_size_content = .{ .h = theme.sizing.control_height },
+        .padding = R.all(0),
+        .margin = .{ .y = theme.spacing.footer_gap },
+        .background = false,
+    });
+    defer footer.deinit();
+    const width = theme.footerButtonWidth(footer.data().contentRect().w);
+    const cancel = formButton(@src(), options.cancel_label, options.cancel_enabled, false, false, width);
+    const save = formButton(@src(), options.save_label, options.save_enabled, true, true, width);
+    return if (cancel) .cancel else if (save) .save else .none;
+}
+
+pub fn formButton(src: std.builtin.SourceLocation, name: []const u8, enabled: bool, primary: bool, right: bool, width: f32) bool {
+    return button(src, name, .{ .enabled = enabled, .primary = primary, .gravity_x = if (right) 1 else 0, .placement = .footer, .standalone = true, .min_width = width });
+}
+
+pub fn title(src: std.builtin.SourceLocation, name: []const u8) void {
+    const layout = dvui.textLayout(src, .{}, .{ .font = theme.titleFont(), .expand = .horizontal, .max_size_content = .width(0), .background = false, .padding = R.all(0), .margin = R.all(0) });
+    layout.addText(name, .{});
+    layout.deinit();
+}
+
+pub fn hint(src: std.builtin.SourceLocation, value: []const u8) void {
+    const layout = dvui.textLayout(src, .{}, .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted }, .expand = .horizontal, .max_size_content = .width(0), .background = false, .padding = R.all(0), .margin = R.all(0) });
+    layout.addText(value, .{});
+    layout.deinit();
+}
+
+pub fn fieldLabel(src: std.builtin.SourceLocation, name: []const u8) void {
+    fieldLabelStyled(src, name, false);
+}
+
+fn fieldLabelStyled(src: std.builtin.SourceLocation, name: []const u8, prominent: bool) void {
+    const layout = dvui.textLayout(src, .{}, .{ .font = if (prominent) theme.headingFont() else null, .expand = .horizontal, .max_size_content = .width(0), .background = false, .padding = R.all(0), .margin = .{ .h = theme.spacing.field_label_gap } });
+    layout.addText(name, .{});
+    layout.deinit();
+}
+
+pub const ButtonOptions = struct {
+    enabled: bool = true,
+    primary: bool = false,
+    destructive: bool = false,
+    icon: ?[]const u8 = null,
+    gravity_x: f32 = 0,
+    tag: ?[]const u8 = null,
+    placement: enum { inline_action, footer } = .inline_action,
+    expand: bool = false,
+    /// Use panel-strength fills when the control sits directly on the wallpaper.
+    standalone: bool = false,
+    rect_out: ?*?dvui.Rect.Physical = null,
+    min_width: f32 = theme.sizing.button_min_width,
+    tooltip: ?[]const u8 = null,
+    rect: ?dvui.Rect = null,
+    label_alignment: f32 = 0.5,
+};
+
+pub fn buttonState(control: *dvui.ButtonWidget, enabled: bool, material: bool) void {
+    buttonEvents(control, enabled);
+    theme.buttonBackground(control, .{ .material = material });
+}
+
+pub fn buttonEvents(control: *dvui.ButtonWidget, enabled: bool) void {
+    if (control.data().accesskit_node()) |node| {
+        if (!enabled) {
+            dvui.AccessKit.nodeSetDisabled(node);
+            dvui.AccessKit.nodeRemoveAction(node, .click);
+            dvui.AccessKit.nodeRemoveAction(node, .focus);
+        }
+    }
+    if (enabled) control.processEvents() else control.processHover();
+}
+
+pub fn button(src: std.builtin.SourceLocation, name: []const u8, options: ButtonOptions) bool {
+    var control: dvui.ButtonWidget = undefined;
+    const font = theme.bodyFont();
+    const line_height = @max(font.lineHeight(), font.textSize(name).h);
+    const geometry = theme.controlGeometry(line_height, theme.sizing.control_height, options.min_width, theme.sizing.control_padding_x, theme.sizing.control_border);
+    control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, theme.controlOptions(line_height).override(.{
+        .tag = options.tag,
+        .rect = options.rect,
+        .label = .{ .text = options.tooltip orelse name },
+        .gravity_x = options.gravity_x,
+        .expand = if (options.expand) .horizontal else .none,
+        .min_size_content = geometry.content,
+        .padding = geometry.padding,
+        .margin = if (options.placement == .footer) R.all(0) else .{ .w = theme.spacing.action_gap, .h = theme.spacing.action_gap },
+        .corners = .all(theme.controlRadius()),
+        .style = if (options.primary and options.enabled) .highlight else .control,
+        .color_border = if (options.destructive) .{ .color = style.colors.danger } else null,
+        .color_fill = if (options.standalone and !(options.primary and options.enabled)) .{ .color = theme.panelColor(theme.colors.surface) } else if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .color_fill_hover = if (options.standalone and !(options.primary and options.enabled)) .{ .color = theme.panelColor(if (options.enabled) theme.colors.selected_surface else theme.colors.surface) } else if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .color_fill_press = if (options.standalone and !(options.primary and options.enabled)) .{ .color = theme.panelColor(if (options.enabled) theme.colors.pressed_surface else theme.colors.surface) } else if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .tab_index = if (options.enabled) null else 0,
+    }));
+    defer control.deinit();
+    buttonState(&control, options.enabled, options.standalone and !(options.primary and options.enabled));
+    {
+        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = options.label_alignment, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false });
+        defer row.deinit();
+        if (options.icon) |asset| dvui.icon(@src(), name, asset, .{}, control.style().override(.{ .min_size_content = dvui.Size.all(theme.sizing.icon), .max_size_content = .{ .w = theme.sizing.icon, .h = theme.sizing.icon }, .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .role = .none }));
+        dvui.labelNoFmt(@src(), name, .{ .align_y = 0.5 }, control.style().override(.{ .color_text = if (!options.enabled) .{ .color = theme.colors.muted } else null, .background = false, .padding = R.all(0), .margin = R.all(0), .gravity_y = 0.5 }));
+    }
+    if (options.rect_out) |out| out.* = control.data().borderRectScale().r;
+    if (options.tooltip) |value| tooltip(src, control.data().id, control.data().borderRectScale().r, value);
+    return options.enabled and control.clicked();
+}
+
+pub const IconOptions = struct {
+    enabled: bool = true,
+    selected: bool = false,
+    standalone: bool = false,
+    tag: ?[]const u8 = null,
+    /// Explicit outer size for compact task actions; a supplied rect takes precedence.
+    size: f32 = theme.sizing.icon_button,
+    rect: ?dvui.Rect = null,
+};
+
+pub fn iconButton(src: std.builtin.SourceLocation, name: []const u8, asset: []const u8, options: IconOptions) bool {
+    var control: dvui.ButtonWidget = undefined;
+    const side = if (options.rect) |rect| @min(rect.w, rect.h) else options.size;
+    const geometry = theme.controlGeometry(theme.sizing.icon, side, side, @max(0, (side - 2 * theme.sizing.control_border - theme.sizing.icon) / 2), theme.sizing.control_border);
+    control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, theme.controlOptions(theme.sizing.icon).override(.{
+        .tag = options.tag,
+        .label = .{ .text = name },
+        .rect = options.rect,
+        .min_size_content = geometry.content,
+        .padding = geometry.padding,
+        .margin = if (options.rect != null) R.all(0) else .{ .w = theme.sizing.sidebar_action_gap },
+        .corners = .all(theme.controlRadius()),
+        .color_fill = if (options.standalone) .{ .color = theme.panelColor(theme.colors.surface) } else null,
+        .color_fill_hover = if (options.standalone) .{ .color = theme.panelColor(if (options.enabled) theme.colors.selected_surface else theme.colors.surface) } else if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .color_fill_press = if (options.standalone) .{ .color = theme.panelColor(if (options.enabled) theme.colors.pressed_surface else theme.colors.surface) } else if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .color_text = if (!options.enabled) .{ .color = theme.colors.muted } else if (options.selected) .{ .color = theme.colors.accent } else null,
+        .tab_index = if (options.enabled) null else 0,
+    }));
+    buttonState(&control, options.enabled, options.standalone);
+    dvui.icon(@src(), name, asset, .{}, control.style().override(.{ .min_size_content = dvui.Size.all(theme.sizing.icon), .max_size_content = .size(dvui.Size.all(theme.sizing.icon)), .gravity_x = 0.5, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .role = .none }));
+    const clicked = options.enabled and control.clicked();
+    const id = control.data().id;
+    const rect = control.data().borderRectScale().r;
+    control.deinit();
+    tooltip(src, id, rect, name);
+    return clicked;
+}
+
+pub const EntryOptions = struct {
+    kind: enum { full, number } = .full,
+    tag: ?[]const u8 = null,
+    prominent_label: bool = false,
+    /// A form container owns the gap; its final field uses zero.
+    gap_after: f32 = style.spacing.field_gap,
+    enabled: bool = true,
+    digits_only: bool = false,
+};
+
+/// Custom editors (including credentials) share these options without exposing secrets.
+pub fn entryOptions(name: []const u8, options: EntryOptions) dvui.Options {
+    const font = theme.bodyFont();
+    const text_height = @max(font.textHeight(), font.textSize(name).h);
+    const geometry = theme.textEntryGeometry(text_height, @min(theme.sizing.numeric_entry_width, dvui.parentGet().data().contentRect().w));
+    return theme.controlOptions(text_height).override(.{
+        .tag = options.tag,
+        .label = .{ .text = name },
+        .expand = if (options.kind == .full) .horizontal else .none,
+        .min_size_content = .{ .w = if (options.kind == .number) geometry.content.w else 0, .h = geometry.content.h },
+        .max_size_content = .width(if (options.kind == .number) geometry.content.w else 0),
+        .padding = geometry.padding,
+        .margin = .{ .h = options.gap_after },
+    });
+}
+
+pub fn entry(src: std.builtin.SourceLocation, name: []const u8, buffer: []u8, options: EntryOptions) bool {
+    var control: dvui.TextEntryWidget = undefined;
+    control.init(src, .{ .text = .{ .buffer = buffer } }, entryOptions(name, options).override(.{
+        .tab_index = if (options.enabled) null else 0,
+        .color_text = if (options.enabled) null else .{ .color = style.colors.muted },
+    }));
+    if (options.enabled) {
+        control.processEvents();
+        if (options.digits_only) control.filterIn("0123456789");
+    } else if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetDisabled(node);
+    control.draw();
+    if (@import("builtin").is_test) {
+        if (options.tag) |name_tag| {
+            const arena = dvui.currentWindow().arena();
+            const border_tag = std.fmt.allocPrint(arena, "{s}-border", .{name_tag}) catch name_tag;
+            dvui.tag(border_tag, .{ .id = control.data().id, .rect = control.data().borderRectScale().r, .visible = control.data().visible() });
+            const caret_tag = std.fmt.allocPrint(arena, "{s}-caret", .{name_tag}) catch name_tag;
+            dvui.tag(caret_tag, .{ .id = control.textLayout.data().id, .rect = control.textLayout.screenRectScale(control.textLayout.cursor_rect).r, .visible = control.data().visible() });
+        }
+    }
+    const changed = options.enabled and control.text_changed;
+    control.deinit();
+    return changed;
+}
+
+pub fn field(src: std.builtin.SourceLocation, name: []const u8, buffer: []u8, options: EntryOptions) bool {
+    const group = dvui.box(src, .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .background = false, .padding = R.all(0), .margin = R.all(0) });
+    defer group.deinit();
+    fieldLabelStyled(@src(), name, options.prominent_label);
+    return entry(@src(), name, buffer, options);
+}
+
+fn dropdownOptions(name: []const u8, entries: []const []const u8) dvui.Options {
+    const font = theme.bodyFont();
+    var line_height = @max(font.lineHeight(), font.textSize(name).h);
+    for (entries) |label| line_height = @max(line_height, font.textSize(label).h);
+    // DVUI puts borders and padding on the inner menu item; the wrapper needs
+    // the full outer minimum so expanding the item really allocates 48.
+    return theme.controlOptions(line_height).override(.{
+        .label = .{ .text = name },
+        .expand = .horizontal,
+        .min_size_content = .{ .h = theme.sizing.control_height },
+        .max_size_content = .width(0),
+        .margin = .{ .h = theme.spacing.field_gap },
+    });
+}
+
+/// Shared control geometry with explicit per-form tags and layout overrides.
+pub fn dropdown(src: std.builtin.SourceLocation, name: []const u8, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) bool {
+    return dvui.dropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options));
+}
+
+pub const CheckboxOptions = struct {
+    tag: ?[]const u8 = null,
+    id_extra: usize = 0,
+    label_color: ?dvui.Color = null,
+};
+
+/// Semantic options keep indicator geometry and colors independent of the label.
+pub fn checkboxOptions(name: []const u8, options: CheckboxOptions) dvui.Options {
+    return dvui.checkbox_defaults.override(.{ .tag = options.tag, .id_extra = options.id_extra, .label = .{ .text = name }, .font = theme.bodyFont(), .padding = R.all(0), .margin = .{ .h = theme.spacing.field_gap } });
+}
+
+/// Match DVUI checkbox interaction and indicator painting, with label-only color.
+pub fn checkboxStyled(src: std.builtin.SourceLocation, value: *bool, name: []const u8, options: CheckboxOptions) bool {
+    const opts = checkboxOptions(name, options);
+    const row = dvui.box(src, .{ .dir = .horizontal }, opts);
+    defer row.deinit();
+    dvui.tabIndexSet(row.data().id, row.data().options.tab_index, row.data().rectScale().r);
+    var hovered = false;
+    const changed = dvui.clicked(row.data(), .{ .hovered = &hovered });
+    if (changed) value.* = !value.*;
+    if (row.data().accesskit_node()) |node| {
+        dvui.AccessKit.nodeAddAction(node, dvui.AccessKit.Action.focus);
+        dvui.AccessKit.nodeAddAction(node, dvui.AccessKit.Action.click);
+        dvui.AccessKit.nodeSetToggled(node, if (value.*) .ak_true else .ak_false);
+    }
+    const mark = dvui.spacer(@src(), .{ .min_size_content = dvui.Size.all(opts.fontGet().textHeight()), .gravity_y = 0.5 });
+    if (row.data().visible()) {
+        dvui.checkmark(value.*, row.data().id == dvui.focusedWidgetId(), mark.borderRectScale(), dvui.captured(row.data().id), dvui.hoverFade(row.data().id, hovered), opts);
+    }
+    _ = dvui.spacer(@src(), .{ .min_size_content = .width(dvui.checkbox_defaults.paddingGet().w) });
+    dvui.labelNoFmt(@src(), name, .{}, opts.strip().override(.{ .gravity_y = 0.5, .color_text = if (options.label_color) |color| .{ .color = color } else null }));
+    return changed;
+}
+
+pub fn checkbox(src: std.builtin.SourceLocation, value: *bool, name: []const u8, enabled: bool) bool {
+    const opts = checkboxOptions(name, .{});
+    if (enabled) return dvui.checkbox(src, value, name, opts);
+    const row = dvui.box(src, .{ .dir = .horizontal }, opts.override(.{ .expand = .horizontal, .max_size_content = .width(0), .color_text = .{ .color = theme.colors.muted }, .tab_index = 0 }));
+    defer row.deinit();
+    if (row.data().accesskit_node()) |node| {
+        dvui.AccessKit.nodeSetDisabled(node);
+        dvui.AccessKit.nodeSetToggled(node, if (value.*) .ak_true else .ak_false);
+    }
+    const mark = dvui.spacer(@src(), .{ .min_size_content = dvui.Size.all(opts.fontGet().textHeight()), .gravity_y = 0.5 });
+    dvui.checkmark(value.*, false, mark.borderRectScale(), false, 0, opts);
+    dvui.labelNoFmt(@src(), name, .{}, .{ .color_text = .{ .color = theme.colors.muted }, .gravity_y = 0.5, .padding = .{ .x = 6 }, .margin = R.all(0) });
+    return false;
+}
+
+pub fn toggle(src: std.builtin.SourceLocation, value: *bool, name: []const u8, enabled: bool) bool {
+    const row = dvui.box(src, .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = theme.spacing.field_gap }, .background = false });
+    defer row.deinit();
+    dvui.labelNoFmt(@src(), name, .{}, .{ .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .color_text = if (enabled) null else .{ .color = theme.colors.muted } });
+    var control: dvui.ButtonWidget = undefined;
+    control.init(@src(), .{ .grayed = !enabled, .draw_focus = enabled }, .{ .label = .{ .text = name }, .role = .ak_switch, .gravity_x = 1, .min_size_content = .{ .w = style.sizing.switch_width, .h = style.sizing.switch_height }, .max_size_content = .{ .w = style.sizing.switch_width, .h = style.sizing.switch_height }, .padding = R.all(0), .corners = .all(style.sizing.switch_height / 2), .border = R.all(0), .color_fill = .{ .color = if (value.*) style.colors.accent else style.colors.muted }, .tab_index = if (enabled) null else 0 });
+    defer control.deinit();
+    buttonState(&control, enabled, false);
+    const changed = enabled and control.clicked();
+    if (changed) value.* = !value.*;
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (value.*) .ak_true else .ak_false);
+    const knob = dvui.box(@src(), .{}, .{ .rect = .{ .x = if (value.*) style.sizing.switch_width - style.sizing.switch_inset - style.sizing.switch_knob else style.sizing.switch_inset, .y = style.sizing.switch_inset, .w = style.sizing.switch_knob, .h = style.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(style.sizing.switch_knob / 2), .color_fill = .{ .color = style.colors.foreground } });
+    knob.deinit();
+    return changed;
+}
+
+
+pub fn scrollBody(src: std.builtin.SourceLocation) *dvui.ScrollAreaWidget {
+    return dvui.scrollArea(src, .{ .horizontal = .none }, .{ .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+}
+
+/// Content-bearing Bento panels share one surface, inset, and spacing rhythm.
+pub fn bentoPanel(src: std.builtin.SourceLocation, options: dvui.Options) *dvui.BoxWidget {
+    return theme.panel(src, .{}, (dvui.Options{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(style.spacing.panel_padding - style.sizing.control_border), .margin = .{ .h = style.spacing.group_gap }, .border = R.all(style.sizing.control_border), .corners = .all(theme.panelRadius()), .background = true, .color_fill = .{ .color = theme.panelColor(style.colors.surface) }, .color_border = .{ .color = style.colors.outline } }).override(options));
+}
+
+/// Form panels own all four visible insets, including the final field's bottom.
+pub const FormPanelOptions = struct {
+    tag: ?[]const u8 = null,
+    compact: bool = false,
+    options: dvui.Options = .{},
+};
+
+pub fn formPanel(src: std.builtin.SourceLocation, options: FormPanelOptions) *dvui.BoxWidget {
+    const inset = if (options.compact) style.spacing.panel_compact_padding else style.spacing.panel_padding;
+    return bentoPanel(src, (dvui.Options{ .tag = options.tag, .padding = R.all(inset - style.sizing.control_border) }).override(options.options));
+}
+
+/// Two equal fields wrap as one column without changing their font or control size.
+pub const FormRow = struct {
+    box: *dvui.BoxWidget,
+    wide: bool,
+    cell_width: f32,
+
+    pub fn cell(self: FormRow, src: std.builtin.SourceLocation, index: usize) *dvui.BoxWidget {
+        return dvui.box(src, .{}, .{
+            .id_extra = index,
+            .expand = if (self.wide) .none else .horizontal,
+            .min_size_content = .width(if (self.wide) self.cell_width else 0),
+            .max_size_content = .width(if (self.wide) self.cell_width else 0),
+            .padding = R.all(0),
+            .margin = if (self.wide) .{ .w = if (index == 0) style.spacing.field_gap else 0 } else .{ .h = if (index == 0) style.spacing.field_gap else 0 },
+            .background = false,
+        });
+    }
+
+    pub fn deinit(self: FormRow) void {
+        self.box.deinit();
+    }
+};
+
+pub fn formRow(src: std.builtin.SourceLocation) FormRow {
+    const width = dvui.parentGet().data().contentRect().w;
+    const wide = width >= style.layout.form_columns_breakpoint;
+    return .{
+        .box = dvui.box(src, .{ .dir = if (wide) .horizontal else .vertical }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false }),
+        .wide = wide,
+        .cell_width = @max(0, (width - style.spacing.field_gap) / 2),
+    };
+}
+
+pub fn toolbar(src: std.builtin.SourceLocation) *dvui.BoxWidget {
+    return dvui.box(src, .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .y = theme.spacing.row_gap, .h = theme.spacing.row_gap }, .background = false });
+}

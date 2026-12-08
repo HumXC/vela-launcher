@@ -1,0 +1,496 @@
+//! Selection cards, check badges, disclosure panels, management cards, and signal indicators.
+const std = @import("std");
+const dvui = @import("dvui");
+const theme = @import("../theme.zig");
+const style = @import("../style.zig");
+const controls = @import("controls.zig");
+const R = dvui.Rect;
+
+const buttonState = controls.buttonState;
+const buttonEvents = controls.buttonEvents;
+const controlText = controls.controlText;
+const tooltip = controls.tooltip;
+const bentoPanel = controls.bentoPanel;
+
+pub const Signal = enum { unknown, good, fair, poor, offline };
+
+pub const SelectionCardOptions = struct {
+    /// Minimum outer height; taller fallback glyphs can still grow naturally.
+    height: f32 = 0,
+    compact: bool = false,
+    selected: bool = false,
+    enabled: bool = true,
+    /// Requested outer width, including padding and border; clamps to the parent.
+    width: f32 = 220,
+    description: []const u8 = "",
+    /// Optional decorative initial; the caller supplies the account card width.
+    avatar_text: ?[]const u8 = null,
+    avatar_source: ?dvui.ImageSource = null,
+    avatar_size: f32 = 48,
+    avatar_radius: f32 = 0,
+    avatar_tag: ?[]const u8 = null,
+    /// Reports clipping visibility so callers can defer offscreen work.
+    visible: ?*bool = null,
+    status: ?[]const u8 = null,
+    status_color: ?dvui.Color = null,
+    status_gap: f32 = 12,
+    signal: ?Signal = null,
+    /// Fill a grid cell, including its shared row height.
+    stretch: bool = false,
+    /// Keep each explicit text line within the card instead of growing from wrapping.
+    bounded_text: bool = false,
+    /// Allow callers to suppress automatic title tooltips in dense lists.
+    auto_tooltip: bool = true,
+    /// Optional full-width caption below the main card contents.
+    footer_text: ?[]const u8 = null,
+    tooltip: ?[]const u8 = null,
+    tag: ?[]const u8 = null,
+};
+
+/// One selectable button with decorative children. Keep key stable across frames.
+/// The caller owns selection and the grid's spacing; height grows with wrapped text.
+pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, options: SelectionCardOptions) bool {
+    const available = dvui.parentGet().data().contentRect().w;
+    const padding = style.spacing.panel_compact_padding - style.sizing.control_border;
+    const content_width = @max(0, @min(options.width, available) - 2 * (padding + theme.sizing.control_border));
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{ .draw_focus = false }, .{
+        .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, key))),
+        .tag = options.tag,
+        .label = .{ .text = name },
+        .expand = if (options.stretch) .both else .none,
+        .min_size_content = .{ .w = content_width, .h = @max(0, options.height - 2 * (padding + theme.sizing.control_border)) },
+        .max_size_content = .width(content_width),
+        .padding = R.all(padding),
+        .margin = R.all(0),
+        .corners = .all(theme.cardRadius()),
+        .border = R.all(theme.sizing.control_border),
+        .color_border = .{ .color = dvui.Color.transparent },
+        .color_fill = .{ .color = theme.panelColor(if (options.selected) theme.colors.selected_surface else theme.colors.surface) },
+        .color_fill_hover = .{ .color = theme.panelColor(if (options.enabled) theme.colors.selected_surface else theme.colors.surface) },
+        .color_fill_press = .{ .color = theme.panelColor(if (options.enabled) theme.colors.outline else theme.colors.surface) },
+        .color_text = if (options.enabled) null else .{ .color = theme.colors.muted },
+        .tab_index = if (options.enabled) null else 0,
+    });
+    defer control.deinit();
+    buttonEvents(&control, options.enabled);
+    theme.panelFill(control.data(), control.style());
+    if (options.visible) |visible| visible.* = control.data().visible();
+    if (control.data().accesskit_node()) |node| {
+        dvui.AccessKit.nodeSetSelected(node, options.selected);
+        const arena = dvui.currentWindow().arena();
+        const description = std.fmt.allocPrint(arena, "{s}\n{s}\n{s}", .{
+            options.tooltip orelse options.description,
+            options.status orelse "",
+            if (options.signal) |signal| signalDescription(signal) else "",
+        }) catch options.description;
+        dvui.AccessKit.nodeSetDescription(node, arena.dupeSentinel(u8, description, 0) catch "");
+    }
+    {
+        const body = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = @max(0, options.height - 2 * (padding + theme.sizing.control_border)) }, .padding = R.all(0), .margin = R.all(0), .background = false, .role = .none });
+        defer body.deinit();
+        {
+            const contents = dvui.box(@src(), .{ .dir = if (options.avatar_text != null or options.avatar_source != null) .horizontal else .vertical }, .{
+                .expand = if (options.stretch and options.signal != null or options.avatar_text != null or options.avatar_source != null) .both else .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+                .role = .none,
+            });
+            defer contents.deinit();
+            if (options.avatar_text != null or options.avatar_source != null) {
+                // Reserve both fixed edges before laying out the expanding text block.
+                selectionCardCheck(options, true);
+                {
+                    const avatar = dvui.box(@src(), .{}, .{
+                        .min_size_content = dvui.Size.all(options.avatar_size),
+                        .max_size_content = .size(dvui.Size.all(options.avatar_size)),
+                        .gravity_y = 0.5,
+                        .padding = R.all(0),
+                        .margin = .{ .w = theme.spacing.card_gap },
+                        .border = R.all(0),
+                        .corners = .all(options.avatar_radius),
+                        .background = options.avatar_source == null,
+                        .color_fill = .{ .color = theme.colors.accent },
+                        .role = .none,
+                    });
+                    defer avatar.deinit();
+                    if (options.avatar_source) |image| {
+                        _ = @import("../surface.zig").image(@src(), .{ .source = image }, .{
+                            .tag = options.avatar_tag,
+                            .min_size_content = dvui.Size.all(options.avatar_size),
+                            .max_size_content = .size(dvui.Size.all(options.avatar_size)),
+                            .corners = .all(options.avatar_radius),
+                            .padding = R.all(0),
+                            .margin = R.all(0),
+                            .tab_index = 0,
+                            .role = .none,
+                        });
+                    } else {
+                        dvui.labelNoFmt(@src(), options.avatar_text orelse "", .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                            .gravity_x = 0.5,
+                            .gravity_y = 0.5,
+                            .font = theme.fontSized(theme.typography.avatar),
+                            .color_text = .{ .color = theme.colors.background },
+                            .background = false,
+                            .padding = R.all(0),
+                            .margin = R.all(0),
+                            .tab_index = 0,
+                            .role = .none,
+                        });
+                    }
+                }
+                const details = dvui.box(@src(), .{}, .{
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                    .role = .none,
+                });
+                defer details.deinit();
+                const font = theme.headingFont();
+                const title_width = @max(0, content_width - options.avatar_size - 40);
+                const title_text = if (options.bounded_text) ellipsize(name, font, title_width) else avatarCardTitle(name, font, title_width);
+                controlText(@src(), title_text, control.style().override(.{ .font = font }));
+                selectionCardDetails(&control, options);
+            } else {
+                {
+                    const heading = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .padding = R.all(0),
+                        .margin = R.all(0),
+                        .background = false,
+                        .role = .none,
+                    });
+                    defer heading.deinit();
+                    // Reserve the right edge before laying out the expanding title.
+                    selectionCardCheck(options, false);
+                    const font = theme.headingFont();
+                    const title_width = @max(0, heading.data().contentRect().w - theme.sizing.selection_diameter - theme.sizing.row_gap);
+                    const title_text = if (options.bounded_text) ellipsize(name, font, title_width) else cardTitle(name, font, title_width);
+                    controlText(@src(), title_text, control.style().override(.{ .font = font }));
+                }
+                selectionCardDetails(&control, options);
+            }
+        }
+        if (options.footer_text) |caption| controlText(@src(), caption, control.style().override(.{
+            .font = theme.captionFont(),
+            .margin = .{ .y = 2 },
+            .color_text = .{ .color = theme.colors.muted },
+        }));
+    }
+    theme.drawCardOutline(control.data(), options.selected or (options.enabled and control.focused()));
+    if ((options.bounded_text and options.auto_tooltip) or options.tooltip != null) {
+        const full_text = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}\n{s}\n{s}", .{ name, options.tooltip orelse options.description, options.status orelse "" }) catch name;
+        tooltip(src, control.data().id, control.data().borderRectScale().r, full_text);
+    }
+    return options.enabled and control.clicked();
+}
+
+pub const SelectionCheckOptions = struct {
+    selected: bool = false,
+    enabled: bool = true,
+    diameter: f32 = theme.sizing.selection_diameter,
+    icon_size: f32 = theme.sizing.selection_icon,
+    gap: f32 = theme.sizing.row_gap,
+    gravity_x: f32 = 1,
+    gravity_y: ?f32 = null,
+    slot_tag: ?[]const u8 = null,
+    badge_tag: ?[]const u8 = null,
+    icon_tag: ?[]const u8 = null,
+};
+
+/// Decorative selection slot; its circle and check never own input or focus.
+pub fn selectionCheck(src: std.builtin.SourceLocation, options: SelectionCheckOptions) void {
+    const slot = dvui.box(src, .{}, .{
+        .tag = options.slot_tag,
+        .gravity_x = options.gravity_x,
+        .gravity_y = options.gravity_y,
+        .min_size_content = .{ .w = options.diameter, .h = options.diameter },
+        .max_size_content = .{ .w = options.diameter, .h = options.diameter },
+        .padding = R.all(0),
+        .margin = .{ .x = options.gap },
+        .border = R.all(0),
+        .background = false,
+        .role = .none,
+        .tab_index = 0,
+    });
+    defer slot.deinit();
+    if (options.selected) {
+        const indicator = dvui.box(@src(), .{}, .{
+            .tag = options.badge_tag,
+            .min_size_content = .{ .w = options.icon_size, .h = options.icon_size },
+            .max_size_content = .{ .w = options.icon_size, .h = options.icon_size },
+            .padding = R.all((options.diameter - options.icon_size) / 2),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(options.diameter / 2),
+            .background = true,
+            .color_fill = .{ .color = if (options.enabled) theme.colors.accent else theme.colors.muted },
+            .role = .none,
+            .tab_index = 0,
+        });
+        defer indicator.deinit();
+        // Use a centered vector check without the asset's asymmetric bearings.
+        const icon = dvui.box(@src(), .{}, .{
+            .tag = options.icon_tag,
+            .min_size_content = dvui.Size.all(options.icon_size),
+            .max_size_content = .size(dvui.Size.all(options.icon_size)),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .role = .none,
+            .tab_index = 0,
+        });
+        defer icon.deinit();
+        const rs = icon.data().contentRectScale();
+        const points = [_]dvui.Point.Physical{
+            .{ .x = rs.r.x + rs.r.w * 0.15, .y = rs.r.y + rs.r.h * 0.5 },
+            .{ .x = rs.r.x + rs.r.w * 0.4, .y = rs.r.y + rs.r.h * 0.75 },
+            .{ .x = rs.r.x + rs.r.w * 0.85, .y = rs.r.y + rs.r.h * 0.25 },
+        };
+        (dvui.Path{ .points = &points }).stroke(.{ .thickness = rs.s * 2, .color = .{ .color = theme.colors.background }, .endcap_style = .square });
+    }
+}
+
+fn selectionCardCheck(options: SelectionCardOptions, centered: bool) void {
+    const arena = dvui.currentWindow().arena();
+    selectionCheck(@src(), .{
+        .selected = options.selected,
+        .enabled = options.enabled,
+        .gravity_y = if (centered) 0.5 else null,
+        .slot_tag = if (options.tag) |tag| std.fmt.allocPrint(arena, "{s}-check-slot", .{tag}) catch null else null,
+        .badge_tag = if (options.tag) |tag| std.fmt.allocPrint(arena, "{s}-selected", .{tag}) catch null else null,
+        .icon_tag = if (options.tag) |tag| std.fmt.allocPrint(arena, "{s}-check-icon", .{tag}) catch null else null,
+    });
+}
+
+fn selectionCardDetails(control: *dvui.ButtonWidget, options: SelectionCardOptions) void {
+    if (options.description.len > 0) {
+        const font = theme.captionFont();
+        const description = if (options.bounded_text) boundedLines(options.description, font, dvui.parentGet().data().contentRect().w) else options.description;
+        controlText(@src(), description, control.style().override(.{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .margin = .{ .y = style.spacing.detail_gap },
+        }));
+    }
+    if (options.status != null or options.signal != null) {
+        const status_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = .{ .y = style.spacing.detail_gap },
+            .background = false,
+            .role = .none,
+        });
+        defer status_row.deinit();
+        if (options.signal) |signal| signalBars(@src(), signal, options.enabled);
+        if (options.status) |status| {
+            const font = theme.captionFont();
+            const width = @max(0, status_row.data().contentRect().w - if (options.signal != null) @as(f32, 33) else 0);
+            controlText(@src(), if (options.bounded_text) ellipsize(status, font, width) else status, control.style().override(.{
+                .font = font,
+                .color_text = .{ .color = options.status_color orelse theme.colors.muted },
+            }));
+        }
+    }
+}
+
+/// Account titles wrap at words, but an unbroken name fits on one line.
+fn avatarCardTitle(name: []const u8, font: dvui.Font, width: f32) []const u8 {
+    if (std.mem.indexOfScalar(u8, name, ' ') != null) return cardTitle(name, font, width);
+    return ellipsize(name, font, width);
+}
+
+/// One readable line; truncation uses font-measured UTF-8 character boundaries.
+pub fn ellipsize(value: []const u8, font: dvui.Font, width: f32) []const u8 {
+    const line = if (std.mem.indexOfScalar(u8, value, '\n')) |end| value[0..end] else value;
+    if (line.len == value.len and font.textSize(line).w <= width) return line;
+    const ellipsis = "…";
+    const ellipsis_width = font.textSize(ellipsis).w;
+    if (width < ellipsis_width) return "";
+    var end: usize = 0;
+    _ = font.textSizeEx(line, .{ .max_width = width - ellipsis_width, .end_idx = &end });
+    return std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}{s}", .{ line[0..end], ellipsis }) catch line[0..end];
+}
+
+fn boundedLines(value: []const u8, font: dvui.Font, width: f32) []const u8 {
+    const arena = dvui.currentWindow().arena();
+    var result: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, value, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        if (!first) result.append(arena, '\n') catch return value;
+        result.appendSlice(arena, ellipsize(line, font, width)) catch return value;
+        first = false;
+    }
+    return result.items;
+}
+
+/// The group surface owns both its heading and expanded content.
+pub fn disclosurePanel(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, options: dvui.Options) *dvui.BoxWidget {
+    const panel = bentoPanel(src, (dvui.Options{
+        .padding = .{ .x = style.spacing.panel_compact_padding - style.sizing.control_border, .y = style.cards.disclosure_top - style.sizing.control_border, .w = style.spacing.panel_compact_padding - style.sizing.control_border, .h = if (expanded.*) style.spacing.panel_compact_padding - style.sizing.control_border else style.cards.disclosure_top - style.sizing.control_border },
+        .margin = .{ .h = style.spacing.group_gap },
+    }).override(options));
+    disclosureHeader(src, key, name, expanded, style.cards.disclosure_gap);
+    return panel;
+}
+
+fn disclosureHeader(src: std.builtin.SourceLocation, key: []const u8, name: []const u8, expanded: *bool, content_gap: f32) void {
+    var control: dvui.ButtonWidget = undefined;
+    const font = theme.headingFont();
+    const height = style.cards.disclosure_height;
+    const geometry = theme.controlGeometry(@max(height, @max(font.lineHeight(), font.textSize(name).h)), height, 0, 0, 0);
+    control.init(src, .{ .draw_focus = false }, .{
+        .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, key))),
+        .tag = key,
+        .label = .{ .text = name },
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .font = font,
+        .min_size_content = geometry.content,
+        .padding = geometry.padding,
+        .margin = .{ .h = if (expanded.*) content_gap else 0 },
+        .corners = .all(theme.controlRadius()),
+        .border = R.all(0),
+        .background = false,
+        .color_fill = .{ .color = style.colors.transparent },
+        .color_fill_hover = .{ .color = style.colors.selected_surface },
+        .color_fill_press = .{ .color = style.colors.pressed_surface },
+    });
+    defer control.deinit();
+    buttonState(&control, true, false);
+    if (control.clicked()) expanded.* = !expanded.*;
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetExpanded(node, expanded.*);
+    {
+        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .gravity_y = 0.5,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .role = .none,
+        });
+        defer row.deinit();
+        {
+            const glyph = dvui.box(@src(), .{}, .{
+                .min_size_content = dvui.Size.all(style.sizing.icon),
+                .max_size_content = .size(dvui.Size.all(style.sizing.icon)),
+                .gravity_x = 1,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = .{ .x = style.spacing.row_gap },
+                .border = R.all(0),
+                .background = false,
+                .role = .none,
+            });
+            defer glyph.deinit();
+            dvui.icon(@src(), "disclosure-chevron", if (expanded.*) dvui.entypo.chevron_down else dvui.entypo.chevron_right, .{}, control.style().override(.{
+                .min_size_content = dvui.Size.all(style.sizing.icon),
+                .max_size_content = .size(dvui.Size.all(style.sizing.icon)),
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (control.hover or control.focused()) style.colors.accent else style.colors.muted },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .role = .none,
+            }));
+        }
+        dvui.labelNoFmt(@src(), name, .{ .align_y = 0.5 }, control.style().override(.{ .tag = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}-label", .{key}) catch null, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false, .role = .none, .tab_index = 0 }));
+    }
+}
+
+/// Keep word boundaries in narrow cards; DVUI only does this at wider measures.
+fn cardTitle(name: []const u8, font: dvui.Font, width: f32) []const u8 {
+    if (width <= 0 or font.textSize(name).w <= width or std.mem.indexOfScalar(u8, name, ' ') == null) return name;
+    const arena = dvui.currentWindow().arena();
+    var result: std.ArrayList(u8) = .empty;
+    var words = std.mem.tokenizeScalar(u8, name, ' ');
+    var line_start: usize = 0;
+    while (words.next()) |word| {
+        if (result.items.len > line_start) {
+            const candidate = std.fmt.allocPrint(arena, "{s} {s}", .{ result.items[line_start..], word }) catch return name;
+            if (font.textSize(candidate).w > width) {
+                result.append(arena, '\n') catch return name;
+                line_start = result.items.len;
+            } else {
+                result.append(arena, ' ') catch return name;
+            }
+        }
+        result.appendSlice(arena, word) catch return name;
+    }
+    return result.items;
+}
+
+fn signalDescription(signal: Signal) []const u8 {
+    return switch (signal) {
+        .unknown => "信号未知",
+        .good => "信号良好",
+        .fair => "信号一般",
+        .poor => "信号较弱",
+        .offline => "离线",
+    };
+}
+
+fn signalBars(src: std.builtin.SourceLocation, signal: Signal, enabled: bool) void {
+    const lit: usize = switch (signal) {
+        .good => 4,
+        .fair => 3,
+        .poor => 1,
+        .unknown, .offline => 0,
+    };
+    const active = switch (signal) {
+        .fair => style.colors.warning,
+        .poor => style.colors.danger,
+        else => theme.colors.accent,
+    };
+    const bars = dvui.box(src, .{ .dir = .horizontal }, .{
+        .gravity_x = 1,
+        .min_size_content = .{ .w = 25, .h = 16 },
+        .max_size_content = .{ .w = 25, .h = 16 },
+        .padding = R.all(0),
+        .margin = .{ .x = theme.spacing.row_gap },
+        .background = false,
+        .role = .none,
+    });
+    defer bars.deinit();
+    for (0..4) |index| {
+        const height: f32 = @floatFromInt((index + 1) * 4);
+        const bar = dvui.box(@src(), .{}, .{
+            .id_extra = index,
+            .min_size_content = .{ .w = 4, .h = height },
+            .max_size_content = .{ .w = 4, .h = height },
+            .gravity_y = 1,
+            .padding = R.all(0),
+            .margin = .{ .w = if (index < 3) 3 else 0 },
+            .border = R.all(0),
+            .corners = .all(1),
+            .background = true,
+            .color_fill = .{ .color = if (!enabled or signal == .offline or signal == .unknown) style.colors.signal_inactive else if (index < lit) active else style.colors.signal_inactive },
+            .role = .none,
+        });
+        bar.deinit();
+    }
+}
+
+
+pub fn managementCard(src: std.builtin.SourceLocation, name: []const u8, asset: []const u8) bool {
+    var card: dvui.ButtonWidget = undefined;
+    card.init(src, .{}, .{ .expand = .both, .min_size_content = .{ .h = style.cards.management_content_height }, .max_size_content = .width(0), .padding = R.all(style.spacing.panel_padding - style.sizing.control_border), .margin = R.all(0), .corners = .all(theme.panelRadius()), .border = R.all(style.sizing.control_border), .color_fill = .{ .color = theme.panelColor(style.colors.surface) }, .color_fill_hover = .{ .color = theme.panelColor(style.colors.selected_surface) }, .color_fill_press = .{ .color = theme.panelColor(style.colors.pressed_surface) }, .color_border = .{ .color = style.colors.outline }, .label = .{ .text = name } });
+    defer card.deinit();
+    buttonState(&card, true, true);
+    {
+        const contents = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 0.5 });
+        defer contents.deinit();
+        dvui.icon(@src(), name, asset, .{}, card.style().override(.{ .min_size_content = dvui.Size.all(style.cards.management_icon), .color_text = .{ .color = style.colors.accent }, .role = .none, .padding = R.all(0), .margin = .{ .h = style.cards.management_icon_gap } }));
+        controlText(@src(), name, card.style().override(.{ .font = theme.headingFont(), .padding = R.all(0), .margin = R.all(0) }));
+    }
+    return card.clicked();
+}

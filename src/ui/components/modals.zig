@@ -1,0 +1,165 @@
+//! Modal windows, modal sections, footer action layouts, and alert popups.
+const std = @import("std");
+const dvui = @import("dvui");
+const theme = @import("../theme.zig");
+const style = @import("../style.zig");
+const controls = @import("controls.zig");
+const R = dvui.Rect;
+
+const ButtonOptions = controls.ButtonOptions;
+const FormAction = controls.FormAction;
+const FormOptions = controls.FormOptions;
+const button = controls.button;
+const action = controls.action;
+const scrollBody = controls.scrollBody;
+const text = controls.text;
+
+pub const ModalActions = struct {
+    box: *dvui.BoxWidget,
+    count: usize,
+
+    pub fn width(self: ModalActions) f32 {
+        const requested = if (self.count == 3) style.dialogs.three_action_width else if (self.count == 1) style.dialogs.task_action_width else style.dialogs.action_width;
+        return @min(requested, @max(0, (self.box.data().contentRect().w - style.dialogs.action_gap * @as(f32, @floatFromInt(self.count - 1))) / @as(f32, @floatFromInt(self.count))));
+    }
+
+    pub fn action(self: ModalActions, src: std.builtin.SourceLocation, index: usize, name: []const u8, options: ButtonOptions) bool {
+        const width_value = self.width();
+        const available = self.box.data().contentRect().w;
+        var value = options;
+        value.placement = .footer;
+        value.min_width = width_value;
+        value.rect = .{ .x = if (index + 1 == self.count) @max(0, available - width_value) else @as(f32, @floatFromInt(index)) * (width_value + style.dialogs.action_gap), .y = 0, .w = width_value, .h = theme.sizing.control_height };
+        return button(src, name, value);
+    }
+
+    pub fn deinit(self: ModalActions) void {
+        self.box.deinit();
+    }
+};
+
+pub fn modalActions(src: std.builtin.SourceLocation, count: usize) ModalActions {
+    std.debug.assert(count >= 1 and count <= 3);
+    return .{ .count = count, .box = dvui.box(src, .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .min_size_content = .height(theme.sizing.control_height), .padding = R.all(0), .margin = .{ .y = style.dialogs.footer_gap }, .background = false }) };
+}
+
+pub fn modalFormActions(src: std.builtin.SourceLocation, options: FormOptions) FormAction {
+    const actions = modalActions(src, 2);
+    defer actions.deinit();
+    const cancel = actions.action(@src(), 0, options.cancel_label, .{ .enabled = options.cancel_enabled });
+    const save = actions.action(@src(), 1, options.save_label, .{ .enabled = options.save_enabled, .primary = true });
+    return if (cancel) .cancel else if (save) .save else .none;
+}
+
+pub const ModalSectionOptions = struct {
+    tag: ?[]const u8 = null,
+    min_height: f32 = 0,
+    gap_after: f32 = style.spacing.card_gap,
+    expand: bool = false,
+};
+
+pub fn modalSection(src: std.builtin.SourceLocation, options: ModalSectionOptions) *dvui.BoxWidget {
+    return theme.panel(src, .{}, .{ .tag = options.tag, .expand = if (options.expand) .both else .horizontal, .max_size_content = .width(0), .min_size_content = .height(@max(0, options.min_height - 2 * style.spacing.panel_compact_padding)), .padding = R.all(style.spacing.panel_compact_padding - style.sizing.control_border), .margin = .{ .h = options.gap_after }, .border = R.all(style.sizing.control_border), .corners = .all(theme.cardRadius()), .background = true, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .color_border = .{ .color = theme.colors.outline } });
+}
+
+pub fn alert(src: std.builtin.SourceLocation, heading: []const u8, message: []const u8) void {
+    dvui.dialog(src, .{}, .{ .title = heading, .message = message, .ok_label = "确认", .displayFn = alertDisplay });
+}
+
+fn alertDisplay(id: dvui.Id) !void {
+    const heading = dvui.dataGetSlice(null, id, "_title", []u8) orelse {
+        dvui.dialogRemove(id);
+        return;
+    };
+    const message = dvui.dataGetSlice(null, id, "_message", []u8) orelse {
+        dvui.dialogRemove(id);
+        return;
+    };
+    var open = true;
+    const window = fixedModalPanel(@src(), heading, 280, &open, id.asUsize());
+    defer window.deinit();
+    modalTitle(@src(), heading, null);
+    if (!open) {
+        dvui.dialogRemove(id);
+        return;
+    }
+    {
+        const footer = modalActions(@src(), 1);
+        defer footer.deinit();
+        if (footer.action(@src(), 0, "确认", .{ .tag = "alert-confirm", .primary = true })) {
+            dvui.dialogRemove(id);
+            return;
+        }
+        if (dvui.firstFrame(window.data().id)) {
+            if (dvui.tagGet("alert-confirm")) |confirm| dvui.focusWidget(confirm.id, null, null);
+        }
+    }
+    const scroll = scrollBody(@src());
+    defer scroll.deinit();
+    const information = modalSection(@src(), .{ .gap_after = 0 });
+    defer information.deinit();
+    text(@src(), message, theme.colors.foreground);
+}
+
+pub fn modal(src: std.builtin.SourceLocation, name: []const u8, requested_height: f32) *dvui.FloatingWindowWidget {
+    return modalWithClose(src, name, requested_height, null);
+}
+
+pub fn modalWithClose(src: std.builtin.SourceLocation, name: []const u8, requested_height: f32, open_flag: ?*bool) *dvui.FloatingWindowWidget {
+    const window = modalPanel(src, name, requested_height, open_flag);
+    modalTitle(@src(), name, null);
+    return window;
+}
+
+/// A left aligned 24 px title replaces the platform window header and separator.
+pub fn modalTitle(src: std.builtin.SourceLocation, name: []const u8, tag: ?[]const u8) void {
+    const label = dvui.textLayout(src, .{}, .{ .tag = tag, .label = .{ .text = name }, .role = .label, .tab_index = 0, .font = theme.titleFont(), .color_text = .{ .color = theme.colors.foreground }, .expand = .horizontal, .min_size_content = .height(style.dialogs.title_height), .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = style.dialogs.title_gap }, .background = false });
+    label.addText(name, .{});
+    label.deinit();
+}
+
+/// Shared panel geometry for dialogs with custom task or focus headers.
+pub fn modalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_height: f32, open_flag: ?*bool) *dvui.FloatingWindowWidget {
+    return fixedModalPanel(src, name, requested_height, open_flag, 0);
+}
+
+fn fixedModalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_height: f32, open_flag: ?*bool, id_extra: usize) *dvui.FloatingWindowWidget {
+    const viewport = dvui.windowRect();
+    const margin = style.spacing.page_margin;
+    const width = @max(0, @min(style.layout.modal_width, viewport.w - 2 * margin));
+    const height = @max(0, @min(requested_height, viewport.h - 2 * margin));
+    const inset = if (viewport.h < style.layout.compact_height) style.layout.compact_modal_padding else style.spacing.modal_padding;
+    // InitOptions.rect is read every frame; Options.rect is only read on open.
+    // Allocate in the frame arena because deinit writes back to this pointer.
+    const rect = dvui.currentWindow().arena().create(R) catch @panic("OOM");
+    rect.* = .{ .x = viewport.x + (viewport.w - width) / 2, .y = viewport.y + (viewport.h - height) / 2, .w = width, .h = height };
+    const window = dvui.widgetAlloc(dvui.FloatingWindowWidget);
+    window.init(src, .{ .rect = rect, .modal = true, .modal_alpha = 120, .open_flag = open_flag, .resize = .none, .window_avoid = .none, .stay_above_parent_window = true }, .{
+        .id_extra = id_extra,
+        .min_size_content = .{ .w = @max(0, width - 2 * inset), .h = @max(0, height - 2 * inset) },
+        .max_size_content = .{ .w = @max(0, width - 2 * inset), .h = @max(0, height - 2 * inset) },
+        .padding = R.all(@max(0, inset - 1)),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.modalRadius()),
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_text = .{ .color = dvui.Color.black },
+        .color_border = .{ .color = theme.colors.control_outline },
+        .label = .{ .text = name },
+    });
+    window.processEventsBefore();
+    theme.modalBackdrop(window.data().rectScale(), window.options.cornersGet());
+    window.drawBackground();
+    // FloatingWindow defaults to dragging on all unused panel space.
+    window.dragAreaSet(.{});
+    if (open_flag) |flag| {
+        for (dvui.events()) |*event| {
+            if (!dvui.eventMatch(event, .{ .id = window.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = window.data().rectScale().r })) continue;
+            if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                event.handle(@src(), window.data());
+                flag.* = false;
+            }
+        }
+    }
+    return window;
+}
