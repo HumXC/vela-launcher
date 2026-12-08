@@ -53,6 +53,7 @@ pub const Ui = struct {
     detail_scroll: dvui.ScrollInfo = .{},
     pending: ?Intent = null,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
     picker_service: ?*picker.Service = null,
     picker_ticket: ?picker.Ticket = null,
     picker_manual: ?usize = null,
@@ -212,7 +213,7 @@ pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {
     defer scroll.deinit();
     // Task failures belong to the task dialog, including after it is dismissed.
     const display_failure: ?anyerror = if (state.task == .none and ui.failure != state.failure) ui.failure else null;
-    if (display_failure) |err| components.text(@src(), failureMessage(err), theme.colors.danger);
+    if (components.shouldAlert(display_failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
     switch (ui.route) {
         .catalog => catalog(ui, state, ready),
         .detail => detail(ui, state, ready),

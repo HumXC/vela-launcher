@@ -59,6 +59,7 @@ pub const Ui = struct {
     binding_navigation_ready: bool = false,
     pending: ?Pending = null,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
 
     pub fn init(a: Allocator) Ui {
         return .{ .allocator = a };
@@ -181,12 +182,8 @@ fn drawEditor(ui: *Ui, doc: *const config.Document) void {
     gap(@src(), theme.spacing.page_title_gap);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (ui.failure) |err| {
-        components.text(@src(), fmt("操作失败：{s}", .{@errorName(err)}), theme.colors.danger);
-        if (ui.dirty and !ui.adding and components.button(@src(), "重试", .{
-            .standalone = true,
-        })) ui.queue(.save, null);
-    }
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", fmt("服务器操作失败：{s}", .{@errorName(err)}));
+    if (ui.failure != null and ui.dirty and !ui.adding and components.button(@src(), "重试", .{ .standalone = true })) ui.queue(.save, null);
     {
         const panel = components.formPanel(@src(), .{ .tag = "server-editor" });
         defer panel.deinit();
@@ -312,7 +309,7 @@ fn drawBindingPrompt(ui: *Ui, server: config.Server) void {
     const body = components.scrollBody(@src());
     defer body.deinit();
     components.text(@src(), "请先前往服务器编辑页面绑定实例，再启动游戏。", theme.colors.foreground);
-    if (ui.failure) |err| components.text(@src(), fmt("无法打开编辑页面：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "无法打开编辑页面", fmt("打开服务器编辑页面失败：{s}", .{@errorName(err)}));
 }
 
 pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
@@ -338,7 +335,7 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
     const body = components.scrollBody(@src());
     defer body.deinit();
     components.text(@src(), fmt("删除服务器「{s}」？", .{server.name}), theme.colors.foreground);
-    if (ui.failure) |err| components.text(@src(), fmt("操作失败：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", fmt("删除服务器失败：{s}", .{@errorName(err)}));
 }
 
 pub fn selectLaunchTarget(store: *config.Store, manager: *server_manager.Manager, id: []const u8) !void {

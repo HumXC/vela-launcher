@@ -96,6 +96,8 @@ pub const Ui = struct {
     locate_path: ?[]const u8 = null,
     locate_settle: u8 = 0,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
+    alerted_snapshot_failure: ?anyerror = null,
 
     pub fn init(a: A) !Ui {
         return .{ .allocator = a, .acquisition = resource_download.Ui.init(a) };
@@ -255,8 +257,8 @@ pub fn draw(ui: *Ui, snapshot: Snapshot) void {
     drawFooter(ui, snapshot);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (snapshot.failure) |err| components.text(@src(), frameFmt("读取失败：{s}", .{@errorName(err)}), theme.colors.danger);
-    if (ui.failure) |err| components.text(@src(), frameFmt("操作失败：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取失败", frameFmt("无法读取内容列表：{s}", .{@errorName(err)}));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", frameFmt("操作未能完成：{s}", .{@errorName(err)}));
     if (snapshot.recovery_required) components.text(@src(), "需要先恢复内容状态，修改操作暂不可用", theme.colors.warning);
     if (snapshot.truncated) components.text(@src(), "目录内容超过扫描上限，当前仅显示部分文件", theme.colors.warning);
     const rows = ui.derived.get(ui, snapshot) catch |err| {

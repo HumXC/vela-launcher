@@ -136,6 +136,8 @@ pub const Draft = struct {
 pub const Ui = struct {
     allocator: A,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
+    alerted_snapshot_failure: ?anyerror = null,
     draft: ?Draft = null,
     selected_world: ?[]u8 = null,
     backups_expanded: bool = false,

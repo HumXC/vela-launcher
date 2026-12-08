@@ -70,6 +70,19 @@ pub fn modalSection(src: std.builtin.SourceLocation, options: ModalSectionOption
     });
 }
 
+/// Return `current` only on the first frame it appears; resets automatically when cleared.
+pub fn shouldAlert(current: ?anyerror, last_alerted: *?anyerror) ?anyerror {
+    if (current) |err| {
+        if (last_alerted.* == null or last_alerted.*.? != err) {
+            last_alerted.* = err;
+            return err;
+        }
+        return null;
+    }
+    last_alerted.* = null;
+    return null;
+}
+
 pub fn alert(src: std.builtin.SourceLocation, heading: []const u8, message: []const u8) void {
     dvui.dialog(src, .{}, .{ .title = heading, .message = message, .ok_label = "确认", .displayFn = alertDisplay });
 }

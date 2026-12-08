@@ -170,8 +170,8 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     defer root.deinit();
     drawHeader(ui, doc, snapshot, controls_enabled);
     const source = snapshot.instance orelse {
-        if (ui.failure) |err| components.text(@src(), failureText(err), theme.colors.danger);
-        if (snapshot.failure) |err| components.text(@src(), failureText(err), theme.colors.danger);
+        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureText(err));
+        if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取存档失败", failureText(err));
         components.emptyState(@src(), if (doc.instances.len == 0) "尚无实例" else if (ui.entry_refresh_pending) "正在读取存档…" else "从左侧选择一个实例");
         return;
     };
@@ -196,8 +196,8 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     drawBackups(ui, source, snapshot.backups, snapshot.worlds, enabled);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (ui.failure) |err| components.text(@src(), failureText(err), theme.colors.danger);
-    if (snapshot.failure) |err| components.text(@src(), failureText(err), theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureText(err));
+    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取存档失败", failureText(err));
     if (running) components.text(@src(), "实例正在运行，可以查看存档，修改操作暂不可用", theme.colors.warning);
     if (snapshot.worlds.len == 0 and !snapshot.loading) components.emptyState(@src(), "此实例还没有存档");
     var budget: usize = preview_limit;

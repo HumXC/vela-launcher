@@ -36,7 +36,7 @@ fn failureMessage(err: anyerror) []const u8 {
     };
 }
 fn errorHint(ui: *state.Ui) void {
-    if (ui.failure) |err| components.text(@src(), failureMessage(err), theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
 }
 fn enabled(ui: *const state.Ui, snapshot: content.Snapshot, allowed: bool) bool {
     return allowed and ui.job == .idle and !snapshot.busy and !snapshot.recovery_required and ui.pending == null;

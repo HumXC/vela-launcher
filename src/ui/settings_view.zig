@@ -42,6 +42,9 @@ pub const Ui = struct {
     retry_requested: bool = false,
     restore_field: ?Field = null,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
+    alerted_key_failure: ?anyerror = null,
+    alerted_credential_failure: ?anyerror = null,
     saved: bool = false,
     key_editor: masked_key.Editor = .{},
     key_pending: ?KeyRequest = null,
@@ -230,10 +233,8 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
         components.text(@src(), if (configured) "密钥配置已保存" else "密钥已移除", theme.colors.muted);
     }
     const failure: ?anyerror = if (ui.key_failure) |err| err else snapshot.failure;
-    if (failure) |err| {
-        var buffer: [256]u8 = undefined;
-        const message = std.fmt.bufPrint(&buffer, "凭据操作失败（{s}）", .{@errorName(err)}) catch "凭据操作失败";
-        components.text(@src(), message, theme.colors.danger);
+    if (components.shouldAlert(failure, &ui.alerted_key_failure)) |err| {
+        components.alert(@src(), "凭据操作失败", components.fmt("凭据操作失败（{s}）", .{@errorName(err)}));
     }
 }
 
@@ -334,18 +335,18 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             if (components.toggle(@src(), &ui.curseforge_enabled, "CurseForge", policy_enabled)) ui.edited(.cf_enabled, false);
             if (components.checkbox(@src(), &ui.curseforge_terms_approved, "已确认 CurseForge 接入条款", policy_enabled)) ui.edited(.cf_terms, false);
             if (controller) |active| drawCredentials(ui, active.snapshot(), settings, content_busy);
-            if (credential_failure) |err| {
-                components.fieldLabel(@src(), "CurseForge API 密钥");
-                var buffer: [256]u8 = undefined;
-                const message = std.fmt.bufPrint(&buffer, "密钥不可用（{s}）", .{@errorName(err)}) catch "密钥不可用";
-                components.text(@src(), message, theme.colors.danger);
+            if (components.shouldAlert(credential_failure, &ui.alerted_credential_failure)) |err| {
+                components.alert(@src(), "CurseForge 密钥不可用", components.fmt("密钥不可用（{s}）", .{@errorName(err)}));
             }
         }
         proxy_ui.draw(&ui.proxy, ui.proxy_controller, settings);
         const status = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .height(104), .max_size_content = .height(104) });
         defer status.deinit();
-        const message = if (ui.failure) |err| try std.fmt.allocPrint(dvui.currentWindow().arena(), "设置未保存（{s}），请重试", .{@errorName(err)}) else if (ui.dirty()) "部分修改尚未保存，请检查输入或等待当前操作完成" else "有效修改将自动保存";
-        components.text(@src(), message, if (ui.failure != null) theme.colors.danger else theme.colors.muted);
+        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| {
+            components.alert(@src(), "设置未保存", components.fmt("设置未保存（{s}），请重试", .{@errorName(err)}));
+        }
+        const message = if (ui.failure != null) "设置未保存，请重试" else if (ui.dirty()) "部分修改尚未保存，请检查输入或等待当前操作完成" else "有效修改将自动保存";
+        components.text(@src(), message, theme.colors.muted);
         if (components.button(@src(), "重试保存", .{ .enabled = ui.failure != null })) ui.retry();
     }
 }

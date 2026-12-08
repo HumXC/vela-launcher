@@ -127,7 +127,7 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document, manager: *worlds_manager.
         }, true);
         const blocked = draftBlocked(draft, doc, manager);
         if (blocked) |err| components.text(@src(), fmt("暂不可执行：{s}", .{@errorName(err)}), theme.colors.warning);
-        if (ui.failure) |err| components.text(@src(), fmt("操作失败：{s}", .{@errorName(err)}), theme.colors.danger);
+        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureText(err));
         if (action == .save and draft.open and blocked == null and draft.confirmed and !ui.select_queued) {
             ui.queueDraft(doc) catch |err| {
                 ui.failure = err;

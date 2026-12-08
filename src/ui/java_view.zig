@@ -39,6 +39,10 @@ pub const Ui = struct {
     selection_fingerprint: ?u64 = null,
     failure: ?anyerror = null,
     add_failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
+    alerted_deletion_failure: ?anyerror = null,
+    alerted_search_failure: ?anyerror = null,
+    alerted_add_failure: ?anyerror = null,
     acquisition_open: bool = true,
     acquisition_mode: enum { download, local } = .download,
     search_started: bool = false,
@@ -383,15 +387,15 @@ pub fn drawPage(ui: *Ui, manager: *java.Manager, download_ui: *download_view.Ui,
     defer body.deinit();
     const page = components.scrollBody(@src());
     defer page.deinit();
-    if (ui.failure) |err| components.text(@src(), frameFmt("操作失败：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", frameFmt("Java 操作失败：{s}", .{@errorName(err)}));
     if (!ui.interactive) components.text(@src(), "正在启动游戏或管理模组包，请稍后修改 Java。", theme.colors.muted);
     if (deletion.phase == .running) {
         components.text(@src(), "正在删除 Java…", theme.colors.muted);
         if (components.button(@src(), "取消删除", .{ .standalone = true, .enabled = ui.interactive })) ui.enqueue(.cancel) catch |err| {
             ui.failure = err;
         };
-    } else if (deletion.failure) |err| {
-        components.text(@src(), frameFmt("删除未完成：{s}", .{@errorName(err)}), theme.colors.danger);
+    } else if (deletion.failure != null) {
+        if (components.shouldAlert(deletion.failure, &ui.alerted_deletion_failure)) |err| components.alert(@src(), "删除未完成", frameFmt("Java 删除未完成：{s}", .{@errorName(err)}));
         if (deletion.files_deleted) components.text(@src(), "Java 文件已删除，条目保存失败；请再次移除条目。", theme.colors.warning);
     } else if (deletion.phase == .complete) {
         components.text(@src(), "Java 已移除", theme.colors.muted);
@@ -538,10 +542,8 @@ fn drawSearch(ui: *Ui, manager: *java.Manager, enabled: bool) void {
         components.text(@src(), "正在搜索…", theme.colors.muted);
         return;
     }
-    if (manager.searchFailure()) |err| {
-        components.text(@src(), frameFmt("搜索失败：{s}", .{@errorName(err)}), theme.colors.danger);
-        return;
-    }
+    if (components.shouldAlert(manager.searchFailure(), &ui.alerted_search_failure)) |err| components.alert(@src(), "搜索失败", frameFmt("Java 搜索失败：{s}", .{@errorName(err)}));
+    if (manager.searchFailure() != null) return;
     const results = manager.searchResults();
     ui.syncSelection(results) catch |err| {
         ui.failure = err;
@@ -566,7 +568,7 @@ fn drawSearch(ui: *Ui, manager: *java.Manager, enabled: bool) void {
             _ = dvui.separator(@src(), .{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, result.path))), .expand = .horizontal, .margin = R.all(0) });
         }
     }
-    if (ui.add_failure) |err| components.text(@src(), frameFmt("添加失败：{s}", .{@errorName(err)}), theme.colors.danger);
+    if (components.shouldAlert(ui.add_failure, &ui.alerted_add_failure)) |err| components.alert(@src(), "添加失败", frameFmt("Java 添加失败：{s}", .{@errorName(err)}));
 }
 
 // Call only after the parent's entire draw, including floating widgets, is closed.

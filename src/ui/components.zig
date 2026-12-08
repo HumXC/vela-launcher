@@ -52,6 +52,7 @@ pub const modalActions = modals.modalActions;
 pub const modalFormActions = modals.modalFormActions;
 pub const ModalSectionOptions = modals.ModalSectionOptions;
 pub const modalSection = modals.modalSection;
+pub const shouldAlert = modals.shouldAlert;
 pub const alert = modals.alert;
 pub const modal = modals.modal;
 pub const modalWithClose = modals.modalWithClose;

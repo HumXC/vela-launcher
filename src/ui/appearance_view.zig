@@ -27,6 +27,8 @@ pub const Ui = struct {
     frame_images: [2]?*background.Image = .{ null, null },
     pending: ?Command = null,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
+    alerted_preview_failure: ?anyerror = null,
     saved: bool = false,
     drawn: bool = false,
     active: bool = false,
@@ -187,7 +189,7 @@ pub fn draw(ui: *Ui, store: *config.Store) !void {
     defer page.deinit();
     components.title(@src(), "主题");
     components.hint(@src(), "修改实时显示，点击保存后保留设置。");
-    if (ui.failure) |err| drawFailure(err);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "主题操作失败", failureMessage(err));
     if (ui.saved) components.text(@src(), "主题已保存", theme.colors.accent);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(24) });
     drawFooter(ui, store);
@@ -350,7 +352,8 @@ fn drawBackgroundControls(ui: *Ui) void {
             const information = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5 });
             defer information.deinit();
             components.text(@src(), if (ui.draft.image_path) |path| imageName(path) else "尚未选择图片", theme.colors.muted);
-            if (ui.preview_image.failure) |err| drawFailure(err) else if (ui.preview_image.job != null) components.text(@src(), "正在处理图片…", theme.colors.muted);
+            if (components.shouldAlert(ui.preview_image.failure, &ui.alerted_preview_failure)) |err| components.alert(@src(), "背景图片错误", failureMessage(err));
+            if (ui.preview_image.job != null) components.text(@src(), "正在处理图片…", theme.colors.muted);
             const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .{ .y = 8 } });
             defer actions.deinit();
             _ = dvui.spacer(@src(), .{ .expand = .horizontal });
@@ -429,8 +432,8 @@ fn drawDetails(ui: *Ui) void {
     if (ui.draft.panel_blur > 0 and ui.draft.panel_opacity == 100) components.hint(@src(), "降低面板不透明度可显示模糊效果。");
 }
 
-fn drawFailure(err: anyerror) void {
-    const message: []const u8 = switch (err) {
+fn failureMessage(err: anyerror) []const u8 {
+    return switch (err) {
         error.BackgroundImageTooLarge, error.StreamTooLong => "图片过大：请使用不超过 32 MiB、2400 万像素、单边 8192 像素的图片",
         error.InvalidBackgroundImage, error.UnsupportedBackgroundFormat => "无法读取图片，请选择有效的 PNG、JPEG 或 WebP 文件",
         error.FileNotFound => "图片文件不存在，请重新选择",
@@ -439,7 +442,6 @@ fn drawFailure(err: anyerror) void {
         error.ShutdownInProgress => "正在关闭启动器，暂时不能保存主题",
         else => "操作未完成，草稿已保留",
     };
-    components.text(@src(), message, theme.colors.danger);
 }
 
 /// Queue-only drawing is published here, after all snapshot borrowers finish.
@@ -587,7 +589,7 @@ pub fn dialogs(ui: *Ui, store: *config.Store) !void {
     const dialog = components.modal(@src(), "保存主题更改？", 420);
     defer dialog.deinit();
     components.text(@src(), "主题草稿尚未保存。保存后离开，或放弃本次更改。", theme.colors.foreground);
-    if (ui.failure) |err| drawFailure(err);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "主题操作失败", failureMessage(err));
     const actions = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .{ .y = 16 } });
     defer actions.deinit();
     if (components.button(@src(), "保存并离开", .{ .enabled = ui.canApply(store), .primary = true, .expand = true, .tag = "theme-navigation-save" })) ui.pending = .save_navigation;

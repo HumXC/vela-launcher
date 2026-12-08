@@ -43,6 +43,7 @@ pub const Ui = struct {
     login_open: bool = false,
     verification_open: bool = false,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
     open_url: *const fn ([]const u8) bool = nativeOpenUrl,
 
     pub fn init(a: Allocator) !Ui {
@@ -154,7 +155,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
         const scroll = components.scrollBody(@src());
         defer scroll.deinit();
         if (!ui.editor_open and !ui.login_open and ui.confirmation == null) {
-            if (activeFailure(ui.failure, snapshot.failure)) |err| components.text(@src(), errorText(err), theme.colors.danger);
+            if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), "账户操作失败", errorText(err));
         }
         if (snapshot.busy) {
             components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
@@ -270,10 +271,7 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
     } else components.text(@src(), "账户不存在，请关闭后重新选择", theme.colors.danger);
     // Footer layout runs first; copy only after the field handles this frame’s events.
     if (save_clicked) ui.queue(.save, ui.draft.id, std.mem.sliceTo(&ui.draft.name, 0));
-    if (displayed_failure) |err| {
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
-        components.text(@src(), errorText(err), theme.colors.danger);
-    }
+    if (components.shouldAlert(displayed_failure, &ui.alerted_failure)) |err| components.alert(@src(), "账户操作失败", errorText(err));
 }
 fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
     const confirmation = ui.confirmation.?;
@@ -293,7 +291,7 @@ fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
         dvui.labelNoFmt(@src(), if (confirmation.sign_out) fmt("退出「{s}」的登录？", .{value.name}) else fmt("删除账户「{s}」？", .{value.name}), .{ .ellipsize = true }, .{ .font = theme.headingFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = if (value.kind == .microsoft) theme.spacing.card_gap else 0 } });
         if (value.kind == .microsoft) components.text(@src(), if (confirmation.sign_out) "退出将清除本机登录凭据，保留账户和当前选择。" else "删除将移除本机账户和登录凭据，并清空当前选择。", theme.colors.muted);
     } else components.text(@src(), "账户不存在", theme.colors.danger);
-    if (ui.failure) |err| components.text(@src(), errorText(err), theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "账户操作失败", errorText(err));
 }
 fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
     const window = components.modal(@src(), if (ui.verification_open) "微软登录 · 等待授权" else "微软登录 · 验证码", if (ui.verification_open) theme.style.dialogs.device_wait_height else theme.style.dialogs.device_code_height);
@@ -325,7 +323,7 @@ fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
         }
     }
     if (snapshot.publication_pending and components.button(@src(), "重试保存账户", .{ .enabled = !snapshot.busy, .tag = "account-login-retry-save" })) ui.queue(.retry_publication, null, null);
-    if (activeFailure(ui.failure, snapshot.failure)) |err| components.text(@src(), errorText(err), theme.colors.danger);
+    if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), "登录失败", errorText(err));
     const unconfigured = if (ui.failure) |err| err == error.Unconfigured else false;
     if (!snapshot.busy and !snapshot.publication_pending and (snapshot.phase == .failed or snapshot.phase == .expired or snapshot.phase == .cancelled or unconfigured)) {
         if (components.button(@src(), "重试登录", .{ .primary = true, .tag = "account-login-retry" })) ui.queue(.start, null, null);

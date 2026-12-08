@@ -195,6 +195,7 @@ pub const Ui = struct {
     task_state: TaskState = .none,
     task_details: ?tasks_module.Details = null,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
     changed: bool = false,
     picker: ?*picker_module.Service = null,
     picker_ticket: ?picker_module.Ticket = null,
