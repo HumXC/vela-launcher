@@ -246,10 +246,9 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     discardInactivePickers(model, java_ui, services);
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
     const snapshot = library.snapshot();
-    if (services.instances_ui) |ui| {
-        ui.java_preview = library.previewSnapshot();
-        if (ui.java_preview.phase == .loading) dvui.timer(dvui.parentGet().data().id.update("instance-java-preview-poll"), 100_000);
-    }
+    const java_preview = library.previewSnapshot();
+    if (services.instances_ui) |ui| ui.java_preview = java_preview;
+    if (java_preview.phase == .loading) dvui.timer(dvui.parentGet().data().id.update("instance-java-preview-poll"), 100_000);
     if (services.avatars) |avatars| {
         avatars.beginPicker(model.panel == .players);
         const delay_ms = avatars.retryDelayMilliseconds();
@@ -718,7 +717,10 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
             if (services.instances_ui) |ui| {
                 if (ui.mode == .packs and services.packs != null) {
                     const packs = services.packs.?;
-                    @import("pack_view.zig").draw(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
+                    var pack_presentation = try packs.presentation(dvui.currentWindow().arena());
+                    pack_presentation.java_preview = ui.java_preview;
+                    pack_presentation.registered_java = manager.entries();
+                    @import("pack_view.zig").draw(&packs.ui, pack_presentation, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
                 } else instances_view.drawWithEnabled(ui, services.configuration, manager_, snapshot, manager.entries(), !gates.instances);
             }
         },

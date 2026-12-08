@@ -224,7 +224,7 @@ pub const Controller = struct {
 
     /// Identity/loader/version/origin come exclusively from the inspected pack.
     /// The caller supplies new stable ID/name and runtime settings only.
-    pub fn start(self: *Controller, instance: config.Instance, services: Services) !void {
+    pub fn start(self: *Controller, instance: config.Instance, java_policy: creation.JavaPolicy, services: Services) !void {
         const core = self.core;
         if (self.isBusy()) return error.Busy;
         if (self.blocker()) |err| return err;
@@ -240,7 +240,7 @@ pub const Controller = struct {
         core.request = .{ .paths = &core.paths, .inspection = inspection, .instance = owned, .manual_files = core.manual, .optional = core.optional, .options = core.options.backend_options };
         core.telemetry.reportDetails(.{});
         core.request.?.options.telemetry = &core.telemetry;
-        try core.creation.startExtended(owned, .{ .context = &core.request.?, .run = backend.precommit }, services);
+        try core.creation.startExtended(owned, java_policy, .{ .context = &core.request.?, .run = backend.precommit }, services);
         core.started = true;
         core.phase = .creating;
         core.failure = null;

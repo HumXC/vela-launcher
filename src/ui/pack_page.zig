@@ -207,6 +207,7 @@ pub const Page = struct {
         self.ui.route = .confirm;
         self.ui.failure = null;
         self.ui.detail_scroll = .{};
+        self.ui.java_choice = .{};
     }
     fn loader(choice: usize) ?@import("../core/config.zig").Loader {
         return switch (choice) {
@@ -334,7 +335,8 @@ pub const Page = struct {
                 try self.io.randomSecure(&random);
                 const id = try std.fmt.allocPrint(self.allocator, "instance-{s}", .{std.fmt.bytesToHex(random, .lower)});
                 defer self.allocator.free(id);
-                try self.installer.start(.{ .id = id, .name = name, .minecraft_version = "", .java_path = null }, services);
+                const java_resolution = self.ui.java_choice.resolution();
+                try self.installer.start(.{ .id = id, .name = name, .minecraft_version = "", .java_path = java_resolution.java_path }, java_resolution.policy, services);
                 self.ui.task_visible = true;
             },
             .cancel => self.installer.cancel(services),

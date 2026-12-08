@@ -485,12 +485,16 @@ const AppState = struct {
             return .ok;
         }
         if (self.policy.shutdown == .none) {
-            if (self.model.panel == .instances and self.instances_ui.mode == .create and !self.instances_ui.submitted) {
-                if (self.instances_ui.draft.base) |base| {
-                    self.library.previewVersion(base) catch |err| {
-                        self.instances_ui.failure = err;
-                    };
-                } else self.library.cancelPreview();
+            const preview_version: ?[]const u8 = if (self.model.panel == .instances and self.instances_ui.mode == .create and !self.instances_ui.submitted)
+                self.instances_ui.draft.base
+            else if (self.model.panel == .instances and self.instances_ui.mode == .packs and (self.packs.ui.route == .confirm or self.packs.ui.route == .local) and !self.packs.installer.isBusy())
+                if (self.packs.installer.snapshot().pack_plan) |pack| pack.minecraft_version else null
+            else
+                null;
+            if (preview_version) |base| {
+                self.library.previewVersion(base) catch |err| {
+                    if (self.instances_ui.mode == .create) self.instances_ui.failure = err else self.packs.ui.failure = err;
+                };
             } else self.library.cancelPreview();
         }
         self.packs.tickPresentation(self.creationServices(), self.policy.shutdown == .none);

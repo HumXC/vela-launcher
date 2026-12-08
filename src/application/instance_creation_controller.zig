@@ -20,12 +20,18 @@ const instances_manager = @import("instances_manager.zig");
 const A = std.mem.Allocator;
 const Io = std.Io;
 
+pub const JavaPolicy = union(enum) {
+    auto,
+    download: u8,
+    skip,
+};
 pub const Request = struct {
     /// Non-null only for staged extensions; context outlives cancellation + JOIN.
     precommit: ?loader.Precommit = null,
     preparation_generation: u64,
     instance: config.Instance,
     environment: metadata.rules.Environment,
+    java_policy: JavaPolicy = .auto,
 };
 pub const Services = struct {
     store: *config.Store,
@@ -232,7 +238,7 @@ const Job = struct {
                 self.task.?.report(.scanning, 0, null);
                 const runtime = try self.options.runner.probe(self.options.runner.context, self.a, self.io, self.probe_path, &self.cancellation);
                 defer java_manager.freeRuntime(self.a, runtime);
-                if (runtime.major != self.probe_major) return error.JavaMajorMismatch;
+                if (if (self.action == .probe_runtime) runtime.major < self.probe_major else runtime.major != self.probe_major) return error.JavaMajorMismatch;
                 try runtime.architecture.requireHost();
                 if (!textEqual(runtime.path, self.probe_path)) return error.JavaPathChanged;
                 try self.checkCanceled();
@@ -437,6 +443,7 @@ const Core = struct {
     role: ?JavaRole = null,
     discovery_owned: bool = false,
     discovered: bool = false,
+    downloaded_runtime: bool = false,
     download_token: ?DownloadToken = null,
     instance_owned: bool = false,
     cancel_requested: bool = false,
@@ -490,9 +497,9 @@ const Core = struct {
         if (role == .runtime) if (row.java_path) |path| {
             if (services.java.isHidden(path)) return error.SelectedJavaUnavailable;
             for (services.java.entries()) |runtime| if (textEqual(runtime.path, path)) {
-                if (runtime.major != required) return error.IncompatibleJava;
+                if (runtime.major < required) return error.IncompatibleJava;
                 try runtime.architecture.requireHost();
-                break;
+                return .{ .path = path, .major = runtime.major };
             };
             // A saved external path is an explicit binding even when unregistered.
             // The worker probes it before any install or publication.
@@ -512,6 +519,18 @@ const Core = struct {
         try self.checkBinding(services, false);
         try job.validateProof();
         self.role = role;
+        if (role == .runtime) switch (job.request.java_policy) {
+            .download => |target_major| if (!self.downloaded_runtime) {
+                if (target_major < job.runtime_major.?) return error.IncompatibleJava;
+                if (services.java_download.isBusy()) return error.JavaDownloadBusy;
+                const request: downloads.Request = .{ .vendor = self.options.java_vendor, .major = target_major };
+                try services.java_download.start(request);
+                self.download_token = .{ .generation = job.request.preparation_generation, .serial = self.serial, .role = role, .request = request };
+                self.phase = .downloading_java;
+                return;
+            },
+            .auto, .skip => {},
+        };
         if (try self.selected(role)) |runtime| {
             job.probe_path = try job.arena.allocator().dupe(u8, runtime.path);
             job.probe_major = runtime.major;
@@ -540,7 +559,7 @@ const Core = struct {
         try self.checkBinding(services, false);
         try checkNew(services.store, job.request.instance);
         try job.validateProof();
-        try self.exactSelection(.runtime, job.runtime_path.?);
+        if (job.request.java_policy != .skip) try self.exactSelection(.runtime, job.runtime_path.?);
         if (job.installer_major != null) try self.exactSelection(.installer, job.installer_path.?);
         const row = job.request.instance;
         const proof = if (job.proof) |*owned| owned else return error.MissingPreparedMetadata;
@@ -623,15 +642,16 @@ pub const Controller = struct {
         core.cancel_requested = false;
         core.role = null;
         core.discovered = false;
+        core.downloaded_runtime = false;
     }
-    pub fn startExtended(self: *Controller, row: config.Instance, precommit: loader.Precommit, services: Services) !void {
+    pub fn startExtended(self: *Controller, row: config.Instance, java_policy: JavaPolicy, precommit: loader.Precommit, services: Services) !void {
         if (self.core.last_generation == std.math.maxInt(u64)) return error.IdExhausted;
-        try self.start(.{ .instance = row, .preparation_generation = self.core.last_generation + 1, .environment = try preparation.environment(), .precommit = precommit }, services);
+        try self.start(.{ .instance = row, .preparation_generation = self.core.last_generation + 1, .environment = try preparation.environment(), .precommit = precommit, .java_policy = java_policy }, services);
     }
-    pub fn startOrdinary(self: *Controller, row: config.Instance, services: Services) !void {
+    pub fn startOrdinary(self: *Controller, row: config.Instance, java_policy: JavaPolicy, services: Services) !void {
         if (self.core.last_generation == std.math.maxInt(u64)) return error.IdExhausted;
         try services.instances.checkCreationAdmission(row);
-        try self.start(.{ .instance = row, .preparation_generation = self.core.last_generation + 1, .environment = try preparation.environment() }, services);
+        try self.start(.{ .instance = row, .preparation_generation = self.core.last_generation + 1, .environment = try preparation.environment(), .java_policy = java_policy }, services);
     }
     pub fn presentsCreation(self: *const Controller, manager: *const instances_manager.Manager) bool {
         return if (self.core.job) |job| manager.snapshot().task_id == job.instance_task_id else false;
@@ -764,6 +784,15 @@ pub const Controller = struct {
                 validateDownload(snap) catch |err| {
                     core.fail(err);
                 };
+                if (!core.cancel_requested and token.role == .runtime and job.request.java_policy == .download) {
+                    core.downloaded_runtime = true;
+                    if (snap.installed) |installed| {
+                        job.request.instance.java_path = job.arena.allocator().dupe(u8, installed.java_path) catch |err| blk: {
+                            core.fail(err);
+                            break :blk null;
+                        };
+                    } else core.fail(error.JavaDownloadFailed);
+                }
                 if (!core.cancel_requested) core.acquireJava(token.role) catch |err| {
                     core.fail(err);
                 };
@@ -817,8 +846,16 @@ pub const Controller = struct {
             return;
         }
         switch (core.phase) {
-            .preparing => core.acquireJava(.runtime) catch |err| {
-                core.fail(err);
+            .preparing => {
+                if (job.request.java_policy == .skip) {
+                    if (job.installer_major != null) core.acquireJava(.installer) catch |err| {
+                        core.fail(err);
+                    } else core.startCreate() catch |err| {
+                        core.fail(err);
+                    };
+                } else core.acquireJava(.runtime) catch |err| {
+                    core.fail(err);
+                };
             },
             .probing_java => {
                 core.exactSelection(core.role.?, job.probe_path) catch |err| {
@@ -1097,7 +1134,7 @@ test "metadata budget is shared across manifest and inherited versions" {
         defer value.deinit(fixture.services());
         var vtable: Io.VTable = undefined;
         MetadataBudgetFixture.configure(&value, &vtable, 300);
-        try value.startOrdinary(fixture.row, fixture.services());
+        try value.startOrdinary(fixture.row, .auto, fixture.services());
         Fixture.joinPrivate(&value);
         const job = value.core.job.?;
         try std.testing.expectEqual(error.DeadlineExceeded, job.failure.?);
@@ -1127,7 +1164,7 @@ test "metadata cancellation wins over an expired shared budget" {
     var vtable: Io.VTable = undefined;
     MetadataBudgetFixture.configure(&value, &vtable, 300);
     MetadataBudgetFixture.cancel_on_parent = true;
-    try value.startOrdinary(fixture.row, fixture.services());
+    try value.startOrdinary(fixture.row, .auto, fixture.services());
     Fixture.joinPrivate(&value);
     try std.testing.expectEqual(error.Canceled, value.core.job.?.failure.?);
     try std.testing.expectEqual(@as(usize, 2), MetadataBudgetFixture.fetch_count);
@@ -1151,7 +1188,7 @@ test "metadata HTTP uses remaining absolute budget and finished metadata does no
     defer value.deinit(fixture.services());
     var vtable: Io.VTable = undefined;
     MetadataBudgetFixture.configure(&value, &vtable, 400);
-    try value.startOrdinary(fixture.row, fixture.services());
+    try value.startOrdinary(fixture.row, .auto, fixture.services());
     Fixture.joinPrivate(&value);
     const job = value.core.job.?;
     try std.testing.expect(job.failure == null and job.proof != null);
@@ -1176,7 +1213,7 @@ test "ordinary creation prepares exact runtime without pack policy or content ad
     try fixture.registerRuntime(17);
     var value = try fixture.controller();
     defer value.deinit(fixture.services());
-    try value.startOrdinary(fixture.row, fixture.services());
+    try value.startOrdinary(fixture.row, .auto, fixture.services());
     const task_id = value.creationSnapshot().task_id.?;
     try std.testing.expect(value.presentsCreation(&fixture.instances));
     try std.testing.expect(!value.ownership().instances_publication);
@@ -1253,7 +1290,7 @@ test "ordinary Fabric and Quilt creation uses registered Java 21 without an inst
         var value = try fixture.controller();
         defer value.deinit(fixture.services());
         value.core.options.runner.transport = .{ .get = ProfileFixture.get };
-        try value.startOrdinary(fixture.row, fixture.services());
+        try value.startOrdinary(fixture.row, .auto, fixture.services());
         Fixture.joinPrivate(&value);
         const job = value.core.job.?;
         try std.testing.expect(job.failure == null and job.proof != null);

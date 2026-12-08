@@ -95,6 +95,7 @@ pub const WizardState = struct {
     generated_name: [201]u8 = @splat(0),
     name_custom: bool = false,
     name_focus: NameFocus = .idle,
+    java_choice: @import("../java_creation_picker.zig").State = .{},
 };
 pub const Draft = struct {
     id: ?[]u8 = null,
@@ -650,9 +651,11 @@ fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: a
     if (ui.submitted or manager.isBusy() or manager.snapshot().phase == .awaiting_publication) return error.Busy;
     if (ui.wizard.step != .confirm) return error.WizardStepRequired;
     try ui.draft.ensureId(ui.allocator, store.io);
-    const instance = try ui.draft.value(.create, store.snapshot());
+    var instance = try ui.draft.value(.create, store.snapshot());
+    const java_resolution = ui.wizard.java_choice.resolution();
+    instance.java_path = java_resolution.java_path;
     manager.setDownloadConnections(store.snapshot().settings.download_connections);
-    controller.startOrdinary(instance, services) catch |err| {
+    controller.startOrdinary(instance, java_resolution.policy, services) catch |err| {
         ui.task.failAdmission(ui.allocator, .creating, text(&ui.draft.name), err);
         return err;
     };

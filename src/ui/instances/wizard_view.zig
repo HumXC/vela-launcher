@@ -5,6 +5,8 @@ const theme = @import("../theme.zig");
 const components = @import("../components.zig");
 const manager_module = @import("../../application/instances_manager.zig");
 const library = @import("../../application/game_library.zig");
+const java_module = @import("../../application/java_manager.zig");
+const java_picker = @import("../java_creation_picker.zig");
 const inst_state = @import("state.zig");
 const R = dvui.Rect;
 const metrics = inst_state.metrics;
@@ -208,15 +210,20 @@ fn drawWizardFooter(ui: *Ui, doc: *const config.Document, locked: bool) void {
         break :valid true;
     };
     const ready = !locked and ui.draft.base != null and (ui.draft.loader == .vanilla or ui.draft.loader_version != null) and (ui.wizard.step != .confirm or valid_name);
+    var confirm_label_buf: [64]u8 = undefined;
     const label = switch (ui.wizard.step) {
         .version => "下一步",
         .loader => if (ui.draft.loader == .vanilla) "使用原版" else fmt("使用 {s}", .{loaderTitle(ui.draft.loader)}),
-        .confirm => "安装",
+        .confirm => ui.wizard.java_choice.confirmButtonLabel(&confirm_label_buf),
     };
-    if (wizardFooterButton(@src(), label, if (ui.wizard.step == .confirm) "instance-wizard-install" else "instance-wizard-next", ready, true, button_width)) ui.queue(if (ui.wizard.step == .confirm) .submit else .next_step, null);
+    const label_width = theme.bodyFont().textSize(label).w + 2 * (theme.sizing.control_padding_x + theme.sizing.control_border);
+    const max_primary = @max(button_width, footer.data().contentRect().w - button_width - theme.spacing.group_gap);
+    const primary_width = @min(max_primary, @max(button_width, label_width));
+    if (wizardFooterButton(@src(), label, if (ui.wizard.step == .confirm) "instance-wizard-install" else "instance-wizard-next", ready, true, primary_width)) ui.queue(if (ui.wizard.step == .confirm) .submit else .next_step, null);
 }
 
-pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_module.Manager, catalogue: library.Snapshot, enabled: bool) void {
+pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_module.Manager, catalogue: library.Snapshot, registered_java: []const java_module.Runtime, enabled: bool) void {
+    if (ui.wizard.step == .confirm) ui.wizard.java_choice.sync(java_picker.previewMajor(ui.java_preview, ui.draft.base), registered_java);
     const state = manager.snapshot();
     const catalogue_busy = ui.wizard.step == .loader and manager.isBusy() and state.operation == .loading_loaders;
     const footer_locked = !enabled or ui.submitted or ui.navigation.isActive() or (manager.isBusy() and !catalogue_busy) or state.phase == .awaiting_publication or ui.pending != null;
@@ -335,21 +342,17 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 else => "请输入有效的实例名称，不能包含路径分隔符或保留名称。",
             }, theme.colors.danger);
             const summary_inset_y = if (dvui.windowRect().h < 480 or scroll.data().contentRect().w < 360) theme.spacing.panel_compact_padding else theme.spacing.panel_padding;
-            const summary = components.bentoPanel(@src(), .{
-                .tag = "instance-wizard-summary-card",
-                .padding = .{ .x = theme.spacing.panel_padding, .w = theme.spacing.panel_padding, .y = summary_inset_y, .h = summary_inset_y },
-                .margin = R.all(0),
-            });
-            defer summary.deinit();
-            wizardSummary(@src(), "instance-wizard-summary-minecraft", fmt("Minecraft: {s}", .{ui.draft.base orelse ""}));
-            wizardSummary(@src(), "instance-wizard-summary-loader", if (ui.draft.loader == .vanilla) "Mod Loader: 不使用 Mod 加载器" else fmt("Mod Loader: {s} {s}", .{ loaderTitle(ui.draft.loader), ui.draft.loader_version orelse "" }));
-            _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
-            const preview_matches = if (ui.java_preview.version) |version| ui.draft.base != null and std.mem.eql(u8, version, ui.draft.base.?) else false;
-            if (preview_matches and ui.java_preview.java_major != null) {
-                wizardSummary(@src(), "instance-wizard-summary-java", fmt("目标 Java 版本: {d}", .{ui.java_preview.java_major.?}));
-            } else {
-                wizardSummary(@src(), "instance-wizard-summary-java", if (preview_matches and ui.java_preview.phase == .failed) "目标 Java 版本: 暂时无法读取" else "目标 Java 版本: 正在读取…");
+            {
+                const summary = components.bentoPanel(@src(), .{
+                    .tag = "instance-wizard-summary-card",
+                    .padding = .{ .x = theme.spacing.panel_padding, .w = theme.spacing.panel_padding, .y = summary_inset_y, .h = summary_inset_y },
+                    .margin = .{ .h = theme.spacing.group_gap },
+                });
+                defer summary.deinit();
+                wizardSummary(@src(), "instance-wizard-summary-minecraft", fmt("Minecraft: {s}", .{ui.draft.base orelse ""}));
+                wizardSummary(@src(), "instance-wizard-summary-loader", if (ui.draft.loader == .vanilla) "Mod Loader: 不使用 Mod 加载器" else fmt("Mod Loader: {s} {s}", .{ loaderTitle(ui.draft.loader), ui.draft.loader_version orelse "" }));
             }
+            java_picker.draw(@src(), &ui.wizard.java_choice, ui.java_preview, ui.draft.base, registered_java, !locked, "instance-wizard");
         },
     }
 }

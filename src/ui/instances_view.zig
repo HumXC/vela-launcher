@@ -87,7 +87,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
     });
     defer column.deinit();
     if (ui.mode == .create) {
-        wizard_view.drawAcquisition(ui, doc, manager, catalogue, enabled);
+        wizard_view.drawAcquisition(ui, doc, manager, catalogue, registered_java, enabled);
     } else if (ui.mode != .none) options_view.drawEditor(ui, manager, registered_java, enabled);
     if (selected == null and ui.mode == .none) {
         if (doc.instances.len == 0) {

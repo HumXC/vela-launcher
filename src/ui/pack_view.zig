@@ -8,6 +8,9 @@ const providers = @import("../core/content_providers.zig");
 const manifest = @import("../core/content_manifest.zig");
 const picker = @import("file_picker.zig");
 const icons = @import("resource_icons.zig");
+const java_manager = @import("../application/java_manager.zig");
+const preview_types = @import("../application/version_preview_types.zig");
+const java_picker = @import("java_creation_picker.zig");
 
 pub const Route = enum { catalog, detail, local, confirm };
 pub const Intent = union(enum) { search, refresh, page: u32, project: usize, back, import_file, choose_archive, inspect_archive, prepare, install, cancel, dismiss, retry_publication, view_instance, manual: usize, optional: struct { index: usize, include: bool } };
@@ -25,6 +28,8 @@ pub const Presentation = struct {
     details: @import("../core/tasks.zig").Details = .{},
     publication_pending: bool = false,
     failure: ?anyerror = null,
+    java_preview: preview_types.Snapshot = .{},
+    registered_java: []const java_manager.Runtime = &.{},
 };
 pub const Ui = struct {
     allocator: std.mem.Allocator,
@@ -60,6 +65,7 @@ pub const Ui = struct {
     active: bool = false,
     task_visible: bool = false,
     icon_cache: ?icons.Manager = null,
+    java_choice: java_picker.State = .{},
 
     pub fn init(a: std.mem.Allocator) Ui {
         return .{ .allocator = a, .catalog_owner = .init(a), .detail_owner = .init(a) };
@@ -206,7 +212,11 @@ pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {
         } else if (ui.route == .local) {
             if (components.button(@src(), "下一步", .{ .standalone = true, .enabled = ready and state.pack != null, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-next-import" })) ui.queue(.prepare);
         } else {
-            if (components.button(@src(), "创建实例", .{ .standalone = true, .enabled = ready and state.ready and text(&ui.name).len != 0, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-install" })) ui.queue(.install);
+            const pack_mc: ?[]const u8 = if (state.pack) |p| p.minecraft_version else null;
+            ui.java_choice.sync(java_picker.previewMajor(state.java_preview, pack_mc), state.registered_java);
+            var confirm_label_buf: [64]u8 = undefined;
+            const confirm_label = ui.java_choice.confirmButtonLabel(&confirm_label_buf);
+            if (components.button(@src(), confirm_label, .{ .standalone = true, .enabled = ready and state.ready and text(&ui.name).len != 0, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-install" })) ui.queue(.install);
         }
     }
     const scroll = dvui.scrollArea(@src(), .{ .horizontal = .none, .scroll_info = if (ui.route == .catalog) &ui.catalog_scroll else &ui.detail_scroll }, .{ .expand = .both, .background = false, .padding = .all(0), .margin = .all(0), .border = .all(0) });
@@ -330,8 +340,6 @@ fn packSummary(pack: manifest.PackPlan) void {
     defer card.deinit();
     components.fieldLabel(@src(), fmt("{s} · {s}", .{ pack.name, pack.version }));
     components.text(@src(), fmt("Minecraft {s} / {s} {s}", .{ pack.minecraft_version, @tagName(pack.loader), pack.loader_version orelse "" }), theme.colors.foreground);
-    components.hint(@src(), "Java：自动选择");
-    components.hint(@src(), "游戏与加载器版本由整合包确定。");
 }
 fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
     {
@@ -342,23 +350,32 @@ fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
     }
     if (state.pack) |pack| {
         packSummary(pack);
-        const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 } });
-        defer card.deinit();
-        components.fieldLabel(@src(), "安装内容");
-        components.hint(@src(), "必需模组与配置将全部安装。");
+        java_picker.draw(@src(), &ui.java_choice, state.java_preview, pack.minecraft_version, state.registered_java, ready, "pack-confirm");
+        var has_optional = false;
         for (0..pack.sourceFileCount()) |i| {
-            const file = pack.sourceFile(i);
-            if (file.required) continue;
-            var selected = file.selected orelse false;
-            if (dvui.checkbox(@src(), &selected, file.record.path, .{ .id_extra = i })) if (ready) ui.queue(.{ .optional = .{ .index = i, .include = selected } });
+            if (!pack.sourceFile(i).required) {
+                has_optional = true;
+                break;
+            }
         }
-        for (state.manual, 0..) |file, i| {
-            const row = plain(@src(), .vertical, .{ .id_extra = i, .margin = .{ .y = 16 } });
-            defer row.deinit();
-            components.text(@src(), file.path, theme.colors.foreground);
-            components.hint(@src(), if (file.verified) "已选择，安装时校验" else "此文件需要手动下载并选择");
-            if (components.button(@src(), "打开下载页", .{ .enabled = ready })) openPage(ui, file.url);
-            if (components.button(@src(), "选择文件", .{ .enabled = ready })) ui.queue(.{ .manual = file.index });
+        if (has_optional or state.manual.len != 0) {
+            const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 } });
+            defer card.deinit();
+            components.fieldLabel(@src(), if (state.manual.len != 0 and !has_optional) "需手动下载" else "安装内容");
+            for (0..pack.sourceFileCount()) |i| {
+                const file = pack.sourceFile(i);
+                if (file.required) continue;
+                var selected = file.selected orelse false;
+                if (dvui.checkbox(@src(), &selected, file.record.path, .{ .id_extra = i })) if (ready) ui.queue(.{ .optional = .{ .index = i, .include = selected } });
+            }
+            for (state.manual, 0..) |file, i| {
+                const row = plain(@src(), .vertical, .{ .id_extra = i, .margin = .{ .y = 16 } });
+                defer row.deinit();
+                components.text(@src(), file.path, theme.colors.foreground);
+                components.hint(@src(), if (file.verified) "已选择，安装时校验" else "此文件需要手动下载并选择");
+                if (components.button(@src(), "打开下载页", .{ .enabled = ready })) openPage(ui, file.url);
+                if (components.button(@src(), "选择文件", .{ .enabled = ready })) ui.queue(.{ .manual = file.index });
+            }
         }
     }
 }
