@@ -9,7 +9,11 @@ const credential_controller = @import("../application/curseforge_credentials_con
 const masked_key = @import("curseforge_key_editor.zig");
 const proxy_ui = @import("proxy_settings.zig");
 const proxy_controller = @import("../application/proxy_settings_controller.zig");
+const error_text = @import("error_text.zig");
 const R = dvui.Rect;
+
+const max_auto_retries: u8 = 3;
+const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
 const Field = enum { memory, connections, client_id, game_exit, cf_enabled, cf_terms };
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
@@ -39,13 +43,13 @@ pub const Ui = struct {
     curseforge_terms_approved: bool,
     edits: [6]EditState = @splat(.{}),
     last_focus: ?dvui.Id = null,
-    retry_requested: bool = false,
     restore_field: ?Field = null,
     failure: ?anyerror = null,
+    auto_retry_count: u8 = 0,
+    retry_due: i128 = 0,
     alerted_failure: ?anyerror = null,
     alerted_key_failure: ?anyerror = null,
     alerted_credential_failure: ?anyerror = null,
-    saved: bool = false,
     key_editor: masked_key.Editor = .{},
     key_pending: ?KeyRequest = null,
     key_failure: ?anyerror = null,
@@ -71,7 +75,8 @@ pub const Ui = struct {
         self.client_id = .empty;
         self.edits = @splat(.{});
         self.failure = null;
-        self.saved = false;
+        self.auto_retry_count = 0;
+        self.retry_due = 0;
     }
 
     /// Navigation/lifecycle hook: clears both kinds of unsaved credential input.
@@ -94,7 +99,6 @@ pub const Ui = struct {
     }
 
     pub fn requestKey(self: *Ui, command: KeyCommand, snapshot: credential_controller.Snapshot, content_busy: bool) !void {
-        self.saved = false;
         errdefer self.clearKey();
         var owned: ?credentials.Secret = null;
         defer if (owned) |*secret| secret.deinit();
@@ -115,6 +119,10 @@ pub const Ui = struct {
 
     pub fn flush(self: *Ui) void {
         for (&self.edits) |*state| state.due = 0;
+        if (self.failure != null and self.dirty()) {
+            self.failure = null;
+            self.retry_due = 0;
+        }
         self.proxy.flush();
     }
 
@@ -123,17 +131,12 @@ pub const Ui = struct {
         return false;
     }
 
-    fn retry(self: *Ui) void {
-        self.failure = null;
-        self.retry_requested = true;
-        self.flush();
-    }
-
     fn edited(self: *Ui, field: Field, delayed: bool) void {
         self.last_focus = if (dvui.current_window != null) dvui.focusedWidgetId() else null;
         self.edits[@backingInt(field)] = .{ .dirty = true, .due = now() + (if (delayed) @as(i128, 500 * std.time.ns_per_ms) else 0) };
-        self.saved = false;
         self.failure = null;
+        self.auto_retry_count = 0;
+        self.retry_due = 0;
     }
 
     fn settings(self: *const Ui) !config.Settings {
@@ -156,7 +159,18 @@ fn failureText(failure: anyerror) []const u8 {
         error.InvalidMemory => "内存必须为 256 至 1048576 MiB 的整数",
         error.InvalidDownloadConnections => "下载连接数必须为 1 至 64 的整数",
         error.InvalidClientId => "Microsoft 客户端 ID 含无效字符或超过 4096 字节",
-        else => "保存失败",
+        else => error_text.common(failure) orelse "保存失败",
+    };
+}
+
+fn alertErrorText(failure: anyerror) []const u8 {
+    return switch (failure) {
+        error.InvalidKey => "密钥格式无效，请检查后重试。",
+        error.CredentialsUnavailable => "系统凭据服务不可用。",
+        error.ConfirmationRequired => "请先确认移除操作。",
+        error.NoRecoveryRequired => "当前凭据状态无需恢复。",
+        error.RecoveryRequired => "凭据状态需要先恢复，请点击恢复按钮后再试。",
+        else => error_text.common(failure) orelse failureText(failure),
     };
 }
 
@@ -229,12 +243,10 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
         components.text(@src(), "正在保存凭据配置", theme.colors.muted);
     } else if (snapshot.busy) {
         components.text(@src(), "正在处理凭据", theme.colors.muted);
-    } else if (snapshot.committed) {
-        components.text(@src(), if (configured) "密钥配置已保存" else "密钥已移除", theme.colors.muted);
     }
     const failure: ?anyerror = if (ui.key_failure) |err| err else snapshot.failure;
     if (components.shouldAlert(failure, &ui.alerted_key_failure)) |err| {
-        components.alert(@src(), "凭据操作失败", components.fmt("凭据操作失败（{s}）", .{@errorName(err)}));
+        components.alert(@src(), "凭据操作失败", alertErrorText(err));
     }
 }
 
@@ -262,9 +274,18 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
         if (ui.last_focus != dvui.focusedWidgetId()) for (&ui.edits) |*state| {
             state.due = 0;
         };
-        if (ui.failure == null) for (ui.edits) |state| {
-            if (state.dirty and state.failure == null and state.due > now()) dvui.timer(page.data().id.update("settings-autosave"), 50_000);
-        };
+        var need_timer = false;
+        if (ui.failure == null) {
+            for (ui.edits) |state| {
+                if (state.dirty and state.failure == null and state.due > now()) {
+                    need_timer = true;
+                    break;
+                }
+            }
+        } else if (ui.retry_due > now()) {
+            need_timer = true;
+        }
+        if (need_timer) dvui.timer(page.data().id.update("settings-autosave"), 50_000);
     }
     {
         const scroll = components.scrollBody(@src());
@@ -305,11 +326,12 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             components.fieldLabel(@src(), "游戏结束后");
             const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
             defer modes.deinit();
-            if (components.button(@src(), "显示启动器", .{ .primary = ui.game_exit_behavior == .restore_launcher })) {
+            if (components.button(@src(), "显示启动器", .{ .primary = ui.game_exit_behavior == .restore_launcher, .placement = .footer })) {
                 ui.game_exit_behavior = .restore_launcher;
                 ui.edited(.game_exit, false);
             }
-            if (components.button(@src(), "退出启动器", .{ .primary = ui.game_exit_behavior == .exit_launcher })) {
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+            if (components.button(@src(), "退出启动器", .{ .primary = ui.game_exit_behavior == .exit_launcher, .placement = .footer })) {
                 ui.game_exit_behavior = .exit_launcher;
                 ui.edited(.game_exit, false);
             }
@@ -336,18 +358,14 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             if (components.checkbox(@src(), &ui.curseforge_terms_approved, "已确认 CurseForge 接入条款", policy_enabled)) ui.edited(.cf_terms, false);
             if (controller) |active| drawCredentials(ui, active.snapshot(), settings, content_busy);
             if (components.shouldAlert(credential_failure, &ui.alerted_credential_failure)) |err| {
-                components.alert(@src(), "CurseForge 密钥不可用", components.fmt("密钥不可用（{s}）", .{@errorName(err)}));
+                components.alert(@src(), "CurseForge 密钥不可用", alertErrorText(err));
             }
         }
         proxy_ui.draw(&ui.proxy, ui.proxy_controller, settings);
-        const status = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .height(104), .max_size_content = .height(104) });
-        defer status.deinit();
-        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| {
-            components.alert(@src(), "设置未保存", components.fmt("设置未保存（{s}），请重试", .{@errorName(err)}));
+        const terminal_failure: ?anyerror = if (ui.retry_due == 0) ui.failure else null;
+        if (components.shouldAlert(terminal_failure, &ui.alerted_failure)) |err| {
+            components.alert(@src(), "设置保存失败", alertErrorText(err));
         }
-        const message = if (ui.failure != null) "设置未保存，请重试" else if (ui.dirty()) "部分修改尚未保存，请检查输入或等待当前操作完成" else "有效修改将自动保存";
-        components.text(@src(), message, theme.colors.muted);
-        if (components.button(@src(), "重试保存", .{ .enabled = ui.failure != null })) ui.retry();
     }
 }
 
@@ -484,16 +502,26 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
         ui.restore_field = null;
         restoreField(ui, field, store.snapshot().settings) catch |err| {
             ui.failure = err;
+            ui.retry_due = 0;
             return;
         };
+        ui.failure = null;
+        ui.auto_retry_count = 0;
+        ui.retry_due = 0;
     }
     for (0..ui.edits.len) |i| if (!ui.edits[i].dirty) {
         restoreField(ui, @fromBackingInt(@intCast(i)), store.snapshot().settings) catch |err| {
             ui.failure = err;
+            ui.retry_due = 0;
             return;
         };
     };
-    if (ui.failure != null) return;
+    if (ui.failure != null) {
+        if (ui.retry_due != 0 and now() >= ui.retry_due and ui.dirty()) {
+            ui.failure = null;
+            ui.retry_due = 0;
+        } else return;
+    }
     var accepted: [6]bool = @splat(false);
     var candidate = store.snapshot().settings;
     var any = false;
@@ -513,7 +541,6 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
         any = true;
     }
     if (!any) return;
-    ui.retry_requested = false;
     var document = store.snapshot().*;
     var changed = false;
     for (accepted, 0..) |accept, i| if (accept) {
@@ -521,13 +548,20 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
     };
     if (changed) store.update(document) catch |err| {
         ui.failure = err;
-        ui.saved = false;
+        if (ui.auto_retry_count < max_auto_retries) {
+            ui.auto_retry_count += 1;
+            ui.retry_due = now() + auto_retry_delay_ns;
+        } else {
+            ui.retry_due = 0;
+        }
         return;
     };
     for (accepted, 0..) |accept, i| if (accept) {
         ui.edits[i] = .{};
     };
-    ui.saved = !ui.dirty();
+    ui.failure = null;
+    ui.auto_retry_count = 0;
+    ui.retry_due = 0;
 }
 
 fn setNumber(buffer: []u8, text: []const u8) void {
@@ -617,3 +651,26 @@ test "settings autosave independently validates fields and flushes delayed chang
     try std.testing.expectEqual(@as(u32, 4096), store.snapshot().settings.default_memory_mb);
 }
 
+
+test "settings autosave flush retries after a transient save failure" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try testRoot(&tmp);
+    defer a.free(root);
+    var store = try config.Store.init(a, std.testing.io, root);
+    defer store.deinit();
+    var ui = try Ui.init(a, store.snapshot().settings);
+    defer ui.deinit();
+    setNumber(&ui.memory_buffer, "3072");
+    ui.edited(.memory, false);
+    ui.failure = error.AccessDenied;
+    ui.retry_due = auto_retry_delay_ns;
+    finish(&ui, &store);
+    try std.testing.expectEqual(@as(u32, 2048), store.snapshot().settings.default_memory_mb);
+    ui.flush();
+    finish(&ui, &store);
+    try std.testing.expect(ui.failure == null);
+    try std.testing.expect(!ui.dirty());
+    try std.testing.expectEqual(@as(u32, 3072), store.snapshot().settings.default_memory_mb);
+}

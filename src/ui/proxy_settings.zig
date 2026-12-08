@@ -6,6 +6,7 @@ const proxy = @import("../core/proxy_config.zig");
 const controller = @import("../application/proxy_settings_controller.zig");
 const components = @import("components.zig");
 const theme = @import("theme.zig");
+const error_text = @import("error_text.zig");
 
 pub const Command = enum { save, retry, test_connection, detect, recover, cancel };
 pub const Draft = struct {
@@ -279,17 +280,18 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
             if (components.field(@src(), "绕过代理（逗号分隔，支持域名与 IP）", &draft.bypass, .{ .tag = "代理绕过列表" })) draft.edited();
         },
     }
-    // Reserve a compact feedback line without a large empty action placeholder.
-    {
-        const feedback = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .height(theme.bodyFont().lineHeight()), .padding = dvui.Rect.all(0), .margin = .{ .h = theme.spacing.row_gap } });
+    const secret_pending = draft.mode == .manual and draft.secretPending();
+    const retry_needed = draft.autosave_failed and draft.dirty;
+    if (secret_pending or retry_needed or draft.failure != null) {
+        const feedback = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = dvui.Rect.all(0), .margin = .{ .h = theme.spacing.row_gap } });
         defer feedback.deinit();
-        if (draft.mode == .manual and draft.secretPending()) {
-            components.text(@src(), "密码编辑尚未提交；普通代理设置暂缓自动保存。", theme.colors.muted);
+        if (secret_pending) {
+            components.text(@src(), "密码编辑尚未提交，请点击更新密码。", theme.colors.muted);
             if (components.button(@src(), "更新密码", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .save;
-        } else if (draft.autosave_failed and draft.dirty) {
+        } else if (retry_needed) {
             if (components.button(@src(), "重试保存代理设置", .{ .enabled = !busy, .expand = true })) draft.command = .retry;
-        } else components.text(@src(), if (draft.failure) |failure| failureText(failure) else if (draft.dirty) "代理设置待自动保存…" else "有效代理修改将自动保存", if (draft.failure != null) theme.colors.danger else theme.colors.muted);
-        if (draft.failure != null and (draft.secretPending() or (draft.autosave_failed and draft.dirty))) components.text(@src(), failureText(draft.failure.?), theme.colors.danger);
+        }
+        if (draft.failure) |failure| components.text(@src(), failureText(failure), theme.colors.danger);
     }
     {
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
@@ -304,10 +306,10 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
     }
     if (active) |worker| {
         const snapshot = worker.snapshot();
-        if (snapshot.phase != .idle) components.text(@src(), statusText(snapshot), if (snapshot.failure != null) theme.colors.danger else theme.colors.muted);
+        const status = statusText(snapshot);
+        if (status.len != 0) components.text(@src(), status, if (snapshot.failure != null) theme.colors.danger else theme.colors.muted);
         if (snapshot.failure) |failure| {
-            const label = std.fmt.allocPrint(dvui.currentWindow().arena(), "错误：{s}", .{@errorName(failure)}) catch "代理操作失败";
-            components.text(@src(), label, theme.colors.danger);
+            components.text(@src(), error_text.common(failure) orelse failureText(failure), theme.colors.danger);
         }
         if (snapshot.phase == .connected or snapshot.phase == .detected) {
             components.text(@src(), sourceText(snapshot.result.source), theme.colors.muted);
@@ -341,12 +343,10 @@ pub fn failureText(failure: anyerror) []const u8 {
 }
 fn statusText(snapshot: controller.Snapshot) []const u8 {
     return switch (snapshot.phase) {
-        .idle => "",
-        .saving => "正在保存代理设置…",
+        .idle, .saving, .saved => "",
         .testing => "正在测试 HTTPS 连接（网络超时 30 秒）…",
         .detecting => "正在检测系统代理…",
-        .cleaning => "设置已保存；正在等待旧任务结束并清理旧凭据…",
-        .saved => "代理设置已保存。",
+        .cleaning => "正在等待旧任务结束并清理旧凭据…",
         .connected => "HTTPS 连接测试成功（使用当前草稿）。",
         .detected => "代理检测完成（尚未测试网络连接）。",
         .no_system_proxy => "未检测到系统代理，测试目标将直连。",

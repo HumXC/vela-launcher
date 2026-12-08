@@ -330,16 +330,34 @@ pub const IconOptions = struct {
     rect: ?dvui.Rect = null,
 };
 
+/// Optical horizontal nudge for asymmetric icons whose visual mass sits off-center.
+fn iconOpticalShiftX(asset: []const u8, size: f32) f32 {
+    const cw: []const u8 = dvui.entypo.cw;
+    if (asset.ptr == cw.ptr and asset.len == cw.len) return size * 0.08;
+    return 0;
+}
+
 pub fn iconButton(src: std.builtin.SourceLocation, name: []const u8, asset: []const u8, options: IconOptions) bool {
     var control: dvui.ButtonWidget = undefined;
     const side = if (options.rect) |rect| @min(rect.w, rect.h) else options.size;
     const geometry = theme.controlGeometry(theme.sizing.icon, side, side, @max(0, (side - 2 * theme.sizing.control_border - theme.sizing.icon) / 2), theme.sizing.control_border);
+    var padding = geometry.padding;
+    const shift_x = iconOpticalShiftX(asset, theme.sizing.icon);
+    if (shift_x > 0) {
+        const delta = @min(padding.w, shift_x);
+        padding.x += delta;
+        padding.w -= delta;
+    } else if (shift_x < 0) {
+        const delta = @min(padding.x, -shift_x);
+        padding.x -= delta;
+        padding.w += delta;
+    }
     control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, theme.controlOptions(theme.sizing.icon).override(buttonSurfaceFills(options.standalone, options.enabled)).override(.{
         .tag = options.tag,
         .label = .{ .text = name },
         .rect = options.rect,
         .min_size_content = geometry.content,
-        .padding = geometry.padding,
+        .padding = padding,
         .margin = if (options.rect != null) R.all(0) else .{ .w = theme.sizing.sidebar_action_gap },
         .corners = .all(theme.controlRadius()),
         .color_text = if (!options.enabled) .{ .color = theme.colors.muted } else if (options.selected) .{ .color = theme.colors.accent } else null,
