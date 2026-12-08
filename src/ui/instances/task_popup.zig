@@ -63,20 +63,14 @@ fn deleteModalButton(src: std.builtin.SourceLocation, name: []const u8, tag: []c
 }
 
 fn deleteModalText(src: std.builtin.SourceLocation, tag: []const u8, message: []const u8, heading: bool) void {
-    const layout = dvui.textLayout(src, .{}, .{
+    components.textBlock(src, message, .{
         .tag = tag,
         .role = .label,
         .tab_index = 0,
         .font = if (heading) theme.headingFont() else theme.bodyFont(),
         .color_text = .{ .color = if (heading) theme.colors.accent else theme.colors.muted },
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
         .margin = .{ .h = theme.spacing.card_gap },
-        .background = false,
     });
-    layout.addText(message, .{});
-    layout.deinit();
 }
 
 fn drawDeleteConfirmation(ui: *Ui, enabled: bool) void {

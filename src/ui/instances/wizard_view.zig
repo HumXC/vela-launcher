@@ -34,26 +34,15 @@ fn searchMatches(value: []const u8, query: []const u8) bool {
 }
 
 fn wizardTab(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8, selected: bool, enabled: bool, horizontal_padding: f32, gap: f32) bool {
-    var control: dvui.ButtonWidget = undefined;
-    const font = theme.bodyFont();
-    const geometry = theme.controlGeometry(@max(font.lineHeight(), font.textSize(name).h), metrics.control_height, 0, horizontal_padding, theme.sizing.control_border);
-    control.init(src, .{ .grayed = !enabled, .draw_focus = enabled }, theme.panelButtonOptions(theme.controlOptions(@max(font.lineHeight(), font.textSize(name).h)).override(.{
+    return components.tabButton(src, name, .{
         .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, tag))),
         .tag = tag,
-        .label = .{ .text = name },
-        .min_size_content = geometry.content,
-        .padding = geometry.padding,
+        .selected = selected,
+        .enabled = enabled,
+        .height = metrics.control_height,
+        .padding_x = horizontal_padding,
         .margin = .{ .w = gap, .h = if (dvui.windowRect().h < 480) theme.spacing.detail_gap else theme.spacing.row_gap },
-        .style = if (selected and enabled) .highlight else .control,
-        .color_fill_hover = if (!enabled) .{ .color = theme.colors.surface } else null,
-        .color_fill_press = if (!enabled) .{ .color = theme.colors.surface } else null,
-        .tab_index = if (enabled) null else 0,
-    }), selected and enabled));
-    defer control.deinit();
-    components.buttonState(&control, enabled, !(selected and enabled));
-    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
-    dvui.labelNoFmt(@src(), name, .{}, control.style().override(.{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, tag))), .font = theme.fontSized(metrics.control_font), .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false }));
-    return enabled and control.clicked();
+    });
 }
 
 fn wizardSearch(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8, buffer: []u8, enabled: bool) void {

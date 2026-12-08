@@ -271,6 +271,54 @@ pub fn button(src: std.builtin.SourceLocation, name: []const u8, options: Button
     return options.enabled and control.clicked();
 }
 
+pub const TabOptions = struct {
+    tag: ?[]const u8 = null,
+    id_extra: usize = 0,
+    selected: bool = false,
+    enabled: bool = true,
+    expand: bool = false,
+    height: f32 = theme.sizing.control_height,
+    min_width: f32 = 0,
+    padding_x: f32 = theme.sizing.control_padding_x,
+    margin: R = R.all(0),
+    center_label: bool = false,
+};
+
+/// Selectable panel-surface tab/filter button shared across views and wizards.
+pub fn tabButton(src: std.builtin.SourceLocation, name: []const u8, options: TabOptions) bool {
+    var control: dvui.ButtonWidget = undefined;
+    const font = theme.bodyFont();
+    const line_height = @max(font.lineHeight(), font.textSize(name).h);
+    const geometry = theme.controlGeometry(line_height, options.height, options.min_width, options.padding_x, theme.sizing.control_border);
+    const highlighted = options.selected and options.enabled;
+    control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, theme.panelButtonOptions(theme.controlOptions(line_height).override(.{
+        .id_extra = options.id_extra,
+        .tag = options.tag,
+        .label = .{ .text = name },
+        .expand = if (options.expand) .horizontal else .none,
+        .min_size_content = geometry.content,
+        .padding = geometry.padding,
+        .margin = options.margin,
+        .style = if (highlighted) .highlight else .control,
+        .color_fill_hover = if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .color_fill_press = if (!options.enabled) .{ .color = theme.colors.surface } else null,
+        .tab_index = if (options.enabled) null else 0,
+    }), highlighted));
+    defer control.deinit();
+    buttonState(&control, options.enabled, !highlighted);
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, options.selected);
+    dvui.labelNoFmt(@src(), name, .{ .align_y = 0.5 }, control.style().override(.{
+        .id_extra = options.id_extra,
+        .font = font,
+        .gravity_x = if (options.center_label) 0.5 else 0,
+        .gravity_y = 0.5,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    }));
+    return options.enabled and control.clicked();
+}
+
 pub const IconOptions = struct {
     enabled: bool = true,
     selected: bool = false,

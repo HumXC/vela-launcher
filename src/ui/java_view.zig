@@ -306,16 +306,8 @@ fn sidebarRow(ui: *Ui, runtime: java.Runtime, interactive: bool, last: bool) voi
         .tab_index = if (enabled) null else 0,
     });
     defer control.deinit();
-    if (control.data().accesskit_node()) |node| {
-        dvui.AccessKit.nodeSetSelected(node, selected);
-        if (!enabled) {
-            dvui.AccessKit.nodeSetDisabled(node);
-            dvui.AccessKit.nodeRemoveAction(node, .click);
-            dvui.AccessKit.nodeRemoveAction(node, .focus);
-        }
-    }
-    if (enabled) control.processEvents() else control.processHover();
-    theme.surface.buttonBackground(&control);
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
+    components.buttonState(&control, enabled, false);
     const width = control.data().contentRect().w;
     dvui.labelNoFmt(@src(), runtime.vendor, .{ .align_y = 0.5 }, control.style().override(.{ .font = theme.bodyFont(), .rect = .{ .x = 0, .y = 0, .w = width, .h = body_height }, .padding = R.all(0), .margin = R.all(0), .background = false, .color_text = .{ .color = if (!enabled) theme.colors.muted else if (selected) theme.colors.selected_text else theme.colors.foreground }, .role = .none, .tab_index = 0 }));
     dvui.labelNoFmt(@src(), frameFmt("Java {d}", .{runtime.major}), .{ .align_y = 0.5 }, control.style().override(.{ .font = theme.bodyFont(), .rect = .{ .x = 0, .y = body_height + detail_gap, .w = width, .h = body_height }, .padding = R.all(0), .margin = R.all(0), .background = false, .color_text = .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 }));

@@ -309,25 +309,17 @@ fn drawToolbar(ui: *Ui) void {
     const filters = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .{ .h = if (narrow) 8 else 0 }, .background = false });
     for ([_][]const u8{ "全部", "已启用", "已禁用" }, 0..) |label, i| {
         const item = dvui.box(@src(), .{}, .{ .id_extra = i, .expand = if (narrow) .horizontal else .none, .padding = .all(0), .margin = .{ .w = if (i < 2) 8 else 0 }, .background = false });
+        defer item.deinit();
         const value: Filter = @fromBackingInt(@intCast(i));
-        const font = theme.bodyFont();
-        const geometry = theme.controlGeometry(@max(font.lineHeight(), font.textSize(label).h), height, if (narrow) 0 else 104, 16, 1);
-        var button: dvui.ButtonWidget = undefined;
-        button.init(@src(), .{}, theme.panelButtonOptions(theme.controlOptions(font.lineHeight()).override(.{
+        if (components.tabButton(@src(), label, .{
             .tag = frameFmt("mods-filter-{d}", .{i}),
-            .label = .{ .text = label },
-            .expand = if (narrow) .horizontal else .none,
-            .min_size_content = geometry.content,
-            .padding = geometry.padding,
-            .margin = .all(0),
-            .style = if (ui.filter == value) .highlight else .control,
-        }), ui.filter == value));
-        button.processEvents();
-        theme.buttonBackground(&button, .{ .material = ui.filter != value });
-        dvui.labelNoFmt(@src(), label, .{ .align_y = 0.5 }, button.style().override(.{ .gravity_x = 0.5, .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .background = false }));
-        if (button.clicked()) ui.filter = value;
-        button.deinit();
-        item.deinit();
+            .selected = ui.filter == value,
+            .expand = narrow,
+            .height = height,
+            .min_width = if (narrow) 0 else 104,
+            .padding_x = 16,
+            .center_label = true,
+        })) ui.filter = value;
     }
     filters.deinit();
     const controls = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = if (narrow) .horizontal else .none, .gravity_x = if (narrow) 0 else 1, .padding = .all(0), .margin = .all(0), .background = false });
