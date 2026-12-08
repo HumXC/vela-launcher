@@ -119,6 +119,7 @@ fn drawNoInstanceState(pending: *?model_module.Msg, allow_navigation: bool) void
     if (components.button(@src(), "前往实例管理", .{
         .primary = true,
         .enabled = allow_navigation,
+        .gravity_x = 1,
         .placement = .footer,
         .tag = "mods-empty-open-instances",
     })) pending.* = .open_instances;

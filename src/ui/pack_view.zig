@@ -254,11 +254,13 @@ fn searchControls(ui: *Ui, state: Presentation, ready: bool) void {
         defer game.deinit();
         entry(@src(), "游戏版本筛选", "全部游戏版本", &ui.minecraft);
     }
-    _ = components.dropdown(@src(), "加载器筛选", &.{ "全部加载器", "Fabric", "Forge", "NeoForge", "Quilt" }, .{ .choice = &ui.loader_choice }, .{}, .{ .expand = .horizontal, .tag = "pack-loader" });
+    _ = components.dropdown(@src(), "加载器筛选", &.{ "全部加载器", "Fabric", "Forge", "NeoForge", "Quilt" }, .{ .choice = &ui.loader_choice }, .{}, .{ .expand = .horizontal, .margin = .all(0), .tag = "pack-loader" });
 }
 fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
-    components.hint(@src(), fmt("第 {d} 页 · 共 {d} 个整合包", .{ ui.offset / 40 + 1, ui.total }));
-    if (state.busy) components.hint(@src(), "正在搜索整合包…");
+    if (state.busy) {
+        components.hint(@src(), "正在搜索整合包…");
+        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+    }
     if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.searched) "没有找到整合包，试试其他关键词或筛选条件。" else "搜索整合包，或从本地文件导入。");
     const narrow = dvui.parentGet().data().contentRect().w < 540;
     for (ui.catalog, 0..) |project, i| {

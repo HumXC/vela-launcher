@@ -58,6 +58,40 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
     const busy = !enabled or manager.isBusy() or snapshot.phase == .awaiting_publication;
     ui.delete_confirmation_locked = manager.isBusy() or snapshot.phase == .awaiting_publication;
     const selected = state.selectedInstance(doc);
+    if (selected == null and ui.mode == .none and doc.instances.len == 0) {
+        const container = dvui.box(@src(), .{}, .{
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer container.deinit();
+        const card = components.bentoPanel(@src(), .{
+            .tag = "instances-empty-card",
+            .expand = .none,
+            .gravity_x = 0.5,
+            .gravity_y = 0.5,
+            .min_size_content = .{ .w = 320 },
+            .max_size_content = .width(420),
+            .margin = R.all(0),
+        });
+        defer card.deinit();
+        components.title(@src(), "尚无实例");
+        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+        components.text(@src(), "还没有创建任何游戏实例，可以新建原版/加载器实例或导入整合包。", theme.colors.muted);
+        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
+        const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .none,
+            .gravity_x = 1,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer actions.deinit();
+        if (components.button(@src(), "获取整合包", .{ .enabled = !busy, .tag = "instances-empty-packs" })) ui.queue(.packs, null);
+        if (components.button(@src(), "新建实例", .{ .primary = true, .enabled = !busy, .placement = .footer, .tag = "instances-empty-create" })) ui.queue(.create, null);
+        return;
+    }
     if (ui.mode != .create) {
         const header = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = theme.spacing.page_title_gap }, .background = false });
         defer header.deinit();
@@ -90,18 +124,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
         wizard_view.drawAcquisition(ui, doc, manager, catalogue, registered_java, enabled);
     } else if (ui.mode != .none) options_view.drawEditor(ui, manager, registered_java, enabled);
     if (selected == null and ui.mode == .none) {
-        if (doc.instances.len == 0) {
-            const card = components.bentoPanel(@src(), .{ .tag = "instances-empty-card", .margin = R.all(0) });
-            defer card.deinit();
-            components.text(@src(), "还没有创建任何游戏实例，可以新建原版/加载器实例或导入整合包。", theme.colors.muted);
-            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
-            const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
-            defer actions.deinit();
-            if (components.button(@src(), "新建实例", .{ .primary = true, .enabled = !busy, .tag = "instances-empty-create" })) ui.queue(.create, null);
-            if (components.button(@src(), "获取整合包", .{ .enabled = !busy, .tag = "instances-empty-packs" })) ui.queue(.packs, null);
-        } else {
-            components.emptyState(@src(), "从左侧选择一个实例");
-        }
+        components.emptyState(@src(), "从左侧选择一个实例");
     }
 }
 
