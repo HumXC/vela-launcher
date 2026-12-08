@@ -65,25 +65,26 @@ pub const Inspection = struct {
 
 pub const Prepared = struct {
     arena: std.heap.ArenaAllocator,
-    parsed: providers.Owned(manifest.PackPlan),
+    parsed: ?providers.Owned(manifest.PackPlan) = null,
     pack: manifest.PackPlan,
     files: []const manifest.InstallFile,
     manual_files: []const content_install.ManualFile,
     initial_world_files: []const InitialWorldFile = &.{},
     stage_absolute_path: []const u8,
+    owns_stage: bool = true,
     instance_id: []const u8,
     instance_name: []const u8,
 
     /// Memory only. Does not remove staging and may run after worker cleanup.
     pub fn deinit(self: *Prepared) void {
-        self.parsed.deinit();
+        if (self.parsed) |*owned| owned.deinit();
         self.arena.deinit();
         self.* = undefined;
     }
 
     /// Filesystem only, on the owning worker while its reservation is held.
     pub fn cleanup(self: *const Prepared, io: Io) !void {
-        try cleanupStage(io, self.stage_absolute_path);
+        if (self.owns_stage) try cleanupStage(io, self.stage_absolute_path);
     }
 };
 
@@ -183,9 +184,19 @@ pub fn prepareInspected(a: Allocator, io: Io, paths: *const instances.Paths, ins
 
 /// Only for a new instance's private precommit stage. Initial worlds are never
 /// included in the updatable content manifest or pack membership.
-pub fn prepareNewInstance(a: Allocator, io: Io, paths: *const instances.Paths, instance: config.Instance, inspection: *const Inspection, cancel: ?*const CancelToken, diagnostics: ?*Diagnostics) !Prepared {
+pub fn prepareNewInstance(a: Allocator, io: Io, _: *const instances.Paths, instance: config.Instance, inspection: *const Inspection, cancel: ?*const CancelToken, diagnostics: ?*Diagnostics) !Prepared {
     if (diagnostics) |d| d.len = 0;
-    return prepareInspectedImpl(a, io, paths, instance, inspection, cancel, .{ .initial_worlds = true, .diagnostics = diagnostics });
+    return prepareBorrowedStage(a, io, instance, inspection, cancel, .{ .initial_worlds = true, .diagnostics = diagnostics });
+}
+
+/// Reuse the already-extracted private inspection stage while `inspection` remains alive,
+/// avoiding a second full archive copy and ZIP extraction during new-instance installation.
+fn prepareBorrowedStage(a: Allocator, io: Io, instance: config.Instance, inspection: *const Inspection, cancel: ?*const CancelToken, policy: TargetPolicy) !Prepared {
+    try fs.cancelled(io, cancel, null);
+    if (!fs.safeComponent(instance.id) or !fs.safeComponent(instance.name)) return error.UnsafeInstance;
+    var arena = std.heap.ArenaAllocator.init(a);
+    errdefer arena.deinit();
+    return finishPrepareInto(&arena, null, io, instance, inspection.pack, inspection.stage_absolute_path, false, cancel, policy);
 }
 
 fn prepareInspectedImpl(a: Allocator, io: Io, paths: *const instances.Paths, instance: config.Instance, inspection: *const Inspection, cancel: ?*const CancelToken, policy: TargetPolicy) !Prepared {
@@ -289,18 +300,20 @@ fn inspectArchive(a: Allocator, io: Io, paths: *const instances.Paths, archive_a
 }
 
 fn finishPrepare(io: Io, instance: config.Instance, inspection: *Inspection, cancel: ?*const CancelToken, policy: TargetPolicy) !Prepared {
+    return finishPrepareInto(&inspection.arena, inspection.parsed, io, instance, inspection.pack, inspection.stage_absolute_path, true, cancel, policy);
+}
+
+fn finishPrepareInto(arena: *std.heap.ArenaAllocator, parsed: ?providers.Owned(manifest.PackPlan), io: Io, instance: config.Instance, base_pack: manifest.PackPlan, stage_path: []const u8, owns_stage: bool, cancel: ?*const CancelToken, policy: TargetPolicy) !Prepared {
     try fs.cancelled(io, cancel, null);
-    const aa = inspection.arena.allocator();
-    const parsed = inspection.parsed;
-    const stage_path = inspection.stage_absolute_path;
+    const aa = arena.allocator();
     const extracted_path = try std.fs.path.join(aa, &.{ stage_path, "extracted" });
     const extracted = try fs.openAbsolute(io, extracted_path);
     defer extracted.close(io);
-    try validatePackTargets(aa, io, extracted, inspection.pack, instance.name, cancel, policy);
-    try compatible(aa, instance, inspection.pack);
-    const identity = inspection.pack.identity;
+    try validatePackTargets(aa, io, extracted, base_pack, instance.name, cancel, policy);
+    try compatible(aa, instance, base_pack);
+    const identity = base_pack.identity;
     var files: std.ArrayList(manifest.InstallFile) = .empty;
-    try files.appendSlice(aa, parsed.value.files);
+    try files.appendSlice(aa, base_pack.files);
     for (files.items, 0..) |file, i| {
         try safeTarget(file.record.path);
         for (files.items[0..i]) |other| if (targetCollision(file.record.path, other.record.path)) return error.PathCollision;
@@ -308,7 +321,7 @@ fn finishPrepare(io: Io, instance: config.Instance, inspection: *Inspection, can
     var manual: std.ArrayList(content_install.ManualFile) = .empty;
     var worlds: std.ArrayList(InitialWorldFile) = .empty;
     var context: Walk = .{ .a = aa, .io = io, .cancel = cancel, .identity = identity, .files = &files, .manual = &manual, .worlds = &worlds, .policy = policy };
-    for (parsed.value.override_layers) |layer| {
+    for (base_pack.override_layers) |layer| {
         try fs.cancelled(io, cancel, null);
         try safeLayer(layer);
         const dir = fs.descend(extracted, io, layer, false) catch |err| switch (err) {
@@ -320,23 +333,24 @@ fn finishPrepare(io: Io, instance: config.Instance, inspection: *Inspection, can
         context.allow_worlds = policy.initial_worlds;
         try context.walk(dir, absolute, "", 0);
     }
-    for (parsed.value.initial_world_files) |file| {
+    for (base_pack.initial_world_files) |file| {
         for (worlds.items) |world| if (targetCollision(file.record.path, world.path)) return error.PathCollision;
     }
     const merged = try files.toOwnedSlice(aa);
-    var pack = parsed.value;
+    var pack = base_pack;
     pack.files = merged;
     const document: manifest.Manifest = .{ .instance_id = instance.id, .pack_version = pack.version, .files = try records(aa, merged) };
     try manifest.validatePathsForInstance(document, instance.name);
     try manifest.validate(document);
     return .{
-        .arena = inspection.arena,
+        .arena = arena.*,
         .parsed = parsed,
         .pack = pack,
         .files = merged,
         .manual_files = try manual.toOwnedSlice(aa),
         .initial_world_files = try worlds.toOwnedSlice(aa),
         .stage_absolute_path = stage_path,
+        .owns_stage = owns_stage,
         .instance_id = try aa.dupe(u8, instance.id),
         .instance_name = try aa.dupe(u8, instance.name),
     };

@@ -160,7 +160,7 @@ pub fn runLoaded(a: A, io: std.Io, service: *dl.Service, options: Config, owned_
         try fs.writeAtomic(a, io, file.path, assets_bytes, config.cancel);
         try control.check();
     };
-    const artifact_root = if (config.artifact_cache_root) |path| try a.dupe(u8, path) else try std.fs.path.join(a, &.{ config.root, ".vela", "cache" });
+    const artifact_root = if (config.artifact_cache_root) |path| try a.dupe(u8, path) else try std.fs.path.join(a, &.{ std.fs.path.dirname(config.root) orelse config.root, ".vela", "cache" });
     defer a.free(artifact_root);
     var downloaded: usize = 0;
     var reused: usize = 0;
@@ -198,7 +198,7 @@ pub fn runLoaded(a: A, io: std.Io, service: *dl.Service, options: Config, owned_
                 continue;
             }
             try control.check();
-            const task = service.submit(.{ .url = file.url, .output = .{ .file = file.path }, .expected_sha1 = file.sha1, .expected_size = file.size, .artifact_cache_root = artifact_root, .proxy = config.proxy, .proxy_policy = config.proxy_policy, .ca_bundle = config.ca_bundle }) catch |err| {
+            const task = service.submit(.{ .url = file.url, .output = .{ .file = file.path }, .expected_sha1 = file.sha1, .expected_size = file.size, .artifact_cache_root = if (file.kind == .client) artifact_root else null, .proxy = config.proxy, .proxy_policy = config.proxy_policy, .ca_bundle = config.ca_bundle }) catch |err| {
                 try control.check();
                 if (err == error.QueueFull and tasks.items.len != 0) break;
                 return err;

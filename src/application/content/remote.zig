@@ -377,7 +377,8 @@ fn downloadArchive(job: *Job, adapter: *transport.Adapter, version: providers.Ve
     const fetcher = adapter.fetcher();
     const limit: u64 = 256 * 1024 * 1024;
     if (file.size) |size| if (size > limit) return error.ArchiveTooLarge;
-    try fetcher.fetchToFile(fetcher.context, job.io, .{ .url = file.download.remote, .directory = staging, .name = name, .absolute_path = absolute, .max_bytes = limit, .expected_size = file.size, .expected_sha1 = null, .deadline_ns = null, .cancel = job.cancelToken() });
+    const artifact_cache = @import("../../core/artifact_cache.zig");
+    try fetcher.fetchToFile(fetcher.context, job.io, .{ .url = file.download.remote, .directory = staging, .name = name, .absolute_path = absolute, .max_bytes = limit, .expected_size = file.size, .expected_sha1 = try artifact_cache.parseHex(20, file.hashes.sha1), .expected_sha256 = try artifact_cache.parseHex(32, file.hashes.sha256), .expected_sha512 = try artifact_cache.parseHex(64, file.hashes.sha512), .deadline_ns = null, .cancel = job.cancelToken() });
     const actual = (try fs.fingerprint(staging, job.io, name, job.cancelToken(), null)) orelse return error.MissingArchive;
     try actual.verify(file.hashes, file.size);
     try prepareArchive(job, absolute, .{ .provider = version.provider, .project_id = version.project_id, .version_id = version.id });

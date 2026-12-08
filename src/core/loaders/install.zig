@@ -640,12 +640,40 @@ const Context = struct {
         control.check() catch return true;
         return false;
     }
+    fn reuseVerifiedLocal(ctx: *Context, url: []const u8, source: []const u8, destination: []const u8, expected: m.Sha1, control: loaders.Control) !bool {
+        files.verify(ctx.io, source, expected, null, max_file, control) catch return false;
+        var artifact = @import("../install/download_details.zig").Artifact.capture(control.task, url);
+        artifact.publish(.verifying, null);
+        files.copy(ctx.io, source, destination, max_file, control) catch |err| {
+            artifact.fail(err);
+            return err;
+        };
+        files.verify(ctx.io, destination, expected, null, max_file, control) catch |err| {
+            artifact.fail(err);
+            return err;
+        };
+        artifact.publish(.complete, null);
+        return true;
+    }
+
     fn download(raw: ?*anyopaque, url: []const u8, destination: []const u8, hash: ?m.Sha1, control: loaders.Control) !void {
         const ctx = self(raw);
-        _ = try within(destination, ctx.stage);
+        const rel = try within(destination, ctx.stage);
         if (std.mem.eql(u8, url, ctx.source_url)) {
             try ctx.writeArtifact(url, destination, ctx.source_bytes, hash, control);
             return;
+        }
+        const artifact_cache = @import("../artifact_cache.zig");
+        const launcher_root = std.fs.path.dirname(ctx.minecraft) orelse ctx.minecraft;
+        const cache_root = try std.fs.path.join(ctx.g, &.{ launcher_root, ".vela", "cache" });
+        if (hash) |expected| {
+            if (std.mem.startsWith(u8, rel, "libraries/")) {
+                const shared = try c.join(ctx.g, ctx.minecraft, rel);
+                if (try ctx.reuseVerifiedLocal(url, shared, destination, expected, control)) return;
+            }
+            if (try (artifact_cache.Hashes{ .sha1 = expected }).path(ctx.g, cache_root)) |cached| {
+                if (try ctx.reuseVerifiedLocal(url, cached, destination, expected, control)) return;
+            }
         }
         const sidecar = std.mem.endsWith(u8, url, ".sha1");
         const response = try ctx.fetch(ctx.a, url, if (sidecar) .sidecar else .binary, if (sidecar) max_sidecar else max_file, control);
