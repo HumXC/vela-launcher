@@ -296,7 +296,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
     theme.surface.buttonBackground(&control);
     const width = control.data().contentRect().w;
     const height = control.data().contentRect().h;
-    text(@src(), "资源类型", .{ .x = 15, .w = 72, .h = height }, theme.bodyFont(), if (enabled) theme.colors.foreground else theme.colors.muted);
+    text(@src(), "资源类型", .{ .x = theme.sizing.control_padding_x, .w = 72, .h = height }, theme.bodyFont(), if (enabled) theme.colors.foreground else theme.colors.muted);
     const title = titles[indexOf(current)];
     const title_width = theme.captionFont().textSize(title).w;
     text(@src(), title, .{ .x = @max(87, width - 47 - title_width), .w = title_width, .h = height }, theme.captionFont(), theme.colors.muted);
@@ -328,7 +328,11 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
     });
     defer floating.deinit();
     floating.data().options.background = true;
-    theme.panelFill(floating.data(), .{});
+    if (theme.popupBlurActive()) {
+        theme.popupBackdrop(floating.data());
+    } else {
+        floating.data().borderAndBackground(.{});
+    }
     state.menu_id = floating.data().id;
     const content_width = floating.data().contentRect().w / scale;
     for (kinds, 0..) |kind, i| {
@@ -343,7 +347,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
             .margin = .all(0),
             .border = .all(0),
             .corners = .all(theme.controlRadius()),
-            .color_fill = .{ .color = if (kind == current) theme.colors.selected_surface else theme.colors.surface },
+            .color_fill = .{ .color = if (kind == current) theme.colors.selected_surface else theme.style.colors.transparent },
             .color_fill_hover = .{ .color = theme.style.colors.pressed_surface },
         });
         state.item_ids[i] = item.data().id;

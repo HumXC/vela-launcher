@@ -32,9 +32,7 @@ pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *co
             .none => {},
         }
     } else {
-        const footer = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .all(0), .background = false });
-        defer footer.deinit();
-        _ = components.button(@src(), model.parentLabel(), .{ .enabled = false, .expand = true, .tag = "mods-sidebar-back-locked" });
+        _ = components.sidebarFooter(@src(), model.parentLabel(), false);
     }
     // Reserve one fixed-height selector above return navigation in every state.
     {
@@ -49,8 +47,7 @@ pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *co
     const current = selected(model, doc);
     if (doc.instances.len == 0) components.emptyState(@src(), "暂无实例");
     for (doc.instances) |instance| {
-        if (components.sidebarItem(@src(), instance.id, instance.name, .{
-            .subtitle = instance.minecraft_version,
+        if (components.sidebarInstanceItem(@src(), instance, .{
             .selected = if (current) |value| std.mem.eql(u8, value.id, instance.id) else false,
             .enabled = enabled,
         })) {
@@ -82,7 +79,7 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
         .resourcepack => "资源包",
         .shader => "光影",
     };
-    snapshot.subtitle = try std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} · Minecraft {s} · {s}", .{ instance.name, instance.minecraft_version, @tagName(instance.loader) });
+    snapshot.subtitle = try std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} · Minecraft {s} · {s}", .{ instance.name, instance.minecraft_version, components.loaderDisplayName(instance.loader) });
     if (controller.busy() or backend.isBusy()) dvui.timer(dvui.parentGet().data().id.update("mods-worker-poll"), 50_000);
     return snapshot;
 }

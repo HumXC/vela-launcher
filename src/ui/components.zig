@@ -62,7 +62,10 @@ pub const modalPanel = modals.modalPanel;
 
 // Sidebar and navigation
 pub const ItemOptions = sidebar.ItemOptions;
+pub const InstanceItemOptions = sidebar.InstanceItemOptions;
+pub const loaderDisplayName = sidebar.loaderDisplayName;
 pub const sidebarItem = sidebar.sidebarItem;
+pub const sidebarInstanceItem = sidebar.sidebarInstanceItem;
 pub const sidebarAction = sidebar.sidebarAction;
 pub const sidebarPanel = sidebar.sidebarPanel;
 pub const sidebarNavigationButton = sidebar.sidebarNavigationButton;

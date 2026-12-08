@@ -1,6 +1,7 @@
 //! Sidebar navigation items, panels, headers, and footers.
 const std = @import("std");
 const dvui = @import("dvui");
+const config = @import("../../core/config.zig");
 const theme = @import("../theme.zig");
 const style = @import("../style.zig");
 const controls = @import("controls.zig");
@@ -36,7 +37,11 @@ fn sidebarRow(src: std.builtin.SourceLocation, key: []const u8, name: []const u8
     const subtitle_font = theme.captionFont();
     const subtitle_height = if (options.subtitle) |subtitle| @max(subtitle_font.lineHeight(), subtitle_font.textSize(subtitle).h) else 0;
     const height = name_height + if (options.subtitle != null) subtitle_height + theme.spacing.detail_gap else @as(f32, 0);
-    const geometry = theme.controlGeometry(height, @max(theme.sizing.control_height, height + 2 * theme.sizing.control_border), 0, row_style.padding_x, theme.sizing.control_border);
+    const outer_height = if (options.subtitle != null)
+        @max(theme.sizing.control_height, height + 2 * (theme.sizing.control_padding_y + theme.sizing.control_border))
+    else
+        @max(theme.sizing.control_height, height + 2 * theme.sizing.control_border);
+    const geometry = theme.controlGeometry(height, outer_height, 0, row_style.padding_x, theme.sizing.control_border);
     var control: dvui.ButtonWidget = undefined;
     control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, .{
         .id_extra = if (row_style.hash_id) @as(usize, @truncate(std.hash.Wyhash.hash(0, key))) else 0,
@@ -76,20 +81,30 @@ fn sidebarRow(src: std.builtin.SourceLocation, key: []const u8, name: []const u8
         if (options.subtitle) |subtitle| {
             const lines = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false });
             defer lines.deinit();
-            dvui.labelNoFmt(@src(), name, .{}, control.style().override(.{ .expand = .horizontal, .max_size_content = .width(0), .background = false, .padding = R.all(0), .margin = R.all(0), .role = .none, .tab_index = 0 }));
-            _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.detail_gap } });
-            const detail = dvui.textLayout(@src(), .{ .break_lines = false }, theme.foregroundOptions(control.style()).override(.{
+            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, control.style().override(.{
+                .font = font,
                 .expand = .horizontal,
-                .min_size_content = .{ .h = subtitle_height },
+                .min_size_content = .{ .h = name_height },
                 .max_size_content = .width(0),
-                .font = subtitle_font,
-                .color_text = .{ .color = theme.colors.muted },
                 .background = false,
                 .padding = R.all(0),
                 .margin = R.all(0),
+                .role = .none,
+                .tab_index = 0,
             }));
-            detail.addText(subtitle, .{});
-            detail.deinit();
+            _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.detail_gap } });
+            dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, control.style().override(.{
+                .font = subtitle_font,
+                .color_text = .{ .color = theme.colors.muted },
+                .expand = .horizontal,
+                .min_size_content = .{ .h = subtitle_height },
+                .max_size_content = .width(0),
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .role = .none,
+                .tab_index = 0,
+            }));
         } else {
             dvui.labelNoFmt(@src(), name, .{ .ellipsize = row_style.ellipsize, .align_y = 0.5 }, control.style().override(.{
                 .font = font,
@@ -154,4 +169,129 @@ pub const NavigationAction = enum { none, back, home };
 pub fn navigationFooter(src: std.builtin.SourceLocation, parent_label: []const u8, with_back: bool) NavigationAction {
     const clicked = sidebarFooter(src, parent_label, true);
     return if (clicked) (if (with_back) .back else .home) else .none;
+}
+
+pub const InstanceItemOptions = struct {
+    selected: bool = false,
+    enabled: bool = true,
+    tag: ?[]const u8 = null,
+    gap_after: f32 = theme.spacing.sidebar_action_gap,
+};
+
+pub fn loaderDisplayName(loader: config.Loader) []const u8 {
+    return switch (loader) {
+        .vanilla => "原版",
+        .fabric => "Fabric",
+        .forge => "Forge",
+        .neoforge => "NeoForge",
+        .quilt => "Quilt",
+    };
+}
+
+fn loaderBadge(loader: config.Loader) ?[]const u8 {
+    return if (loader == .vanilla) null else loaderDisplayName(loader);
+}
+
+/// Shared two-line instance card for sidebars: title on top, version left + loader badge right.
+pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Instance, options: InstanceItemOptions) bool {
+    const title_font = theme.headingFont();
+    const version_font = theme.captionFont();
+    const badge_font = theme.fontSized(12);
+    const title_height = title_font.textHeight();
+    const badge_height = @max(@as(f32, 20), badge_font.textHeight() + 4);
+    const detail_height = @max(version_font.textHeight(), badge_height);
+    const row_gap = theme.spacing.detail_gap;
+    const content_height = title_height + row_gap + detail_height;
+    const border = theme.sizing.control_border;
+    const pad_y = theme.spacing.list_row_padding - border;
+    const pad_x = theme.sizing.control_padding_x;
+
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, .{
+        .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, instance.id))),
+        .tag = options.tag,
+        .label = .{ .text = instance.name },
+        .font = title_font,
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .min_size_content = .{ .h = content_height },
+        .padding = .{ .x = pad_x, .w = pad_x, .y = pad_y, .h = pad_y },
+        .margin = .{ .h = options.gap_after },
+        .corners = .all(theme.cardRadius()),
+        .border = R.all(border),
+        .background = true,
+        .color_border = .{ .color = if (options.selected) theme.colors.accent else theme.colors.outline },
+        .color_fill = .{ .color = if (options.selected) theme.colors.selected_surface else theme.colors.sidebar },
+        .color_fill_hover = .{ .color = if (options.enabled or options.selected) theme.colors.selected_surface else theme.colors.sidebar },
+        .color_fill_press = .{ .color = if (options.enabled) style.colors.pressed_surface else if (options.selected) theme.colors.selected_surface else theme.colors.sidebar },
+        .color_text = if (!options.enabled) .{ .color = theme.colors.muted } else if (options.selected) .{ .color = theme.colors.selected_text } else null,
+        .tab_index = if (options.enabled) null else 0,
+    });
+    defer control.deinit();
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, options.selected);
+    buttonState(&control, options.enabled, false);
+
+    const content_width = control.data().contentRect().w;
+    const title_color = if (!options.enabled) theme.colors.muted else if (options.selected) theme.colors.selected_text else theme.colors.foreground;
+    dvui.labelNoFmt(@src(), instance.name, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, control.style().override(.{
+        .font = title_font,
+        .rect = .{ .x = 0, .y = 0, .w = content_width, .h = title_height },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+        .color_text = .{ .color = title_color },
+        .role = .none,
+        .tab_index = 0,
+    }));
+
+    const detail_y = title_height + row_gap;
+    var version_width = content_width;
+    if (loaderBadge(instance.loader)) |badge_label| {
+        const badge_pad_x: f32 = 7;
+        const badge_w = @min(content_width * 0.48, badge_font.textSize(badge_label).w + 2 * badge_pad_x + 2);
+        const badge_x = @max(0, content_width - badge_w);
+        const badge_y = detail_y + (detail_height - badge_height) / 2;
+        const pill = dvui.box(@src(), .{}, .{
+            .rect = .{ .x = badge_x, .y = badge_y, .w = badge_w, .h = badge_height },
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(1),
+            .corners = .all(@min(badge_height / 2, theme.controlRadius())),
+            .background = true,
+            .color_fill = .{ .color = theme.colors.inset },
+            .color_border = .{ .color = theme.colors.outline },
+            .role = .none,
+        });
+        dvui.labelNoFmt(@src(), badge_label, .{ .ellipsize = true, .align_x = 0.5, .align_y = 0.5 }, .{
+            .font = badge_font,
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .color_text = .{ .color = theme.colors.muted },
+            .role = .none,
+            .tab_index = 0,
+        });
+        pill.deinit();
+        version_width = @max(0, badge_x - theme.spacing.row_gap);
+    }
+
+    dvui.labelNoFmt(@src(), instance.minecraft_version, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, control.style().override(.{
+        .font = version_font,
+        .rect = .{ .x = 0, .y = detail_y, .w = version_width, .h = detail_height },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+        .color_text = .{ .color = theme.colors.muted },
+        .role = .none,
+        .tab_index = 0,
+    }));
+
+    const arena = dvui.currentWindow().arena();
+    const tooltip_text = if (loaderBadge(instance.loader)) |badge_label|
+        std.fmt.allocPrint(arena, "{s}\nMinecraft {s} · {s}", .{ instance.name, instance.minecraft_version, badge_label }) catch instance.name
+    else
+        std.fmt.allocPrint(arena, "{s}\nMinecraft {s}", .{ instance.name, instance.minecraft_version }) catch instance.name;
+    tooltip(src, control.data().id, control.data().borderRectScale().r, tooltip_text);
+    return options.enabled and control.clicked();
 }

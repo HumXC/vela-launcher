@@ -79,7 +79,7 @@ pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.D
 }
 
 pub fn instanceDescription(instance: *const config.Instance) []const u8 {
-    return if (instance.loader == .vanilla) fmt("Minecraft {s}", .{instance.minecraft_version}) else fmt("Minecraft {s} · {s}", .{ instance.minecraft_version, @tagName(instance.loader) });
+    return if (instance.loader == .vanilla) instance.minecraft_version else fmt("{s} · {s}", .{ instance.minecraft_version, components.loaderDisplayName(instance.loader) });
 }
 
 /// Shared target presentation for the picker and the current sidebar target.

@@ -46,7 +46,7 @@ pub fn drawSidebar(ui: *Ui, store: *config.Store, manager: *manager_module.Manag
     if (doc.instances.len == 0) components.text(@src(), "暂无实例", theme.colors.muted);
     for (doc.instances) |instance| {
         const selected = if (doc.selected_instance) |id| std.mem.eql(u8, id, instance.id) else false;
-        if (components.sidebarAction(@src(), instance.id, instance.name, .{ .selected = selected and ui.mode != .create and ui.mode != .packs, .enabled = allowed })) queueSidebarAction(ui, .select, instance.id, busy, enabled);
+        if (components.sidebarInstanceItem(@src(), instance, .{ .selected = selected and ui.mode != .create and ui.mode != .packs, .enabled = allowed, .tag = instance.id })) queueSidebarAction(ui, .select, instance.id, busy, enabled);
     }
 }
 

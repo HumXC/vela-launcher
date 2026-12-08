@@ -82,7 +82,7 @@ pub fn drawSidebar(ui: *Ui, doc: *const config.Document, manager: *worlds_manage
     if (doc.instances.len == 0) components.emptyState(@src(), "尚无实例");
     for (doc.instances) |instance| {
         const selected = sameId(doc.selected_instance, instance.id);
-        if (components.sidebarItem(@src(), instance.id, instance.name, .{ .selected = selected, .enabled = allowed }) and !selected) queueSidebarSelect(ui, instance.id, snapshot, enabled) catch |err| {
+        if (components.sidebarInstanceItem(@src(), instance, .{ .selected = selected, .enabled = allowed }) and !selected) queueSidebarSelect(ui, instance.id, snapshot, enabled) catch |err| {
             ui.failure = err;
         };
     }

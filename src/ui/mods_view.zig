@@ -9,6 +9,7 @@ const card_grid = @import("card_grid.zig");
 const local_time = @import("local_time.zig");
 const resource_download = @import("resource_download_state.zig");
 const resource_menu = @import("resource_type_menu.zig");
+const error_text = @import("error_text.zig");
 const A = std.mem.Allocator;
 const R = dvui.Rect;
 
@@ -215,8 +216,18 @@ fn dependencyTarget(rows: []const Row, id: []const u8) ?Row {
 fn kindTitle(kind: local.Kind) []const u8 {
     return switch (kind) {
         .mod => "模组",
-        .resourcepack => "材质包",
-        .shader => "光影包",
+        .resourcepack => "资源包",
+        .shader => "光影",
+    };
+}
+
+fn modsErrorText(err: anyerror) []const u8 {
+    return switch (err) {
+        error.ContentControlsLocked => "当前状态不允许修改内容，请稍后重试。",
+        error.IntentPending => "上一项操作仍在处理中，请稍候。",
+        error.HomepageOpenFailed => "无法打开外部链接。",
+        error.NoSelectedInstance => "尚未选择实例。",
+        else => error_text.common(err) orelse error_text.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
 const frameFmt = components.fmt;
@@ -257,8 +268,8 @@ pub fn draw(ui: *Ui, snapshot: Snapshot) void {
     drawFooter(ui, snapshot);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取失败", frameFmt("无法读取内容列表：{s}", .{@errorName(err)}));
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", frameFmt("操作未能完成：{s}", .{@errorName(err)}));
+    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取失败", modsErrorText(err));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", modsErrorText(err));
     if (snapshot.recovery_required) components.text(@src(), "需要先恢复内容状态，修改操作暂不可用", theme.colors.warning);
     if (snapshot.truncated) components.text(@src(), "目录内容超过扫描上限，当前仅显示部分文件", theme.colors.warning);
     const rows = ui.derived.get(ui, snapshot) catch |err| {
@@ -499,7 +510,7 @@ pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
         defer actions.deinit();
         const homepage = if (entry.homepage) |url| if (legitimateHomepage(url)) url else null else null;
         if (!@import("resource_links.zig").draw(entry.name, homepage, null, "mods")) ui.failure = error.HomepageOpenFailed;
-        if (components.button(@src(), "关闭", .{ .primary = true, .gravity_x = 1, .min_width = 124, .tag = "mods-info-close" })) ui.info_open = false;
+        if (components.button(@src(), "关闭", .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "mods-info-close" })) ui.info_open = false;
     }
     {
         const heading = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .height(64), .max_size_content = .height(64), .padding = .all(0), .margin = .{ .h = if (compact) 16 else 40 }, .background = false });

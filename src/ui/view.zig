@@ -606,7 +606,7 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
     }
     if (document.selected_instance) |id| {
         if (instances.findById(document, id)) |instance| {
-            if (components.selectionCard(@src(), instance.id, instance.name, .{ .width = width, .description = game_selection_view.instanceDescription(instance), .tag = "sidebar-game-target" })) pending.* = game_action;
+            if (components.sidebarInstanceItem(@src(), instance.*, .{ .tag = "sidebar-game-target", .gap_after = 0 })) pending.* = game_action;
             return;
         }
     }
