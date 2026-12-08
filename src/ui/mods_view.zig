@@ -296,7 +296,7 @@ fn drawSearch(ui: *Ui) void {
     const height = if (compact) style.sizing.compact_icon_button else style.sizing.control_height;
     const inset_y = @max(0, (height - 2 - font.textHeight()) / 2);
     var input: dvui.TextEntryWidget = undefined;
-    input.init(@src(), .{ .text = .{ .buffer = &ui.search }, .placeholder = "搜索名称 / ID" }, theme.controlOptions(font.textHeight()).override(.{
+    input.init(@src(), .{ .text = .{ .buffer = &ui.search } }, theme.controlOptions(font.textHeight()).override(.{
         .tag = "mods-search",
         .label = .{ .text = "搜索名称、文件名或模组 ID" },
         .expand = .horizontal,
@@ -306,10 +306,12 @@ fn drawSearch(ui: *Ui) void {
         .margin = .{ .h = style.spacing.row_gap },
         .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
     }));
-    defer input.deinit();
     input.processEvents();
     theme.entryBackdrop(input.data());
     input.draw();
+    const placeholder = components.EntryPlaceholder.capture(&input, false);
+    input.deinit();
+    placeholder.draw(@src(), "搜索名称 / ID");
 }
 fn drawToolbar(ui: *Ui) void {
     const width = dvui.parentGet().data().contentRect().w;

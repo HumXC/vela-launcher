@@ -47,11 +47,13 @@ fn wizardTab(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8,
 
 fn wizardSearch(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8, buffer: []u8, enabled: bool) void {
     var input: dvui.TextEntryWidget = undefined;
-    input.init(src, .{ .text = .{ .buffer = buffer }, .placeholder = name }, components.entryOptions(name, .{ .tag = tag }).override(.{ .margin = .{ .h = if (dvui.windowRect().h < 480) theme.spacing.row_gap else theme.spacing.section_gap }, .tab_index = if (enabled) null else 0 }));
-    defer input.deinit();
+    input.init(src, .{ .text = .{ .buffer = buffer } }, components.entryOptions(name, .{ .tag = tag, .standalone = true }).override(.{ .margin = .{ .h = if (dvui.windowRect().h < 480) theme.spacing.row_gap else theme.spacing.section_gap }, .tab_index = if (enabled) null else 0 }));
     if (enabled) input.processEvents();
     theme.entryBackdrop(input.data());
     input.draw();
+    const placeholder = components.EntryPlaceholder.capture(&input, false);
+    input.deinit();
+    placeholder.draw(src, name);
 }
 
 fn wizardLoading(src: std.builtin.SourceLocation, tag: []const u8, name: []const u8, loading: bool) void {

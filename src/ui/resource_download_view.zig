@@ -79,17 +79,16 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             var input: dvui.TextEntryWidget = undefined;
             const font = theme.bodyFont();
             const geometry = theme.textEntryGeometry(font.textHeight(), 0);
-            input.init(@src(), .{ .text = .{ .buffer = &ui.query }, .placeholder = "搜索名称或关键词" }, theme.controlOptions(font.textHeight()).override(.{ .tag = "resource-query", .label = .{ .text = "搜索资源" }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .color_fill = .{ .color = theme.panelColor(theme.colors.surface) } }));
+            input.init(@src(), .{ .text = .{ .buffer = &ui.query } }, theme.controlOptions(font.textHeight()).override(.{ .tag = "resource-query", .label = .{ .text = "搜索资源" }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .color_fill = .{ .color = theme.panelColor(theme.colors.surface) } }));
             const was_empty = input.len == 0;
             if (was_empty) _ = input.textLayout.selectionGet(0);
             input.processEvents();
-            // DVUI lays the hint out as selectable text and can defer an empty
-            // click until the first glyph. Keep that click from moving typed text.
             if (was_empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
-            if (input.data().id == dvui.focusedWidgetId()) input.init_opts.placeholder = null;
             theme.entryBackdrop(input.data());
             input.draw();
+            const placeholder = components.EntryPlaceholder.capture(&input, true);
             input.deinit();
+            placeholder.draw(@src(), "搜索名称或关键词");
         }
         {
             const source = plain(@src(), .vertical, .{ .expand = if (narrow) .horizontal else .none, .min_size_content = .width(if (narrow) 0 else 324), .max_size_content = .width(if (narrow) 0 else 324) });

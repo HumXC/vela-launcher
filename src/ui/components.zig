@@ -28,6 +28,7 @@ pub const TabOptions = controls.TabOptions;
 pub const tabButton = controls.tabButton;
 pub const IconOptions = controls.IconOptions;
 pub const iconButton = controls.iconButton;
+pub const EntryPlaceholder = controls.EntryPlaceholder;
 pub const EntryOptions = controls.EntryOptions;
 pub const entryOptions = controls.entryOptions;
 pub const entry = controls.entry;

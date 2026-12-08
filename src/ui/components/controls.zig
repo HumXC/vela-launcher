@@ -407,6 +407,42 @@ pub fn iconButton(src: std.builtin.SourceLocation, name: []const u8, asset: []co
     return clicked;
 }
 
+/// Captures an empty TextEntryWidget's inner rect so placeholder text can be
+/// drawn with a transparent background (avoiding DVUI's double-composited fill).
+pub const EntryPlaceholder = struct {
+    id_extra: usize,
+    rect: dvui.Rect,
+    font: dvui.Font,
+    show: bool,
+
+    pub fn capture(input: *dvui.TextEntryWidget, hide_when_focused: bool) EntryPlaceholder {
+        const data = input.data();
+        const text_rect = data.parent.data().contentRectScale().rectFromPhysical(input.textLayout.data().contentRectScale().r);
+        const focused = data.id == dvui.focusedWidgetId();
+        return .{
+            .id_extra = @as(usize, @truncate(@backingInt(data.id))),
+            .rect = text_rect,
+            .font = input.textLayout.data().options.fontGet(),
+            .show = input.len == 0 and (!hide_when_focused or !focused),
+        };
+    }
+
+    pub fn draw(self: EntryPlaceholder, src: std.builtin.SourceLocation, placeholder: []const u8) void {
+        if (!self.show or placeholder.len == 0) return;
+        dvui.labelNoFmt(src, placeholder, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, .{
+            .id_extra = self.id_extra,
+            .rect = self.rect,
+            .font = self.font,
+            .color_text = .{ .color = theme.colors.muted },
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .role = .none,
+            .tab_index = 0,
+        });
+    }
+};
+
 pub const EntryOptions = struct {
     kind: enum { full, number } = .full,
     tag: ?[]const u8 = null,

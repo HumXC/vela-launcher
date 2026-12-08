@@ -174,15 +174,16 @@ fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []cons
     var input: dvui.TextEntryWidget = undefined;
     const font = theme.bodyFont();
     const geometry = theme.textEntryGeometry(font.textHeight(), 0);
-    input.init(src, .{ .text = .{ .buffer = buffer }, .placeholder = placeholder }, theme.controlOptions(font.textHeight()).override(.{ .label = .{ .text = label }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0) }));
+    input.init(src, .{ .text = .{ .buffer = buffer } }, theme.controlOptions(font.textHeight()).override(.{ .label = .{ .text = label }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .color_fill = if (standalone) .{ .color = theme.panelColor(theme.colors.surface) } else null }));
     const empty = input.len == 0;
     if (empty) _ = input.textLayout.selectionGet(0);
     input.processEvents();
     if (empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
-    if (input.data().id == dvui.focusedWidgetId()) input.init_opts.placeholder = null;
     if (standalone) theme.entryBackdrop(input.data());
     input.draw();
+    const hint = components.EntryPlaceholder.capture(&input, true);
     input.deinit();
+    hint.draw(src, placeholder);
 }
 pub fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");
