@@ -19,7 +19,7 @@ const failureMessage = inst_state.failureMessage;
 const catalogueMatches = inst_state.catalogueMatches;
 const validateName = inst_state.validateName;
 const taskFailureOwned = inst_state.taskFailureOwned;
-const drawFormFailure = options_view.drawFormFailure;
+const alertFormFailure = options_view.alertFormFailure;
 const settingsGap = options_view.settingsGap;
 const settingsLabelGap = options_view.settingsLabelGap;
 
@@ -240,7 +240,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
     drawWizardFooter(ui, doc, footer_locked);
     if (!taskFailureOwned(ui) and ui.failure != null) {
         const validation = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 1, .padding = R.all(0), .margin = R.all(0), .background = false });
-        drawFormFailure(ui, "instance-wizard-validation");
+        alertFormFailure(ui);
         validation.deinit();
     }
     switch (ui.wizard.step) {
@@ -335,16 +335,10 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 else => "请输入有效的实例名称，不能包含路径分隔符或保留名称。",
             }, theme.colors.danger);
             const summary_inset_y = if (dvui.windowRect().h < 480 or scroll.data().contentRect().w < 360) theme.spacing.panel_compact_padding else theme.spacing.panel_padding;
-            const summary = theme.panel(@src(), .{}, .{
+            const summary = components.bentoPanel(@src(), .{
                 .tag = "instance-wizard-summary-card",
-                .expand = .horizontal,
-                .max_size_content = .width(0),
                 .padding = .{ .x = theme.spacing.panel_padding, .w = theme.spacing.panel_padding, .y = summary_inset_y, .h = summary_inset_y },
                 .margin = R.all(0),
-                .border = R.all(1),
-                .corners = .all(theme.panelRadius()),
-                .background = true,
-                .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
             });
             defer summary.deinit();
             wizardSummary(@src(), "instance-wizard-summary-minecraft", fmt("Minecraft: {s}", .{ui.draft.base orelse ""}));

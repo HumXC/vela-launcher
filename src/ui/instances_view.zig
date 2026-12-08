@@ -61,19 +61,12 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
     if (ui.mode != .create) {
         const header = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = theme.spacing.page_title_gap }, .background = false });
         defer header.deinit();
-        const heading = dvui.textLayout(@src(), .{}, .{ .tag = "instance-settings-title", .role = .label, .tab_index = 0, .font = theme.titleFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
-        heading.addText(if (ui.draft.installed) state.text(&ui.draft.original_name) else if (selected) |instance| instance.name else "实例", .{});
-        heading.deinit();
+        components.textBlock(@src(), if (ui.draft.installed) state.text(&ui.draft.original_name) else if (selected) |instance| instance.name else "实例", .{ .tag = "instance-settings-title", .role = .label, .tab_index = 0, .font = theme.titleFont() });
     }
     // Reserve the fixed footer before the settings body consumes the remaining height.
     if (state.settingsMode(ui.mode)) {
         options_view.drawSettingsFooter(ui, ui.mode != .delete_confirm and !busy and !ui.submitted and !ui.navigation.isActive() and ui.pending == null);
-        // Validation belongs beside Save and must remain visible even when the form is scrolled.
-        if (ui.mode == .options and !state.taskFailureOwned(ui) and ui.failure != null) {
-            const validation = dvui.box(@src(), .{}, .{ .tag = "instance-settings-validation-region", .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 1, .padding = R.all(0), .margin = R.all(0), .background = false });
-            options_view.drawFormFailure(ui, "instance-settings-validation");
-            validation.deinit();
-        }
+        if (ui.mode == .options) options_view.alertFormFailure(ui);
     }
     // This scroll area stays within the right pane.
     const reveal_settings_failure = ui.mode == .options and ui.settings_failure_scroll_pending and ui.failure != null;
@@ -95,8 +88,21 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
     defer column.deinit();
     if (ui.mode == .create) {
         wizard_view.drawAcquisition(ui, doc, manager, catalogue, enabled);
-    } else if (ui.mode != .none) options_view.drawEditor(ui, doc, manager, registered_java, enabled);
-    if (selected == null and ui.mode == .none) components.text(@src(), if (doc.instances.len == 0) "暂无实例" else "未选择实例", theme.colors.muted);
+    } else if (ui.mode != .none) options_view.drawEditor(ui, manager, registered_java, enabled);
+    if (selected == null and ui.mode == .none) {
+        if (doc.instances.len == 0) {
+            const card = components.bentoPanel(@src(), .{ .tag = "instances-empty-card", .margin = R.all(0) });
+            defer card.deinit();
+            components.text(@src(), "还没有创建任何游戏实例，可以新建原版/加载器实例或导入整合包。", theme.colors.muted);
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
+            const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
+            defer actions.deinit();
+            if (components.button(@src(), "新建实例", .{ .primary = true, .enabled = !busy, .tag = "instances-empty-create" })) ui.queue(.create, null);
+            if (components.button(@src(), "获取整合包", .{ .enabled = !busy, .tag = "instances-empty-packs" })) ui.queue(.packs, null);
+        } else {
+            components.emptyState(@src(), "从左侧选择一个实例");
+        }
+    }
 }
 
 test {

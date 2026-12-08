@@ -249,24 +249,21 @@ fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
     components.hint(@src(), fmt("第 {d} 页 · 共 {d} 个整合包", .{ ui.offset / 40 + 1, ui.total }));
     if (state.busy) components.hint(@src(), "正在搜索整合包…");
     if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.searched) "没有找到整合包，试试其他关键词或筛选条件。" else "搜索整合包，或从本地文件导入。");
+    const narrow = dvui.parentGet().data().contentRect().w < 540;
     for (ui.catalog, 0..) |project, i| {
-        const card = components.bentoPanel(@src(), .{ .id_extra = i, .expand = .horizontal, .max_size_content = .width(0), .padding = .all(16), .margin = .{ .h = 16 } });
-        defer card.deinit();
-        const row = plain(@src(), .horizontal, .{ .tag = fmt("pack-project-row-{d}", .{i}) });
-        defer row.deinit();
-        {
-            const action = plain(@src(), .vertical, .{ .expand = .none, .gravity_x = 1, .gravity_y = 0.5, .min_size_content = .width(120), .max_size_content = .width(120), .margin = .{ .x = 16 } });
-            defer action.deinit();
-            if (components.button(@src(), "查看详情", .{ .enabled = ready, .min_width = 120, .placement = .footer, .tag = fmt("pack-project-{d}", .{i}) })) ui.queue(.{ .project = i });
-        }
-        // Only visible rows request work; disabled frames only reuse presentation pixels.
-        const visible = !card.data().borderRectScale().r.intersect(dvui.clipGet()).empty();
-        const bitmap = projectBitmap(ui, project.icon_url, ready and visible);
-        icons.draw(@src(), bitmap, 64, null);
-        const info = plain(@src(), .vertical, .{ .margin = .{ .x = 16 } });
-        defer info.deinit();
-        components.fieldLabel(@src(), project.name);
-        components.text(@src(), project.summary, theme.colors.foreground);
+        if (components.catalogCard(@src(), .{
+            .id_extra = i,
+            .row_tag = fmt("pack-project-row-{d}", .{i}),
+            .action_tag = fmt("pack-project-{d}", .{i}),
+            .title = project.name,
+            .summary = project.summary,
+            .enabled = ready,
+            .narrow = narrow,
+            .icon_cache = if (ui.icon_cache) |*cache| cache else null,
+            .icon_url = project.icon_url,
+            .fetch_icon = ready,
+            .icon_size = 56,
+        })) ui.queue(.{ .project = i });
     }
 }
 fn projectBitmap(ui: *Ui, url: ?[]const u8, request: bool) ?*const icons.Bitmap {

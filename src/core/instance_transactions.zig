@@ -341,21 +341,25 @@ pub fn rename(a: A, io: std.Io, root: []const u8, instance: config.Instance, new
     try collision(io, handles.versions, new_name);
     try requireUnreferencedInstance(ar, io, handles.versions, instance, options);
 
+    const old_json = try std.fmt.allocPrint(ar, "{s}.json", .{instance.name});
+    const new_json = try std.fmt.allocPrint(ar, "{s}.json", .{new_name});
+    const old_jar = try std.fmt.allocPrint(ar, "{s}.jar", .{instance.name});
+    const new_jar = try std.fmt.allocPrint(ar, "{s}.jar", .{new_name});
+
+    var has_jar = false;
+    var next_document: []const u8 = "";
+    var next_receipt: ?[]const u8 = null;
+    var receipt_name: ?[]const u8 = null;
     {
         const source = try tree.child(io, handles.versions, instance.name, false);
         defer source.close(io);
         const identity = try inspect(ar, io, root, handles, instance, options);
         if (identity.ambiguous_flattened) return error.MissingInstallReceipt;
-
-        const old_json = try std.fmt.allocPrint(ar, "{s}.json", .{instance.name});
-        const new_json = try std.fmt.allocPrint(ar, "{s}.json", .{new_name});
-        const old_jar = try std.fmt.allocPrint(ar, "{s}.jar", .{instance.name});
-        const new_jar = try std.fmt.allocPrint(ar, "{s}.jar", .{new_name});
         try collision(io, source, new_json);
         try collision(io, source, new_jar);
 
         const original = try readMetadata(ar, io, source, old_json);
-        const has_jar = blk: {
+        has_jar = blk: {
             const stat = source.statFile(io, old_jar, .{ .follow_symlinks = false }) catch |err| switch (err) {
                 error.FileNotFound => break :blk false,
                 else => return err,
@@ -365,9 +369,9 @@ pub fn rename(a: A, io: std.Io, root: []const u8, instance: config.Instance, new
         };
         if (!has_jar and identity.receipt != null) return error.MissingClientJar;
 
-        var next_document: []const u8 = original;
-        var next_receipt: ?[]const u8 = null;
+        next_document = original;
         if (identity.receipt) |rec| {
+            receipt_name = rec.name;
             var document = try std.json.parseFromSlice(std.json.Value, ar, original, .{ .allocate = .alloc_always });
             defer document.deinit();
             try document.value.object.put(document.arena.allocator(), "id", .{ .string = result.instance.name });
@@ -384,17 +388,22 @@ pub fn rename(a: A, io: std.Io, root: []const u8, instance: config.Instance, new
             try parsed.value.object.put(pa, "metadata_sha256", .{ .string = hex });
             next_receipt = try std.json.Stringify.valueAlloc(ar, parsed.value, .{});
         }
-
-        try atomic_store.writeAtomic(io, source, new_json, next_document, .{ .mode = .replace, .private = false });
-        try source.deleteFile(io, old_json);
-        if (has_jar) try source.rename(old_jar, source, new_jar, io);
-        if (next_receipt) |bytes| {
-            try atomic_store.writeAtomic(io, source, identity.receipt.?.name, bytes, .{ .mode = .replace, .private = false });
-        }
-        try atomic_store.syncDir(io, source);
     }
 
+    // Rename the directory first so a locked/busy directory leaves internal files untouched.
     try handles.versions.rename(instance.name, handles.versions, new_name, io);
+    errdefer handles.versions.rename(new_name, handles.versions, instance.name, io) catch {};
+    {
+        const dest = try tree.child(io, handles.versions, new_name, false);
+        defer dest.close(io);
+        try atomic_store.writeAtomic(io, dest, new_json, next_document, .{ .mode = .replace, .private = false });
+        if (has_jar) try dest.rename(old_jar, dest, new_jar, io);
+        if (next_receipt) |bytes| {
+            try atomic_store.writeAtomic(io, dest, receipt_name.?, bytes, .{ .mode = .replace, .private = false });
+        }
+        try dest.deleteFile(io, old_json);
+        try atomic_store.syncDir(io, dest);
+    }
     try atomic_store.syncDir(io, handles.versions);
     try lease.recheck(lease.context, instance.id);
     try recheckNamespace(token, options);

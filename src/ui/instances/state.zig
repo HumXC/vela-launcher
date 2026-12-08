@@ -206,6 +206,7 @@ pub const Ui = struct {
     exit_requested: bool = false,
     manage_requested: bool = false,
     failure: ?anyerror = null,
+    alerted_failure: ?anyerror = null,
     task: task_view.State = .{},
     task_can_cancel: bool = false,
     task_can_retry: bool = false,
@@ -322,6 +323,7 @@ fn saveInstalled(ui: *Ui, store: *config.Store, manager: anytype) !void {
     if (!manager_module.sameInstance(original, try find(store.snapshot(), original.id))) return error.InstanceChanged;
     const updated = try ui.draft.value(.options, store.snapshot());
     if (!std.mem.eql(u8, original.name, updated.name)) {
+        if (std.ascii.eqlIgnoreCase(original.name, updated.name)) return error.SameInstanceName;
         try manager.startRenameWithOptions(original, updated);
         ui.submitted = true;
         return;

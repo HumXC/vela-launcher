@@ -1,6 +1,5 @@
 const std = @import("std");
 const dvui = @import("dvui");
-const config = @import("../../core/config.zig");
 const theme = @import("../theme.zig");
 const components = @import("../components.zig");
 const manager_module = @import("../../application/instances_manager.zig");
@@ -134,17 +133,14 @@ pub fn drawSettingsFooter(ui: *Ui, enabled: bool) void {
     if (wizardFooterButton(@src(), save_label, "instance-settings-save", if (retry) ui.pending == null else enabled, true, width)) ui.queue(if (retry) .retry_publication else .submit, null);
 }
 
-pub fn drawFormFailure(ui: *const Ui, tag: []const u8) void {
-    if (taskFailureOwned(ui)) return;
-    const err = ui.failure orelse return;
-    if (err == error.Canceled) return;
-    const layout = dvui.textLayout(@src(), .{}, .{ .tag = tag, .role = .label, .tab_index = 0, .font = theme.bodyFont(), .expand = .horizontal, .max_size_content = .width(0), .color_text = .{ .color = theme.colors.danger }, .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
-    layout.addText(failureMessage(err), .{});
-    layout.deinit();
+pub fn alertFormFailure(ui: *Ui) void {
+    const active: ?anyerror = if (!taskFailureOwned(ui)) (if (ui.failure) |err| (if (err == error.Canceled) null else err) else null) else null;
+    if (components.shouldAlert(active, &ui.alerted_failure)) |err| {
+        components.alert(@src(), "操作失败", failureMessage(err));
+    }
 }
 
-pub fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *manager_module.Manager, registered_java: []const java_module.Runtime, enabled: bool) void {
-    _ = doc;
+pub fn drawEditor(ui: *Ui, manager: *manager_module.Manager, registered_java: []const java_module.Runtime, enabled: bool) void {
     const locked = !enabled or ui.submitted or ui.navigation.isActive() or ui.pending != null or manager.isBusy() or manager.snapshot().phase == .awaiting_publication;
     if (settingsMode(ui.mode)) {
         const editable = !locked and ui.mode != .delete_confirm;

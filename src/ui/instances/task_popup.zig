@@ -119,7 +119,7 @@ fn drawDeleteConfirmation(ui: *Ui, enabled: bool) void {
     defer information.deinit();
     deleteModalText(@src(), "instance-delete-confirm-warning", fmt("实例「{s}」目录内的存档、Mod 和配置将永久删除，无法恢复。", .{text(&ui.draft.original_name)}), false);
     deleteModalText(@src(), "instance-delete-confirm-servers", "绑定服务器将保留，仅解除与此实例的绑定。共享 Minecraft 资源、其他实例和外部服务器文件不受影响。", false);
-    if (ui.failure) |err| deleteModalText(@src(), "instance-delete-confirm-failure", fmt("操作失败：{s}", .{failureMessage(err)}), false);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "删除失败", failureMessage(err));
 }
 
 /// Synchronize globally before drawModal; presentation owns all retained text.

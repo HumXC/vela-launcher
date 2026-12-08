@@ -45,10 +45,13 @@ fn footer() *dvui.BoxWidget {
     const panel = plain(@src(), .vertical, .{ .gravity_y = 1, .padding = .{ .y = 16 } });
     return panel;
 }
-fn installedLabel(snapshot: content.Snapshot, entries: []const local.Entry, provider: providers.Provider, project: []const u8) void {
-    const file = state.installed(snapshot, provider, project) orelse return;
+fn installedBadge(snapshot: content.Snapshot, entries: []const local.Entry, provider: providers.Provider, project: []const u8) ?[]const u8 {
+    const file = state.installed(snapshot, provider, project) orelse return null;
     const version = state.installedVersion(snapshot, file, entries);
-    components.text(@src(), fmt("已安装{s}{s}", .{ if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else " · 已禁用" }), theme.colors.accent);
+    return fmt("已安装{s}{s}", .{ if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else " · 已禁用" });
+}
+fn installedLabel(snapshot: content.Snapshot, entries: []const local.Entry, provider: providers.Provider, project: []const u8) void {
+    if (installedBadge(snapshot, entries, provider, project)) |badge| components.text(@src(), badge, theme.colors.accent);
 }
 pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, entries: []const local.Entry) void {
     const root = plain(@src(), .vertical, .{ .expand = .both, .tag = "resource-download-page" });
@@ -118,24 +121,19 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
     errorHint(ui);
     if (ui.catalog.len == 0 and ui.job == .idle and ui.failure == null) components.emptyState(@src(), if (ui.searched) "没有找到兼容的资源，请尝试其他关键词" else "输入关键词，查找适用于当前实例的资源");
     for (ui.catalog, 0..) |project, i| {
-        const row = components.bentoPanel(@src(), .{ .id_extra = i, .expand = .horizontal, .max_size_content = .width(0), .padding = .all(if (narrow) 15 else 23), .margin = .{ .h = 12 } });
-        defer row.deinit();
-        const track = plain(@src(), .horizontal, .{});
-        defer track.deinit();
-        projectIcon(ui, project, if (narrow) 48 else 64);
-        if (!narrow) {
-            const action = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .none, .gravity_x = 1, .gravity_y = 0.5, .padding = .all(0), .margin = .{ .x = theme.spacing.action_gap }, .background = false });
-            defer action.deinit();
-            if (components.button(@src(), "查看详情", .{ .enabled = ready, .placement = .footer, .tag = fmt("resource-project-{s}", .{project.id}) })) ui.queue(.{ .project = project });
-        }
-        {
-            const details = plain(@src(), .vertical, .{});
-            defer details.deinit();
-            dvui.labelNoFmt(@src(), components.ellipsize(project.name, theme.headingFont(), details.data().contentRect().w), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .font = theme.headingFont(), .padding = .all(0), .margin = .{ .h = 8 }, .color_text = .{ .color = theme.colors.foreground } });
-            components.hint(@src(), project.summary);
-            installedLabel(snapshot, entries, project.provider, project.id);
-        }
-        if (narrow and components.button(@src(), "查看详情", .{ .enabled = ready, .tag = fmt("resource-project-{s}", .{project.id}) })) ui.queue(.{ .project = project });
+        if (components.catalogCard(@src(), .{
+            .id_extra = i,
+            .action_tag = fmt("resource-project-{s}", .{project.id}),
+            .title = project.name,
+            .summary = project.summary,
+            .badge = installedBadge(snapshot, entries, project.provider, project.id),
+            .enabled = ready,
+            .narrow = narrow,
+            .icon_cache = if (ui.icons) |*cache| cache else null,
+            .icon_url = project.icon_url,
+            .fetch_icon = true,
+            .icon_size = 56,
+        })) ui.queue(.{ .project = project });
     }
 }
 fn fixedText(src: std.builtin.SourceLocation, value: []const u8, font: dvui.Font, rect: dvui.Rect, color: dvui.Color) void {

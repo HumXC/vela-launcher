@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const theme = @import("../theme.zig");
 const style = @import("../style.zig");
 const controls = @import("controls.zig");
+const resource_icons = @import("../resource_icons.zig");
 const R = dvui.Rect;
 
 const buttonState = controls.buttonState;
@@ -12,6 +13,8 @@ const controlText = controls.controlText;
 const tooltip = controls.tooltip;
 const bentoPanel = controls.bentoPanel;
 const fixedIcon = controls.fixedIcon;
+const button = controls.button;
+const textBlock = controls.textBlock;
 
 pub const Signal = enum { unknown, good, fair, poor, offline };
 
@@ -486,4 +489,181 @@ pub fn managementCard(src: std.builtin.SourceLocation, name: []const u8, asset: 
         controlText(@src(), name, card.style().override(.{ .font = theme.headingFont(), .padding = R.all(0), .margin = R.all(0) }));
     }
     return card.clicked();
+}
+
+/// Wrap text into at most `max_lines` lines for `width`, appending an ellipsis if truncated.
+pub fn clampLines(value: []const u8, font: dvui.Font, width: f32, max_lines: usize) []const u8 {
+    if (max_lines == 0 or value.len == 0) return "";
+    if (width <= 0) return value;
+    if (max_lines == 1) return ellipsize(value, font, width);
+    const arena = dvui.currentWindow().arena();
+    var out: std.ArrayList(u8) = .empty;
+    var rest = std.mem.trim(u8, value, " \t\r\n");
+    var line_idx: usize = 0;
+    while (rest.len > 0 and line_idx < max_lines) : (line_idx += 1) {
+        if (line_idx > 0) out.append(arena, '\n') catch return value;
+        if (line_idx + 1 == max_lines) {
+            out.appendSlice(arena, ellipsize(rest, font, width)) catch return value;
+            break;
+        }
+        const newline = std.mem.indexOfScalar(u8, rest, '\n');
+        const segment = std.mem.trimEnd(u8, if (newline) |nl| rest[0..nl] else rest, "\r");
+        if (font.textSize(segment).w <= width) {
+            out.appendSlice(arena, segment) catch return value;
+            rest = if (newline) |nl| std.mem.trimStart(u8, rest[nl + 1 ..], " \t\r\n") else "";
+            continue;
+        }
+        var end: usize = 0;
+        _ = font.textSizeEx(segment, .{ .max_width = width, .end_idx = &end });
+        if (end == 0) {
+            out.appendSlice(arena, ellipsize(rest, font, width)) catch return value;
+            break;
+        }
+        var split = end;
+        if (end < segment.len) {
+            if (std.mem.lastIndexOfScalar(u8, segment[0..end], ' ')) |space| {
+                if (space > 0) split = space;
+            }
+        }
+        out.appendSlice(arena, std.mem.trimEnd(u8, segment[0..split], " \t")) catch return value;
+        rest = std.mem.trimStart(u8, rest[split..], " \t\r");
+        if (rest.len > 0 and rest[0] == '\n') rest = std.mem.trimStart(u8, rest[1..], " \t\r\n");
+    }
+    return out.items;
+}
+
+pub const CatalogCardOptions = struct {
+    id_extra: usize = 0,
+    row_tag: ?[]const u8 = null,
+    action_tag: ?[]const u8 = null,
+    title: []const u8,
+    summary: []const u8,
+    badge: ?[]const u8 = null,
+    action_label: []const u8 = "查看详情",
+    enabled: bool = true,
+    narrow: bool = false,
+    icon_cache: ?*resource_icons.Manager = null,
+    icon_url: ?[]const u8 = null,
+    fetch_icon: bool = true,
+    icon_size: f32 = 56,
+    max_summary_lines: usize = 2,
+};
+
+/// Unified list card for modpack and resource catalogs with clear hierarchy and 2-line summary clamping.
+pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions) bool {
+    const card = bentoPanel(src, .{
+        .id_extra = options.id_extra,
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .padding = R.all(if (options.narrow) 14 else 16),
+        .margin = .{ .h = 12 },
+    });
+    defer card.deinit();
+
+    var clicked = false;
+    const icon_side = if (options.narrow) @min(options.icon_size, 48) else options.icon_size;
+    const visible = !card.data().borderRectScale().r.intersect(dvui.clipGet()).empty();
+    const bitmap: ?*const resource_icons.Bitmap = if (options.icon_cache) |cache| blk: {
+        if (options.fetch_icon and visible) {
+            const bmp = cache.get(options.icon_url);
+            if (cache.busy()) dvui.refresh(null, @src(), null);
+            break :blk bmp;
+        }
+        const url = options.icon_url orelse break :blk null;
+        for (cache.entries.items) |entry| if (std.mem.eql(u8, entry.url, url)) break :blk entry.bitmap;
+        break :blk null;
+    } else null;
+
+    {
+        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .tag = options.row_tag,
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer row.deinit();
+
+        if (!options.narrow) {
+            const action_box = dvui.box(@src(), .{}, .{
+                .expand = .none,
+                .gravity_x = 1,
+                .gravity_y = 0.5,
+                .min_size_content = .width(116),
+                .max_size_content = .width(116),
+                .padding = R.all(0),
+                .margin = .{ .x = 16 },
+                .background = false,
+            });
+            defer action_box.deinit();
+            if (button(@src(), options.action_label, .{
+                .enabled = options.enabled,
+                .min_width = 116,
+                .placement = .footer,
+                .tag = options.action_tag,
+            })) clicked = true;
+        }
+
+        {
+            const icon_box = dvui.box(@src(), .{}, .{
+                .min_size_content = dvui.Size.all(icon_side),
+                .max_size_content = .size(dvui.Size.all(icon_side)),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer icon_box.deinit();
+            resource_icons.draw(@src(), bitmap, icon_side, null);
+        }
+
+        const info = dvui.box(@src(), .{}, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = .{ .x = 16 },
+            .background = false,
+        });
+        defer info.deinit();
+
+        const info_width = info.data().contentRect().w;
+        const heading_font = theme.headingFont();
+        const summary_font = theme.captionFont();
+        dvui.labelNoFmt(@src(), ellipsize(options.title, heading_font, info_width), .{}, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .font = heading_font,
+            .color_text = .{ .color = theme.colors.foreground },
+            .background = false,
+            .padding = R.all(0),
+            .margin = .{ .h = 4 },
+        });
+        if (options.summary.len > 0) {
+            textBlock(@src(), clampLines(options.summary, summary_font, info_width, options.max_summary_lines), .{
+                .font = summary_font,
+                .color_text = .{ .color = theme.colors.muted },
+                .margin = .{ .h = if (options.badge != null) @as(f32, 4) else 0 },
+            });
+        }
+        if (options.badge) |badge| {
+            textBlock(@src(), badge, .{
+                .font = summary_font,
+                .color_text = .{ .color = theme.colors.accent },
+            });
+        }
+    }
+
+    if (options.narrow) {
+        _ = dvui.spacer(@src(), .{ .min_size_content = .height(10) });
+        if (button(@src(), options.action_label, .{
+            .enabled = options.enabled,
+            .expand = true,
+            .placement = .footer,
+            .tag = options.action_tag,
+        })) clicked = true;
+    }
+
+    return clicked;
 }
