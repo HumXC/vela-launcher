@@ -38,16 +38,15 @@ pub const tooltip_gap_px = style.feedback.tooltip_gap;
 /// The hover rect stays exact; only placement includes the physical-pixel gap.
 /// Call every frame the control exists, including while it is disabled.
 pub fn tooltip(src: std.builtin.SourceLocation, control_id: dvui.Id, active_rect: dvui.Rect.Physical, value: []const u8) void {
+    const text_value = std.mem.trim(u8, value, " \t\r\n");
+    if (text_value.len == 0) return;
+
     const screen = dvui.windowRect();
-    const gap = tooltip_gap_px / dvui.windowNaturalScale();
-    const trigger = active_rect.toNatural();
-    const placement_rect: dvui.Rect.Natural = .{ .x = trigger.x - gap, .y = trigger.y - gap, .w = trigger.w + 2 * gap, .h = trigger.h + 2 * gap };
-    const side_width = @max(placement_rect.x - screen.x, screen.x + screen.w - placement_rect.x - placement_rect.w);
-    const horizontal = side_width >= @min(@as(f32, 160), screen.w / 2);
-    const available_width = if (horizontal) side_width else screen.w;
-    const content_width = @max(1, @min(@as(f32, 360), available_width - 2 * (theme.spacing.tooltip_padding + theme.sizing.control_border)));
-    const available_height = if (horizontal) screen.h else @max(placement_rect.y - screen.y, screen.y + screen.h - placement_rect.y - placement_rect.h);
-    const content_height = @max(1, available_height - 2 * (theme.spacing.tooltip_padding + theme.sizing.control_border));
+    const screen_margin: f32 = 8;
+    const pad_x: f32 = 10;
+    const pad_y: f32 = theme.spacing.tooltip_padding;
+    const content_width = @max(1, @min(@as(f32, 360), screen.w - 2 * (screen_margin + pad_x + theme.sizing.control_border)));
+    const content_height = @max(1, screen.h - 2 * (screen_margin + pad_y + theme.sizing.control_border));
     var floating: dvui.FloatingTooltipWidget = undefined;
     floating.init(src, .{
         .active_rect = active_rect,
@@ -57,24 +56,37 @@ pub fn tooltip(src: std.builtin.SourceLocation, control_id: dvui.Id, active_rect
     }, .{
         .id_extra = @as(usize, @truncate(@backingInt(control_id))),
         .role = .tooltip,
-        .label = .{ .text = value },
+        .label = .{ .text = text_value },
         .tab_index = 0,
-        .padding = R.all(theme.spacing.tooltip_padding),
+        .padding = .{ .x = pad_x, .w = pad_x, .y = pad_y, .h = pad_y },
         .margin = R.all(0),
+        .corners = .all(theme.controlRadius()),
+        .color_border = .{ .color = theme.colors.control_outline },
         .max_size_content = .size(.{ .w = content_width, .h = content_height }),
     });
     var hovered = false;
+    var mouse_pos: ?dvui.Point.Natural = null;
+    const window_scale = dvui.windowRectScale();
     for (dvui.events()) |*event| {
         if (dvui.eventMatch(event, .{ .id = floating.data().id, .r = active_rect }) and
-            event.evt == .mouse and event.evt.mouse.action == .position) hovered = true;
+            event.evt == .mouse and event.evt.mouse.action == .position)
+        {
+            hovered = true;
+            mouse_pos = .cast(window_scale.pointFromPhysical(event.evt.mouse.p));
+        }
     }
     const started = dvui.dataGetPtrDefault(null, floating.data().id, "_vela_hover_started", ?i128, null);
+    const saved_pos = dvui.dataGetPtrDefault(null, floating.data().id, "_vela_tip_pos", ?dvui.Point.Natural, null);
     const now = dvui.currentWindow().frame_time_ns;
     if (!hovered) {
         started.* = null;
-    } else if (started.* == null) {
-        started.* = now;
-        dvui.timer(floating.data().id, tooltip_hover_delay_us);
+        saved_pos.* = null;
+    } else {
+        if (mouse_pos) |pos| saved_pos.* = pos;
+        if (started.* == null) {
+            started.* = now;
+            dvui.timer(floating.data().id, tooltip_hover_delay_us);
+        }
     }
     const ready = if (started.*) |start| now - start >= @as(i128, tooltip_hover_delay_us) * std.time.ns_per_us else false;
     // DVUI keeps only timers accessed this frame in its idle wakeup schedule.
@@ -83,19 +95,34 @@ pub fn tooltip(src: std.builtin.SourceLocation, control_id: dvui.Id, active_rect
     const previous_alpha = dvui.alpha(if (ready) 1 else 0);
     defer dvui.alphaSet(previous_alpha);
     defer floating.deinit();
-    const start = dvui.Rect.Natural.fromPoint(placement_rect.topLeft()).toSize(.cast(floating.data().rect.size()));
-    floating.data().rect = .cast(dvui.placeOnScreen(screen, placement_rect, if (horizontal) .horizontal else .vertical, start));
+
+    const tip_size: dvui.Size.Natural = .cast(floating.data().rect.size());
+    const anchor = saved_pos.* orelse active_rect.toNatural().bottomLeft();
+    const cursor_offset_x: f32 = 12;
+    const cursor_offset_y: f32 = 18;
+    const flip_gap: f32 = 10;
+    var x = anchor.x + cursor_offset_x;
+    if (x + tip_size.w > screen.x + screen.w - screen_margin) x = anchor.x - tip_size.w - flip_gap;
+    var y = anchor.y + cursor_offset_y;
+    if (y + tip_size.h > screen.y + screen.h - screen_margin) y = anchor.y - tip_size.h - flip_gap;
+    const max_x = @max(screen.x + screen_margin, screen.x + screen.w - screen_margin - tip_size.w);
+    const max_y = @max(screen.y + screen_margin, screen.y + screen.h - screen_margin - tip_size.h);
+    x = std.math.clamp(x, screen.x + screen_margin, max_x);
+    y = std.math.clamp(y, screen.y + screen_margin, max_y);
+    floating.data().rect = .cast(dvui.Rect.Natural{ .x = x, .y = y, .w = tip_size.w, .h = tip_size.h });
+
     if (floating.shown()) {
         const label = dvui.textLayout(@src(), .{ .break_lines = true, .process_events_in_deinit = false }, .{
+            .font = theme.captionFont(),
             .max_size_content = .size(.{ .w = content_width, .h = content_height }),
             .background = false,
             .padding = R.all(0),
             .margin = R.all(0),
             .tab_index = 0,
         });
-        label.addText(value, .{});
+        label.addText(text_value, .{});
         label.deinit();
-        if (floating.data().accesskit_node()) |node| dvui.AccessKit.nodeSetLabel(node, dvui.currentWindow().arena().dupeSentinel(u8, value, 0) catch "");
+        if (floating.data().accesskit_node()) |node| dvui.AccessKit.nodeSetLabel(node, dvui.currentWindow().arena().dupeSentinel(u8, text_value, 0) catch "");
     }
 }
 

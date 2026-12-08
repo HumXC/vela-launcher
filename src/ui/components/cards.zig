@@ -187,7 +187,17 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
     }
     theme.drawCardOutline(control.data(), options.selected or (options.enabled and control.focused()));
     if ((options.bounded_text and options.auto_tooltip) or options.tooltip != null) {
-        const full_text = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s}\n{s}\n{s}", .{ name, options.tooltip orelse options.description, options.status orelse "" }) catch name;
+        const arena = dvui.currentWindow().arena();
+        const detail = std.mem.trim(u8, options.tooltip orelse options.description, " \t\r\n");
+        const status = if (options.status) |status_text| std.mem.trim(u8, status_text, " \t\r\n") else "";
+        const full_text = if (detail.len != 0 and status.len != 0)
+            std.fmt.allocPrint(arena, "{s}\n{s}\n{s}", .{ name, detail, status }) catch name
+        else if (detail.len != 0)
+            std.fmt.allocPrint(arena, "{s}\n{s}", .{ name, detail }) catch name
+        else if (status.len != 0)
+            std.fmt.allocPrint(arena, "{s}\n{s}", .{ name, status }) catch name
+        else
+            name;
         tooltip(src, control.data().id, control.data().borderRectScale().r, full_text);
     }
     return options.enabled and control.clicked();
