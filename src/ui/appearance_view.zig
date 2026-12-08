@@ -152,14 +152,24 @@ pub fn beginFrame(ui: *Ui, store: *config.Store) void {
             ui.failure = err;
         };
     }
-    ui.preview_image.request(ui.draft.image_path) catch |err| {
-        ui.failure = err;
-    };
+    const same_wallpaper = background.samePath(ui.draft.image_path, applied.image_path) and applied.image_path != null;
     ui.applied_image.request(applied.image_path) catch |err| {
         ui.failure = err;
     };
-    ui.preview_image.poll();
     ui.applied_image.poll();
+    if (same_wallpaper) {
+        if (ui.applied_image.image) |image| {
+            if (ui.preview_image.image != image or !ui.preview_image.ready()) ui.preview_image.adopt(image, applied.image_path.?) catch {};
+        } else if (ui.applied_image.failure) |err| {
+            ui.preview_image.request(ui.draft.image_path) catch {};
+            ui.preview_image.failure = err;
+        }
+    } else {
+        ui.preview_image.request(ui.draft.image_path) catch |err| {
+            ui.failure = err;
+        };
+        ui.preview_image.poll();
+    }
     // DVUI queues image uploads until Window.end. Preserve every drawn pixel buffer
     // through that boundary, even when save/cancel replaces a cache after drawing.
     ui.frame_images = .{ if (ui.preview_image.image) |image| image.retain() else null, if (ui.applied_image.image) |image| image.retain() else null };
@@ -479,7 +489,10 @@ fn execute(ui: *Ui, store: *config.Store, command: Command) !void {
             try ui.setPath(null);
             ui.draft.background_mode = .solid;
         },
-        .retry_image => ui.preview_image.retry(),
+        .retry_image => {
+            ui.preview_image.retry();
+            if (background.samePath(ui.draft.image_path, ui.baseline.image_path)) ui.applied_image.retry();
+        },
         .reload => {
             try store.recover();
             ui.edited();

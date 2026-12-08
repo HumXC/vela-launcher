@@ -22,6 +22,7 @@ pub const Image = struct {
     width: u32,
     height: u32,
     pixels: [4][]dvui.Color.PMA,
+    variant_sizes: [4][2]u32 = .{ .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 } },
     digest: [32]u8,
     extension: []const u8,
 
@@ -32,7 +33,7 @@ pub const Image = struct {
     pub fn release(self: *Image) void {
         self.refs -= 1;
         if (self.refs != 0) return;
-        for (self.pixels) |pixels| heap.free(pixels);
+        for (self.pixels) |pixels| if (pixels.len > 0) heap.free(pixels);
         heap.free(self.bytes);
         heap.free(self.path);
         heap.destroy(self);
@@ -44,7 +45,18 @@ pub const Image = struct {
             16 => 3,
             else => 0,
         };
-        return .{ .pixelsPMA = .{ .rgba = self.pixels[index], .width = self.width, .height = self.height } };
+        if (index != 0 and self.pixels[index].len == 0 and self.pixels[0].len > 0) {
+            if (buildBlurredVariant(self.pixels[0], self.width, self.height, blur_radius)) |variant| {
+                self.pixels[index] = variant.pixels;
+                self.variant_sizes[index] = .{ variant.width, variant.height };
+                dvui.textureInvalidateCache((dvui.ImageSource{ .pixelsPMA = .{ .rgba = variant.pixels, .width = variant.width, .height = variant.height } }).hash());
+            } else |_| {}
+        }
+        const active = if (self.pixels[index].len > 0) index else 0;
+        const size = self.variant_sizes[active];
+        const w = if (size[0] > 0) size[0] else self.width;
+        const h = if (size[1] > 0) size[1] else self.height;
+        return .{ .pixelsPMA = .{ .rgba = self.pixels[active], .width = w, .height = h } };
     }
 };
 
@@ -145,7 +157,7 @@ pub const Cache = struct {
                 if (job.result) |image| {
                     // A new allocation may reuse a recently freed pixel address.
                     // Invalidate that address once, on the UI thread, before drawing.
-                    for ([_]u8{ 0, 4, 8, 16 }) |radius| dvui.textureInvalidateCache(image.source(radius).hash());
+                    dvui.textureInvalidateCache(image.source(0).hash());
                     if (self.image) |old| old.release();
                     self.image = image;
                     self.resolved = self.generation;
@@ -268,37 +280,72 @@ fn decode(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool)) !*Image
     const longest = @max(w, h);
     const out_w = @max(1, w * @min(longest, max_side) / longest);
     const out_h = @max(1, h * @min(longest, max_side) / longest);
-    var variants: [4][]dvui.Color.PMA = undefined;
-    var allocated: usize = 0;
-    errdefer for (variants[0..allocated]) |pixels| heap.free(pixels);
-    variants[0] = try heap.alloc(dvui.Color.PMA, out_w * out_h);
-    allocated = 1;
-    for (0..out_h) |y| {
-        try checkCancelled(cancel);
-        for (0..out_w) |x| {
-            const at = ((y * h / out_h) * w + x * w / out_w) * 4;
-            const alpha: u16 = rgba[at + 3];
-            variants[0][y * out_w + x] = .{ .r = @intCast((@as(u16, rgba[at]) * alpha + 127) / 255), .g = @intCast((@as(u16, rgba[at + 1]) * alpha + 127) / 255), .b = @intCast((@as(u16, rgba[at + 2]) * alpha + 127) / 255), .a = @intCast(alpha) };
+    const base_pixels = try heap.alloc(dvui.Color.PMA, out_w * out_h);
+    errdefer heap.free(base_pixels);
+    if (out_w == w and out_h == h) {
+        for (0..out_h) |y| {
+            try checkCancelled(cancel);
+            for (0..out_w) |x| {
+                const at = (y * w + x) * 4;
+                const alpha: u16 = rgba[at + 3];
+                base_pixels[y * out_w + x] = .{
+                    .r = @intCast((@as(u16, rgba[at]) * alpha + 127) / 255),
+                    .g = @intCast((@as(u16, rgba[at + 1]) * alpha + 127) / 255),
+                    .b = @intCast((@as(u16, rgba[at + 2]) * alpha + 127) / 255),
+                    .a = @intCast(alpha),
+                };
+            }
         }
-    }
-    for ([_]usize{ 4, 8, 16 }, 1..) |radius, index| {
-        variants[index] = try heap.alloc(dvui.Color.PMA, out_w * out_h);
-        allocated += 1;
-        try blur(variants[0], variants[index], out_w, out_h, radius, cancel);
+    } else {
+        for (0..out_h) |y| {
+            try checkCancelled(cancel);
+            const sy0 = y * h / out_h;
+            const sy1 = @min(h, @max(sy0 + 1, (y + 1) * h / out_h));
+            for (0..out_w) |x| {
+                const sx0 = x * w / out_w;
+                const sx1 = @min(w, @max(sx0 + 1, (x + 1) * w / out_w));
+                var sum: [4]u32 = @splat(0);
+                var count: u32 = 0;
+                for (sy0..sy1) |sy| {
+                    for (sx0..sx1) |sx| {
+                        const at = (sy * w + sx) * 4;
+                        const alpha: u32 = rgba[at + 3];
+                        sum[0] += (@as(u32, rgba[at]) * alpha + 127) / 255;
+                        sum[1] += (@as(u32, rgba[at + 1]) * alpha + 127) / 255;
+                        sum[2] += (@as(u32, rgba[at + 2]) * alpha + 127) / 255;
+                        sum[3] += alpha;
+                        count += 1;
+                    }
+                }
+                base_pixels[y * out_w + x] = .{
+                    .r = @intCast(sum[0] / count),
+                    .g = @intCast(sum[1] / count),
+                    .b = @intCast(sum[2] / count),
+                    .a = @intCast(sum[3] / count),
+                };
+            }
+        }
     }
     const owned_path = try heap.dupe(u8, path);
     errdefer heap.free(owned_path);
     const image = try heap.create(Image);
-    image.* = .{ .bytes = bytes, .path = owned_path, .width = @intCast(out_w), .height = @intCast(out_h), .pixels = variants, .digest = undefined, .extension = if (png) "png" else if (jpeg) "jpg" else "webp" };
-    std.crypto.hash.sha2.Sha256.hash(bytes, &image.digest, .{});
+    image.* = .{
+        .bytes = bytes,
+        .path = owned_path,
+        .width = @intCast(out_w),
+        .height = @intCast(out_h),
+        .pixels = .{ base_pixels, &.{}, &.{}, &.{} },
+        .variant_sizes = .{ .{ @intCast(out_w), @intCast(out_h) }, .{ 0, 0 }, .{ 0, 0 }, .{ 0, 0 } },
+        .digest = @splat(0),
+        .extension = if (png) "png" else if (jpeg) "jpg" else "webp",
+    };
     return image;
 }
 
 fn validatePng(bytes: []const u8, width: usize, height: usize) !void {
     if (bytes.len < 33 or !std.mem.eql(u8, bytes[12..16], "IHDR") or std.mem.readInt(u32, bytes[8..12], .big) != 13) return error.InvalidBackgroundImage;
     if (std.mem.readInt(u32, bytes[16..20], .big) != width or std.mem.readInt(u32, bytes[20..24], .big) != height or bytes[26] != 0 or bytes[27] != 0 or bytes[28] > 1) return error.InvalidBackgroundImage;
-    var compressed: std.ArrayList(u8) = .empty;
-    defer compressed.deinit(heap);
+    var has_idat = false;
     var offset: usize = 8;
     while (offset < bytes.len) {
         if (bytes.len - offset < 12) return error.InvalidBackgroundImage;
@@ -306,39 +353,67 @@ fn validatePng(bytes: []const u8, width: usize, height: usize) !void {
         if (len > bytes.len - offset - 12) return error.InvalidBackgroundImage;
         const kind = bytes[offset + 4 ..][0..4];
         if (offset != 8 and std.mem.eql(u8, kind, "IHDR")) return error.InvalidBackgroundImage;
-        if (std.mem.eql(u8, kind, "IDAT")) try compressed.appendSlice(heap, bytes[offset + 8 ..][0..len]);
+        if (std.mem.eql(u8, kind, "IDAT")) has_idat = true;
         offset += len + 12;
     }
-    // Sixteen-bit RGBA plus per-row filters and Adam7 overhead, bounded by dimensions.
-    const budget = height * (width * 8 + 8) + 8192;
-    const raw = try @import("nbt_compression").decompress(heap, compressed.items, .zlib, budget, true);
-    heap.free(raw);
+    if (!has_idat) return error.InvalidBackgroundImage;
 }
 
-/// Two sliding-window passes: O(pixels), independent of selected radius.
-fn blur(input: []const dvui.Color.PMA, output: []dvui.Color.PMA, width: usize, height: usize, radius: usize, cancel: *std.atomic.Value(bool)) !void {
-    const temp = try heap.alloc(dvui.Color.PMA, input.len);
+const BlurredVariant = struct { pixels: []dvui.Color.PMA, width: u32, height: u32 };
+
+/// Downsample (2x for radius 4, 4x for radius 8/16) and run 3 separable box passes
+/// to approximate a smooth Gaussian blur with minimal memory and frame cost.
+fn buildBlurredVariant(input: []const dvui.Color.PMA, width: u32, height: u32, radius: u8) !BlurredVariant {
+    const scale: usize = if (radius >= 8) 4 else 2;
+    const w: usize = @max(1, @as(usize, width) / scale);
+    const h: usize = @max(1, @as(usize, height) / scale);
+    const out = try heap.alloc(dvui.Color.PMA, w * h);
+    errdefer heap.free(out);
+    const temp = try heap.alloc(dvui.Color.PMA, w * h);
     defer heap.free(temp);
-    for (0..2) |pass| {
-        const src: []const dvui.Color.PMA = if (pass == 0) input else temp;
-        const dst = if (pass == 0) temp else output;
-        const lines = if (pass == 0) height else width;
-        const length = if (pass == 0) width else height;
-        const stride = if (pass == 0) @as(usize, 1) else width;
-        for (0..lines) |line| {
-            try checkCancelled(cancel);
-            const base = if (pass == 0) line * width else line;
-            var sums: [4]u32 = @splat(0);
-            var left: usize = 0;
-            var right: usize = 0;
-            for (0..length) |position| {
-                const end = @min(length, position + radius + 1);
-                while (right < end) : (right += 1) addPixel(&sums, src[base + right * stride]);
-                const start = position -| radius;
-                while (left < start) : (left += 1) subPixel(&sums, src[base + left * stride]);
-                const count: u32 = @intCast(right - left);
-                dst[base + position * stride] = .{ .r = @intCast(sums[0] / count), .g = @intCast(sums[1] / count), .b = @intCast(sums[2] / count), .a = @intCast(sums[3] / count) };
+    const src_w: usize = width;
+    const src_h: usize = height;
+    for (0..h) |y| {
+        const sy0 = y * src_h / h;
+        const sy1 = @min(src_h, @max(sy0 + 1, (y + 1) * src_h / h));
+        for (0..w) |x| {
+            const sx0 = x * src_w / w;
+            const sx1 = @min(src_w, @max(sx0 + 1, (x + 1) * src_w / w));
+            var sum: [4]u32 = @splat(0);
+            var count: u32 = 0;
+            for (sy0..sy1) |sy| {
+                for (sx0..sx1) |sx| {
+                    addPixel(&sum, input[sy * src_w + sx]);
+                    count += 1;
+                }
             }
+            out[y * w + x] = .{ .r = @intCast(sum[0] / count), .g = @intCast(sum[1] / count), .b = @intCast(sum[2] / count), .a = @intCast(sum[3] / count) };
+        }
+    }
+    const r: usize = @max(1, @as(usize, radius) / scale);
+    for (0..3) |_| {
+        boxPass(out, temp, w, h, r, true);
+        boxPass(temp, out, w, h, r, false);
+    }
+    return .{ .pixels = out, .width = @intCast(w), .height = @intCast(h) };
+}
+
+fn boxPass(src: []const dvui.Color.PMA, dst: []dvui.Color.PMA, width: usize, height: usize, radius: usize, horizontal: bool) void {
+    const lines = if (horizontal) height else width;
+    const length = if (horizontal) width else height;
+    const stride = if (horizontal) @as(usize, 1) else width;
+    for (0..lines) |line| {
+        const base = if (horizontal) line * width else line;
+        var sums: [4]u32 = @splat(0);
+        var left: usize = 0;
+        var right: usize = 0;
+        for (0..length) |position| {
+            const end = @min(length, position + radius + 1);
+            while (right < end) : (right += 1) addPixel(&sums, src[base + right * stride]);
+            const start = position -| radius;
+            while (left < start) : (left += 1) subPixel(&sums, src[base + left * stride]);
+            const count: u32 = @intCast(right - left);
+            dst[base + position * stride] = .{ .r = @intCast(sums[0] / count), .g = @intCast(sums[1] / count), .b = @intCast(sums[2] / count), .a = @intCast(sums[3] / count) };
         }
     }
 }
@@ -358,7 +433,12 @@ fn subPixel(sum: *[4]u32, p: dvui.Color.PMA) void {
 /// Returns an owned absolute path. Retained original bytes survive source deletion.
 /// Content-addressed copies are retained on config failure (including uncertain publish).
 pub fn persist(image: *Image, a: A, io: std.Io, root: []const u8) ![]u8 {
-    return persistBytes(a, io, root, image.bytes, image.digest, image.extension);
+    var digest = image.digest;
+    if (std.mem.allEqual(u8, &digest, 0)) {
+        std.crypto.hash.sha2.Sha256.hash(image.bytes, &digest, .{});
+        image.digest = digest;
+    }
+    return persistBytes(a, io, root, image.bytes, digest, image.extension);
 }
 
 fn persistBytes(a: A, io: std.Io, root: []const u8, bytes: []const u8, digest: [32]u8, extension: []const u8) ![]u8 {
