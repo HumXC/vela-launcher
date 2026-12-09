@@ -63,7 +63,8 @@ fn hasBackdrop(data: *dvui.WidgetData) bool {
 pub fn panelFill(data: *dvui.WidgetData, state: dvui.Options) void {
     if (!data.visible()) return;
     const region = data.backgroundRectScale();
-    const corners = data.options.cornersGet();
+    const border = data.options.borderGet();
+    const corners = surface.insetCorners(data.options.cornersGet(), border.x, border.y);
     const color = state.color_fill orelse data.options.color(.fill);
     if (!hasBackdrop(data)) {
         surface.fill(region, corners, color);
@@ -173,22 +174,53 @@ pub fn floatingPanelBackground(data: *dvui.WidgetData, corners: dvui.CornerRect,
             settings.image_blur = @max(settings.image_blur, settings.panel_blur);
             background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
             surface.fill(material.bounds(), .{}, color);
-        } else {
-            surface.fill(region, corners, color);
+            surface.outlineRect(region, corners, 1, .{ .color = border_color });
+            return;
         }
-    } else {
-        surface.fill(region, corners, color);
     }
+    surface.fill(region, corners, color);
     surface.outlineRect(region, corners, 1, .{ .color = border_color });
 }
 
 pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
-    if (!hasBackdrop(data)) {
-        data.borderAndBackground(.{ .fill_color = state.color_fill });
+    if (!data.visible()) return;
+    const border = data.options.borderGet();
+    if (!(border.x == border.y and border.x == border.w and border.x == border.h)) {
+        if (!hasBackdrop(data)) {
+            data.borderAndBackground(.{ .fill_color = state.color_fill });
+            return;
+        }
+        data.borderAndBackground(.{ .fill_color = .{ .color = dvui.Color.transparent } });
+        panelFill(data, state);
         return;
     }
-    data.borderAndBackground(.{ .fill_color = .{ .color = dvui.Color.transparent } });
-    panelFill(data, state);
+    const border_width = border.x;
+    const outer_rs = data.borderRectScale();
+    const outer_corners = data.options.cornersGet();
+    const fill_color = state.color_fill orelse data.options.color(.fill);
+    const border_color = data.options.color(.border);
+    const has_bg = data.options.background orelse false;
+    if (has_bg and hasBackdrop(data)) {
+        if (surface.Material.start(outer_rs, outer_corners)) |m| {
+            var material = m;
+            defer material.finish();
+            var settings = backdrop_settings;
+            settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+            background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+            surface.fill(material.bounds(), .{}, fill_color);
+            if (border_width > 0) surface.outlineRect(outer_rs, outer_corners, border_width, border_color);
+            return;
+        }
+    }
+    if (has_bg) {
+        if (border_width > 0 and fill_color.toColor().a == 255) {
+            surface.fill(outer_rs, outer_corners, border_color);
+            surface.fill(data.backgroundRectScale(), surface.insetCorners(outer_corners, border.x, border.y), fill_color);
+            return;
+        }
+        surface.fill(data.backgroundRectScale(), surface.insetCorners(outer_corners, border.x, border.y), fill_color);
+    }
+    if (border_width > 0) surface.outline(data, border_width, border_color);
 }
 
 pub fn buttonBackground(button: *dvui.ButtonWidget, options: struct { material: bool = false }) void {

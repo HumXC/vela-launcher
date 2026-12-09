@@ -38,7 +38,7 @@ pub const Material = struct {
         // Texture snapping must not move the final mask relative to its fill/outline.
         const previous_snap = dvui.snapToPixelsSet(false);
         defer _ = dvui.snapToPixelsSet(previous_snap);
-        dvui.renderTexture(texture, self.region, .{ .corners = self.corners, .fade = fringe(self.corners), .uv_rect = self.picture.r }) catch {};
+        dvui.renderTexture(texture, self.region, .{ .corners = self.corners, .fade = fringe(self.corners), .uv_rect = self.region.r }) catch {};
     }
 };
 
@@ -46,9 +46,23 @@ fn fringe(corners: dvui.CornerRect) f32 {
     return if (corners.tl.radius() > 0 or corners.tr.radius() > 0 or corners.bl.radius() > 0 or corners.br.radius() > 0) edge_fade else 0;
 }
 
+pub fn insetCorners(corners_in: dvui.CornerRect, dx: f32, dy: f32) dvui.CornerRect {
+    var corners = corners_in.finalize(null);
+    inline for (.{ "tl", "tr", "br", "bl" }) |field| {
+        const corner = &@field(corners, field);
+        if (corner.rx > 0) corner.rx = @max(0, corner.rx - dx);
+        if (corner.y > 0) corner.y = @max(0, corner.y - dy);
+    }
+    return corners;
+}
+
 pub fn fill(region: dvui.RectScale, corners: dvui.CornerRect, color: dvui.ColorOrGradient) void {
     const resolved = corners.finalize(null);
-    region.r.fill(resolved.scale(region.s, dvui.CornerRect.Physical), .{ .color = color.scale(region.s), .fade = fringe(resolved) });
+    const fade = fringe(resolved);
+    const previous_snap = dvui.snapToPixels();
+    defer _ = dvui.snapToPixelsSet(previous_snap);
+    if (fade > 0) _ = dvui.snapToPixelsSet(false);
+    region.r.fill(resolved.scale(region.s, dvui.CornerRect.Physical), .{ .color = color.scale(region.s), .fade = fade });
 }
 
 pub fn renderImage(source: dvui.ImageSource, region: dvui.RectScale, options: dvui.RenderTextureOptions) !void {
@@ -63,22 +77,17 @@ pub fn renderImage(source: dvui.ImageSource, region: dvui.RectScale, options: dv
 
 pub fn outlineRect(rs: dvui.RectScale, corners_in: dvui.CornerRect, width: f32, color: dvui.ColorOrGradient) void {
     if (width <= 0) return;
-    const corners = corners_in.finalize(null);
+    const corners = insetCorners(corners_in, width / 2, width / 2);
+    const previous_snap = dvui.snapToPixels();
+    defer _ = dvui.snapToPixelsSet(previous_snap);
+    if (fringe(corners) > 0) _ = dvui.snapToPixelsSet(false);
     rs.r.insetAll(width * rs.s / 2).stroke(corners.scale(rs.s, dvui.CornerRect.Physical), .{ .thickness = width * rs.s, .color = color.scale(rs.s), .after = true });
 }
 
 /// A stroke shares the fill's outer contour at every width, including keyboard focus.
 pub fn outline(data: *dvui.WidgetData, width: f32, color: dvui.ColorOrGradient) void {
     if (!data.visible() or width <= 0) return;
-    const rs = data.borderRectScale();
-    const border = data.options.borderGet();
-    var corners = data.options.cornersGet().finalize(null);
-    inline for (.{ "tl", "tr", "br", "bl" }) |field| {
-        const corner = &@field(corners, field);
-        if (corner.rx > 0) corner.rx = @max(0, corner.rx + border.x - width / 2);
-        if (corner.y > 0) corner.y = @max(0, corner.y + border.y - width / 2);
-    }
-    rs.r.insetAll(width * rs.s / 2).stroke(corners.scale(rs.s, dvui.CornerRect.Physical), .{ .thickness = width * rs.s, .color = color.scale(rs.s), .after = true });
+    outlineRect(data.borderRectScale(), data.options.cornersGet(), width, color);
 }
 
 /// Keep native shadow, state fill and ninepatch handling, replacing only the contour.
