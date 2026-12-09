@@ -141,6 +141,11 @@ pub const Ui = struct {
     draft: ?Draft = null,
     selected_world: ?[]u8 = null,
     backups_expanded: bool = false,
+    context_open: bool = false,
+    context_pos: dvui.Point.Natural = .{},
+    context_folder: ?[]u8 = null,
+    context_menu_rect: dvui.Rect.Physical = .{},
+    context_opened_frame: bool = false,
     pending_select: ?[]u8 = null,
     select_queued: bool = false,
     refresh_queued: bool = false,
@@ -166,6 +171,7 @@ pub const Ui = struct {
         if (!active) {
             self.entry_refresh_pending = false;
             self.return_refresh_after_ns = null;
+            self.closeContextMenu();
         }
         self.page_active = active;
     }
@@ -174,6 +180,7 @@ pub const Ui = struct {
         self.closeDraft();
         self.releaseDirectoryOpen();
         if (self.selected_world) |v| self.allocator.free(v);
+        if (self.context_folder) |v| self.allocator.free(v);
         if (self.pending_select) |v| self.allocator.free(v);
         if (self.synced_id) |v| self.allocator.free(v);
         if (self.synced_name) |v| self.allocator.free(v);
@@ -235,6 +242,21 @@ pub const Ui = struct {
         const next = try self.allocator.dupe(u8, folder);
         if (self.selected_world) |old| self.allocator.free(old);
         self.selected_world = next;
+    }
+
+    pub fn openContextMenu(self: *Ui, folder: []const u8, pos: dvui.Point.Natural) !void {
+        const next = try self.allocator.dupe(u8, folder);
+        if (self.context_folder) |old| self.allocator.free(old);
+        self.context_folder = next;
+        self.context_pos = pos;
+        self.context_open = true;
+        self.context_opened_frame = true;
+    }
+
+    pub fn closeContextMenu(self: *Ui) void {
+        self.context_open = false;
+        self.context_opened_frame = false;
+        self.context_menu_rect = .{};
     }
 
     pub fn openWorld(self: *Ui, operation: Operation, source: config.Instance, world: worlds.World) !void {
@@ -350,6 +372,7 @@ fn syncSelection(ui: *Ui, store: *config.Store, manager: *worlds_manager.Manager
         if (ui.selected_world) |old| ui.allocator.free(old);
         ui.selected_world = null;
         ui.backups_expanded = false;
+        ui.closeContextMenu();
         ui.closeDraft();
     }
     return if (!matches and desired != null) .scanned else .unchanged;

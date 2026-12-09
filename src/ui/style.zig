@@ -265,8 +265,8 @@ pub const cards = struct {
     pub const management_content_height = management_height - 2 * spacing.panel_padding;
     pub const management_icon: f32 = 32;
     pub const management_icon_gap: f32 = 20;
-    pub const disclosure_height: f32 = 44;
-    pub const disclosure_top: f32 = 12;
+    pub const disclosure_height: f32 = 36;
+    pub const disclosure_top: f32 = 8;
     pub const disclosure_gap: f32 = 8;
     pub const picker_gap: f32 = 12;
 };
