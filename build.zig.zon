@@ -28,6 +28,10 @@
             .url = "git+https://github.com/Bedrock-Phanatics/nbt-zig#e162b97a76099f53d630124a2c6f3e3ff6f6a794",
             .hash = "nbt-1.1.5-iJUBvvdJBAB2nW0FSVjwF8EPjsEgwIHj1JsVjOzlQ5HS",
         },
+        .mcu = .{
+            .url = "git+https://github.com/Nalume-Desktop/mcu-zig#0f93e612cb9f8c4cdb6dbf2e3e5b1583e53b17e5",
+            .hash = "mcu_zig-0.1.0-csF9oq4rAQBCaGTgEYllfFPLEcZBkvcyXwQIdZCkuu3W",
+        },
     },
     .paths = .{
         "build.zig",

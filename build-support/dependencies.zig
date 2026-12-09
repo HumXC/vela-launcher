@@ -95,11 +95,13 @@ pub fn linkNetworkPlatform(module: *std.Build.Module, target: std.Build.Resolved
 pub const App = struct {
     core: Core,
     dvui: *std.Build.Module,
+    mcu: *std.Build.Module,
     sdk: ?[]const u8,
 
     pub fn createModule(self: App, source: std.Build.LazyPath) *std.Build.Module {
         const module = self.core.createModule(source);
         module.addImport("dvui", self.dvui);
+        module.addImport("mcu", self.mcu);
         if (self.core.target.result.os.tag == .macos) {
             module.linkFramework("Security", .{});
             module.linkFramework("CoreFoundation", .{});

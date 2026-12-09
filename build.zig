@@ -48,7 +48,19 @@ pub fn build(b: *std.Build) void {
         dependencies.disableWindowsTranslationFortify(dvui_dep.module("sdl3").import_table.get("sdl3-c").?);
         dependencies.disableWindowsTranslationFortify(dvui.import_table.get("dvui-c").?);
     }
-    const app_modules: dependencies.App = .{ .core = core, .dvui = dvui, .sdk = sdk };
+    const mcu_dep = b.dependency("mcu", .{ .target = target, .optimize = optimize });
+    const mcu_module = mcu_dep.module("mcu");
+    const app_modules: dependencies.App = .{ .core = core, .dvui = dvui, .mcu = mcu_module, .sdk = sdk };
+    const dynamic_palette_tests = b.addTest(.{
+        .name = "test-dynamic-palette",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/dynamic_palette_tests.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "mcu", .module = mcu_module }},
+        }),
+    });
+    b.step("test-dynamic-palette", "Test Material Color Utilities dynamic palette and color extraction").dependOn(&b.addRunArtifact(dynamic_palette_tests).step);
     const app_mod = app_modules.createModule(b.path("src/app.zig"));
     if (sdk) |root| macos_sdk.apply(b, app_mod, root);
     const exe = b.addExecutable(.{ .name = "vela", .root_module = app_mod });

@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const surface = @import("surface.zig");
 const appearance = @import("../core/appearance.zig");
+const dynamic_palette = @import("dynamic_palette.zig");
 const fs = @import("../core/content_fs.zig");
 const A = std.mem.Allocator;
 const heap = std.heap.page_allocator;
@@ -27,6 +28,7 @@ pub const Image = struct {
     extension: []const u8,
     io: ?std.Io = null,
     source_size: u64 = 0,
+    extracted_colors: dynamic_palette.CandidateColors = .{},
 
     pub fn retain(self: *Image) *Image {
         self.refs += 1;
@@ -346,6 +348,8 @@ fn decode(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool)) !*Image
             }
         }
     }
+    try checkCancelled(cancel);
+    const extracted = dynamic_palette.extractFromPmaBytes(heap, std.mem.sliceAsBytes(base_pixels), @intCast(out_w), @intCast(out_h));
     const owned_path = try heap.dupe(u8, path);
     errdefer heap.free(owned_path);
     const image = try heap.create(Image);
@@ -360,6 +364,7 @@ fn decode(io: std.Io, path: []const u8, cancel: *std.atomic.Value(bool)) !*Image
         .extension = if (png) "png" else if (jpeg) "jpg" else "webp",
         .io = io,
         .source_size = bytes.len,
+        .extracted_colors = extracted,
     };
     if (isManagedBackground(path)) {
         saveCachedVariant(io, path, 0, bytes.len, base_pixels, @intCast(out_w), @intCast(out_h)) catch {};
@@ -508,7 +513,6 @@ fn persistBytes(a: A, io: std.Io, root: []const u8, bytes: []const u8, digest: [
     return path;
 }
 
-
 const cache_magic = "VLBG";
 const cache_version: u32 = 1;
 const cache_header_bytes = 24;
@@ -536,6 +540,8 @@ fn tryLoadManagedCache(io: std.Io, path: []const u8, cancel: *std.atomic.Value(b
     if (cancel.load(.acquire)) return null;
     const base = loadCachedVariant(io, path, 0, stat.size) catch return null;
     errdefer heap.free(base.pixels);
+    if (cancel.load(.acquire)) return null;
+    const extracted = dynamic_palette.extractFromPmaBytes(heap, std.mem.sliceAsBytes(base.pixels), base.width, base.height);
     const owned_path = heap.dupe(u8, path) catch return null;
     errdefer heap.free(owned_path);
     const image = heap.create(Image) catch return null;
@@ -550,6 +556,7 @@ fn tryLoadManagedCache(io: std.Io, path: []const u8, cancel: *std.atomic.Value(b
         .extension = extensionFromPath(path),
         .io = io,
         .source_size = stat.size,
+        .extracted_colors = extracted,
     };
     return image;
 }

@@ -1,13 +1,44 @@
 //! Launcher appearance values; independent of the renderer and game configuration.
 const std = @import("std");
 
+pub const ColorSource = enum { preset, background };
 pub const Preset = enum { moss, mist, graphite, sunset, violet, frost };
+pub const DynamicTone = enum { dark, light };
+pub const DynamicStyle = enum {
+    tonal_spot,
+    vibrant,
+    expressive,
+    fidelity,
+    content,
+    neutral,
+    monochrome,
+    rainbow,
+    fruit_salad,
+};
 pub const BackgroundMode = enum { solid, image };
 pub const ImageLayout = enum { fill, fit, stretch };
+
 pub const presets = [_]Preset{ .moss, .mist, .graphite, .sunset, .violet, .frost };
+pub const dynamic_styles = [_]DynamicStyle{
+    .tonal_spot,
+    .vibrant,
+    .expressive,
+    .fidelity,
+    .content,
+    .neutral,
+    .monochrome,
+    .rainbow,
+    .fruit_salad,
+};
+
+pub const default_seed_color: u32 = 0x7BC28F;
 
 pub const Settings = struct {
+    color_source: ColorSource = .preset,
     preset: Preset = .moss,
+    dynamic_style: DynamicStyle = .tonal_spot,
+    dynamic_tone: DynamicTone = .dark,
+    dynamic_seed_color: u32 = default_seed_color,
     background_mode: BackgroundMode = .solid,
     background_color: u32 = 0x191F1D,
     image_path: ?[]const u8 = null,
@@ -17,6 +48,20 @@ pub const Settings = struct {
     corner_radius: u8 = 12,
     panel_opacity: u8 = 100,
     panel_blur: u8 = 0,
+
+    pub fn isDark(self: Settings) bool {
+        return switch (self.color_source) {
+            .preset => self.preset != .frost,
+            .background => self.dynamic_tone == .dark,
+        };
+    }
+
+    pub fn effectiveSeedColor(self: Settings) u32 {
+        return switch (self.background_mode) {
+            .solid => self.background_color,
+            .image => self.dynamic_seed_color,
+        };
+    }
 };
 
 pub const Palette = struct {
@@ -53,6 +98,20 @@ pub fn presetName(preset: Preset) []const u8 {
     };
 }
 
+pub fn dynamicStyleName(style: DynamicStyle) []const u8 {
+    return switch (style) {
+        .tonal_spot => "标准",
+        .vibrant => "鲜艳",
+        .expressive => "表现力",
+        .fidelity => "忠实",
+        .content => "内容",
+        .neutral => "中性",
+        .monochrome => "单色",
+        .rainbow => "彩虹",
+        .fruit_salad => "果盘",
+    };
+}
+
 pub fn palette(preset: Preset) Palette {
     return switch (preset) {
         .moss => .{},
@@ -75,6 +134,7 @@ pub fn parseHex(text: []const u8) !u32 {
 
 pub fn validate(settings: Settings) !void {
     if (settings.background_color > 0xFFFFFF) return error.InvalidBackgroundColor;
+    if (settings.dynamic_seed_color > 0xFFFFFF) return error.InvalidSeedColor;
     if (settings.image_blur != 0 and settings.image_blur != 4 and settings.image_blur != 8 and settings.image_blur != 16) return error.InvalidBackgroundBlur;
     if (settings.panel_blur != 0 and settings.panel_blur != 4 and settings.panel_blur != 8 and settings.panel_blur != 16) return error.InvalidPanelBlur;
     if (settings.image_dimming > 100) return error.InvalidBackgroundDimming;
@@ -87,8 +147,10 @@ pub fn validate(settings: Settings) !void {
 
 test "appearance accepts RGB only and validates rendering limits" {
     try validate(.{});
+    try validate(.{ .color_source = .background, .dynamic_style = .vibrant, .dynamic_tone = .light, .dynamic_seed_color = 0x4285F4 });
     try validate(.{ .panel_blur = 16 });
     try std.testing.expectError(error.InvalidPanelBlur, validate(.{ .panel_blur = 3 }));
+    try std.testing.expectError(error.InvalidSeedColor, validate(.{ .dynamic_seed_color = 0x1000000 }));
     try std.testing.expectEqual(@as(u32, 0xA5C6DA), try parseHex("#a5C6dA"));
     try std.testing.expectError(error.InvalidBackgroundColor, parseHex("#12GG34"));
     try std.testing.expectError(error.InvalidBackgroundColor, parseHex("A5C6DA"));
@@ -100,4 +162,10 @@ test "appearance accepts RGB only and validates rendering limits" {
     try std.testing.expectError(error.InvalidPanelOpacity, validate(.{ .panel_opacity = 9 }));
     try std.testing.expectError(error.InvalidPanelOpacity, validate(.{ .panel_opacity = 0 }));
     try std.testing.expectError(error.InvalidCornerRadius, validate(.{ .corner_radius = 255 }));
+    try std.testing.expect((Settings{ .color_source = .preset, .preset = .moss }).isDark());
+    try std.testing.expect(!(Settings{ .color_source = .preset, .preset = .frost }).isDark());
+    try std.testing.expect((Settings{ .color_source = .background, .dynamic_tone = .dark }).isDark());
+    try std.testing.expect(!(Settings{ .color_source = .background, .dynamic_tone = .light }).isDark());
+    try std.testing.expectEqual(@as(u32, 0x112233), (Settings{ .background_mode = .solid, .background_color = 0x112233, .dynamic_seed_color = 0x445566 }).effectiveSeedColor());
+    try std.testing.expectEqual(@as(u32, 0x445566), (Settings{ .background_mode = .image, .background_color = 0x112233, .dynamic_seed_color = 0x445566 }).effectiveSeedColor());
 }

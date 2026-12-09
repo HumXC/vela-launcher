@@ -8,6 +8,7 @@ const theme = @import("theme.zig");
 const components = @import("components.zig");
 const file_picker = @import("file_picker.zig");
 const background = @import("background_image.zig");
+const dynamic_palette = @import("dynamic_palette.zig");
 const A = std.mem.Allocator;
 const R = dvui.Rect;
 const Command = enum { apply, cancel, defaults, choose_image, remove_image, reload, save_navigation, discard_navigation, cancel_navigation, retry_image };
@@ -25,6 +26,7 @@ pub const Ui = struct {
     hex_valid: bool = true,
     preview_image: background.Cache,
     applied_image: background.Cache,
+    pending_auto_seed: bool = false,
     frame_images: [2]?*background.Image = .{ null, null },
     pending: ?Command = null,
     failure: ?anyerror = null,
@@ -84,6 +86,7 @@ pub const Ui = struct {
         try self.preview_image.request(next.image_path);
         freeSettings(self.a, self.draft);
         self.draft = next;
+        self.pending_auto_seed = false;
         self.syncHex();
         self.discardPicker();
         self.edited();
@@ -95,7 +98,18 @@ pub const Ui = struct {
         if (background.samePath(self.draft.image_path, path)) self.preview_image.retry();
         if (self.draft.image_path) |old| self.a.free(old);
         self.draft.image_path = next;
+        self.pending_auto_seed = next != null;
         self.edited();
+    }
+    fn syncSeedFromPreview(self: *Ui, force: bool) void {
+        if (self.draft.color_source != .background or self.draft.background_mode != .image) return;
+        const image = self.preview_image.image orelse return;
+        const candidates = image.extracted_colors.slice();
+        if (candidates.len == 0) return;
+        if (force or !image.extracted_colors.contains(self.draft.dynamic_seed_color)) {
+            self.draft.dynamic_seed_color = candidates[0];
+            self.edited();
+        }
     }
     fn canApply(self: *const Ui, store: *config.Store) bool {
         _ = store;
@@ -114,7 +128,7 @@ fn freeSettings(a: A, settings: appearance.Settings) void {
     if (settings.image_path) |path| a.free(path);
 }
 fn settingsEqual(a: appearance.Settings, b: appearance.Settings) bool {
-    return a.preset == b.preset and a.background_mode == b.background_mode and a.background_color == b.background_color and background.samePath(a.image_path, b.image_path) and a.image_layout == b.image_layout and a.image_blur == b.image_blur and a.image_dimming == b.image_dimming and a.corner_radius == b.corner_radius and a.panel_opacity == b.panel_opacity and a.panel_blur == b.panel_blur;
+    return a.color_source == b.color_source and a.preset == b.preset and a.dynamic_style == b.dynamic_style and a.dynamic_tone == b.dynamic_tone and a.dynamic_seed_color == b.dynamic_seed_color and a.background_mode == b.background_mode and a.background_color == b.background_color and background.samePath(a.image_path, b.image_path) and a.image_layout == b.image_layout and a.image_blur == b.image_blur and a.image_dimming == b.image_dimming and a.corner_radius == b.corner_radius and a.panel_opacity == b.panel_opacity and a.panel_blur == b.panel_blur;
 }
 
 /// The draft affects the whole window while the editor is active, without publishing it.
@@ -176,6 +190,10 @@ pub fn beginFrame(ui: *Ui, store: *config.Store) void {
         };
         ui.preview_image.poll();
     }
+    if (ui.pending_auto_seed and ui.preview_image.ready()) {
+        ui.pending_auto_seed = false;
+        ui.syncSeedFromPreview(true);
+    }
     // DVUI queues image uploads until Window.end. Preserve every drawn pixel buffer
     // through that boundary, even when save/cancel replaces a cache after drawing.
     ui.frame_images = .{ if (ui.preview_image.image) |image| image.retain() else null, if (ui.applied_image.image) |image| image.retain() else null };
@@ -188,7 +206,7 @@ pub fn drawBackground(ui: *Ui, store: *config.Store, bounds: R) void {
     const image = if (settings.image_path == null) null else if (ui.active or ui.drawn) ui.preview_image.image orelse ui.applied_image.image else ui.applied_image.image;
     const screen = dvui.parentGet().screenRectScale(bounds);
     theme.setPanelBackdrop(image, settings, screen);
-    screen.r.fill(.{}, .{ .color = .{ .color = background.rgb(settings.background_color) } });
+    screen.r.fill(.{}, .{ .color = .{ .color = theme.colors.background } });
     if (settings.background_mode == .image) if (image) |artwork| background.draw(artwork, settings, screen);
 }
 
@@ -225,7 +243,7 @@ pub fn draw(ui: *Ui, store: *config.Store) !void {
         const left_width = @max(0, (width - 16) * 0.61832);
         const left = dvui.box(@src(), .{}, .{ .expand = if (wide) .none else .horizontal, .min_size_content = .width(if (wide) left_width else 0), .max_size_content = .width(if (wide) left_width else 0), .padding = .all(0), .margin = if (wide) .{ .w = 16 } else .all(0) });
         defer left.deinit();
-        drawPresets(ui);
+        drawColorScheme(ui);
         drawBackgroundControls(ui);
     }
     {
@@ -252,42 +270,183 @@ fn drawFooter(ui: *Ui, store: *config.Store) void {
     if (components.button(@src(), "保存主题", .{ .tag = "theme-apply", .primary = true, .enabled = ui.dirty() and ui.canApply(store), .placement = .footer, .standalone = true, .min_width = button_width })) ui.pending = .apply;
 }
 
-fn drawPresets(ui: *Ui) void {
+fn drawColorScheme(ui: *Ui) void {
     const panel = components.formPanel(@src(), .{ .tag = "theme-presets" });
     defer panel.deinit();
-    panelTitle(@src(), "预制配色");
+    panelTitle(@src(), "主题配色");
+    const source_index: usize = if (ui.draft.color_source == .preset) 0 else 1;
+    if (selectionRow(@src(), &.{ "预设配色", "跟随背景" }, source_index)) |next| {
+        ui.draft.color_source = if (next == 0) .preset else .background;
+        if (ui.draft.color_source == .background) ui.syncSeedFromPreview(false);
+        ui.edited();
+    }
     const available = panel.data().contentRect().w;
+    if (ui.draft.color_source == .preset) {
+        drawPresetGrid(ui, available);
+    } else {
+        drawDynamicControls(ui, available);
+    }
+}
+
+fn drawPaletteCard(
+    src: std.builtin.SourceLocation,
+    index: usize,
+    cell_width: f32,
+    has_next_in_row: bool,
+    label: []const u8,
+    palette: appearance.Palette,
+    selected: bool,
+) bool {
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{}, .{
+        .id_extra = index,
+        .label = .{ .text = label },
+        .min_size_content = .{ .w = @max(0, cell_width - 26), .h = 24 },
+        .max_size_content = .width(@max(0, cell_width - 26)),
+        .padding = .{ .x = 12, .w = 12, .y = 11, .h = 11 },
+        .margin = .{ .w = if (has_next_in_row) 12 else 0 },
+        .border = .all(1),
+        .corners = .all(theme.controlRadius()),
+        .background = true,
+        .color_fill = .{ .color = if (selected) theme.colors.selected_surface else theme.colors.surface },
+        .color_border = .{ .color = if (selected) theme.colors.accent else theme.colors.outline },
+    });
+    defer control.deinit();
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
+    control.processEvents();
+    theme.surface.buttonBackground(&control);
+    {
+        const content = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .height(24), .padding = .all(0), .margin = .all(0) });
+        defer content.deinit();
+        for ([_]u32{ palette.background, palette.surface, palette.accent }, 0..) |color, color_index| {
+            const swatch = dvui.box(@src(), .{}, .{ .id_extra = color_index, .min_size_content = .{ .w = 6, .h = 24 }, .padding = .all(0), .margin = .{ .w = if (color_index == 2) 10 else 0 }, .background = true, .color_fill = .{ .color = background.rgb(color) }, .corners = .all(3) });
+            swatch.deinit();
+        }
+        dvui.labelNoFmt(@src(), label, .{}, .{ .font = theme.bodyFont(), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
+        if (selected) dvui.icon(@src(), "已选中", dvui.entypo.check, .{}, .{ .min_size_content = .{ .w = 18, .h = 18 }, .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = theme.colors.accent }, .padding = .all(0), .margin = .all(0), .role = .none });
+    }
+    return control.clicked();
+}
+
+fn drawPresetGrid(ui: *Ui, available: f32) void {
     const count: usize = if (available >= 440) 3 else if (available >= 260) 2 else 1;
     const cell_width = @max(0, (available - 12 * @as(f32, @floatFromInt(count - 1))) / @as(f32, @floatFromInt(count)));
-    const values = [_]appearance.Preset{ .moss, .mist, .graphite, .sunset, .violet, .frost };
     var row_index: usize = 0;
-    while (row_index < values.len) : (row_index += count) {
-        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = row_index, .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (row_index + count < values.len) 12 else 0 } });
+    while (row_index < appearance.presets.len) : (row_index += count) {
+        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = row_index, .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (row_index + count < appearance.presets.len) 12 else 0 } });
         defer row.deinit();
-        for (row_index..@min(row_index + count, values.len)) |index| {
-            const preset = values[index];
+        const row_end = @min(row_index + count, appearance.presets.len);
+        for (row_index..row_end) |index| {
+            const preset = appearance.presets[index];
             const palette = appearance.palette(preset);
-            const selected = ui.draft.preset == preset;
-            var control: dvui.ButtonWidget = undefined;
-            control.init(@src(), .{}, .{ .id_extra = index, .label = .{ .text = appearance.presetName(preset) }, .min_size_content = .{ .w = @max(0, cell_width - 26), .h = 24 }, .max_size_content = .width(@max(0, cell_width - 26)), .padding = .{ .x = 12, .w = 12, .y = 11, .h = 11 }, .margin = .{ .w = if (index + 1 < @min(row_index + count, values.len)) 12 else 0 }, .border = .all(1), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = if (selected) theme.colors.selected_surface else theme.colors.surface }, .color_border = .{ .color = if (selected) theme.colors.accent else theme.colors.outline } });
-            defer control.deinit();
-            if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
-            control.processEvents();
-            theme.surface.buttonBackground(&control);
-            {
-                const content = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .height(24), .padding = .all(0), .margin = .all(0) });
-                defer content.deinit();
-                for ([_]u32{ palette.background, palette.surface, palette.accent }, 0..) |color, color_index| {
-                    const swatch = dvui.box(@src(), .{}, .{ .id_extra = color_index, .min_size_content = .{ .w = 6, .h = 24 }, .padding = .all(0), .margin = .{ .w = if (color_index == 2) 10 else 0 }, .background = true, .color_fill = .{ .color = background.rgb(color) }, .corners = .all(3) });
-                    swatch.deinit();
-                }
-                dvui.labelNoFmt(@src(), appearance.presetName(preset), .{}, .{ .font = theme.bodyFont(), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
-                if (selected) dvui.icon(@src(), "已选中", dvui.entypo.check, .{}, .{ .min_size_content = .{ .w = 18, .h = 18 }, .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = theme.colors.accent }, .padding = .all(0), .margin = .all(0), .role = .none });
-            }
-            if (control.clicked()) {
+            if (drawPaletteCard(@src(), index, cell_width, index + 1 < row_end, appearance.presetName(preset), palette, ui.draft.preset == preset)) {
                 ui.draft.preset = preset;
                 ui.draft.background_color = palette.background;
                 ui.syncHex();
+                ui.edited();
+            }
+        }
+    }
+}
+
+fn drawDynamicControls(ui: *Ui, available: f32) void {
+    if (ui.draft.background_mode == .image) {
+        components.fieldLabel(@src(), "从背景提取的主体色");
+        const candidates = if (ui.preview_image.image) |image| image.extracted_colors.slice() else &.{};
+        if (candidates.len > 0) {
+            const per_row: usize = if (available >= 320) 6 else if (available >= 180) 3 else 2;
+            var first: usize = 0;
+            while (first < candidates.len) : (first += per_row) {
+                const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = first, .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (first + per_row < candidates.len) 8 else 16 } });
+                defer row.deinit();
+                for (first..@min(first + per_row, candidates.len)) |index| {
+                    const color = candidates[index];
+                    const selected = ui.draft.dynamic_seed_color == color;
+                    var hex_buf: [7]u8 = undefined;
+                    const label = std.fmt.bufPrint(&hex_buf, "#{X:0>6}", .{color}) catch "主体色";
+                    var control: dvui.ButtonWidget = undefined;
+                    control.init(@src(), .{}, .{
+                        .id_extra = index,
+                        .label = .{ .text = label },
+                        .min_size_content = .{ .w = 34, .h = 34 },
+                        .padding = .all(3),
+                        .margin = .{ .w = 8 },
+                        .border = .all(if (selected) 2 else 1),
+                        .corners = .all(@min(8, theme.controlRadius())),
+                        .background = true,
+                        .color_fill = .{ .color = background.rgb(color) },
+                        .color_fill_hover = .{ .color = background.rgb(color) },
+                        .color_fill_press = .{ .color = background.rgb(color) },
+                        .color_border = .{ .color = if (selected) theme.colors.foreground else theme.colors.control_outline },
+                    });
+                    defer control.deinit();
+                    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, selected);
+                    control.processEvents();
+                    theme.surface.buttonBackground(&control);
+                    if (selected) {
+                        dvui.icon(@src(), "已选中", dvui.entypo.check, .{}, .{
+                            .min_size_content = .{ .w = 18, .h = 18 },
+                            .gravity_x = 0.5,
+                            .gravity_y = 0.5,
+                            .color_text = .{ .color = background.rgb(dynamic_palette.contrastingOnColor(color)) },
+                            .padding = .all(0),
+                            .margin = .all(0),
+                            .role = .none,
+                        });
+                    }
+                    if (control.clicked()) {
+                        ui.draft.dynamic_seed_color = color;
+                        ui.edited();
+                    }
+                }
+            }
+        } else if (ui.preview_image.job != null) {
+            components.hint(@src(), "正在从背景图片提取主体色…");
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
+        } else {
+            components.hint(@src(), "请先在下方选择背景图片，或切换为纯色背景。");
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
+        }
+    } else {
+        components.fieldLabel(@src(), "当前主体色");
+        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .{ .h = 16 } });
+        defer row.deinit();
+        const swatch = dvui.box(@src(), .{}, .{
+            .min_size_content = .{ .w = 32, .h = 32 },
+            .padding = .all(0),
+            .margin = .{ .w = 10 },
+            .border = .all(1),
+            .corners = .all(@min(8, theme.controlRadius())),
+            .background = true,
+            .color_fill = .{ .color = background.rgb(ui.draft.background_color) },
+            .color_border = .{ .color = theme.colors.control_outline },
+        });
+        swatch.deinit();
+        dvui.labelNoFmt(@src(), "正跟随下方纯色背景生成动态配色", .{}, .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted }, .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
+    }
+
+    components.fieldLabel(@src(), "明暗模式");
+    const tone_index: usize = if (ui.draft.dynamic_tone == .dark) 0 else 1;
+    if (selectionRow(@src(), &.{ "深色", "浅色" }, tone_index)) |next| {
+        ui.draft.dynamic_tone = if (next == 0) .dark else .light;
+        ui.edited();
+    }
+
+    components.fieldLabel(@src(), "取色风格");
+    const seed = ui.draft.effectiveSeedColor();
+    const dark = ui.draft.dynamic_tone == .dark;
+    const count: usize = if (available >= 440) 3 else if (available >= 260) 2 else 1;
+    const cell_width = @max(0, (available - 12 * @as(f32, @floatFromInt(count - 1))) / @as(f32, @floatFromInt(count)));
+    var row_index: usize = 0;
+    while (row_index < appearance.dynamic_styles.len) : (row_index += count) {
+        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .id_extra = row_index, .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (row_index + count < appearance.dynamic_styles.len) 12 else 0 } });
+        defer row.deinit();
+        const row_end = @min(row_index + count, appearance.dynamic_styles.len);
+        for (row_index..row_end) |index| {
+            const style = appearance.dynamic_styles[index];
+            const palette = dynamic_palette.generate(seed, style, dark);
+            if (drawPaletteCard(@src(), index, cell_width, index + 1 < row_end, appearance.dynamicStyleName(style), palette, ui.draft.dynamic_style == style)) {
+                ui.draft.dynamic_style = style;
                 ui.edited();
             }
         }
@@ -324,6 +483,7 @@ fn drawBackgroundControls(ui: *Ui) void {
     const mode: usize = if (ui.draft.background_mode == .solid) 0 else 1;
     if (selectionRow(@src(), &.{ "纯色", "图片" }, mode)) |next| {
         ui.draft.background_mode = if (next == 0) .solid else .image;
+        if (ui.draft.background_mode == .image) ui.syncSeedFromPreview(false);
         ui.syncHex();
         ui.edited();
     }
@@ -783,4 +943,67 @@ test "wallpaper pixels survive palette saves and removals through deferred rende
     try std.testing.expectEqual(@as(u8, 160), ui.frame_images[0].?.pixels[0][0].r);
     ui.releaseFrameImages();
     try std.testing.expectEqual(@as(usize, 2), image.refs);
+}
+
+test "dynamic background color source auto-seeds from image and persists" {
+    const a = std.testing.allocator;
+    const heap = std.heap.page_allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    var store = try config.Store.init(a, io, root);
+    defer store.deinit();
+    var ui = try Ui.init(a, io, store.snapshot().appearance);
+    defer ui.deinit();
+
+    // Solid mode dynamic color uses background_color as seed.
+    ui.active = true;
+    ui.draft.color_source = .background;
+    ui.draft.dynamic_style = .expressive;
+    ui.draft.dynamic_tone = .light;
+    ui.draft.background_color = 0x2A6DF4;
+    try std.testing.expect(ui.dirty());
+    try std.testing.expectEqual(@as(u32, 0x2A6DF4), visibleSettings(&ui, &store).effectiveSeedColor());
+    try std.testing.expect(!visibleSettings(&ui, &store).isDark());
+
+    // Image mode auto-seeds from extracted_colors when switching into image mode.
+    const image = blk: {
+        const p0 = try heap.alloc(dvui.Color.PMA, 1);
+        errdefer heap.free(p0);
+        p0[0] = .{ .r = 220, .g = 80, .b = 40, .a = 255 };
+        const bytes = try heap.dupe(u8, "seed image bytes");
+        errdefer heap.free(bytes);
+        const path = try heap.dupe(u8, "seed-test.png");
+        errdefer heap.free(path);
+        const owned = try heap.create(background.Image);
+        owned.* = .{
+            .bytes = bytes,
+            .path = path,
+            .width = 1,
+            .height = 1,
+            .pixels = .{ p0, &.{}, &.{}, &.{} },
+            .digest = @splat(0),
+            .extension = "png",
+            .extracted_colors = .{ .items = .{ 0xDC5028, 0x3388EE, 0, 0, 0, 0 }, .len = 2 },
+        };
+        break :blk owned;
+    };
+    defer image.release();
+    try ui.preview_image.adopt(image, "seed-test.png");
+    ui.draft.background_mode = .image;
+    ui.draft.image_path = try a.dupe(u8, "seed-test.png");
+    ui.syncSeedFromPreview(false);
+    try std.testing.expectEqual(@as(u32, 0xDC5028), ui.draft.dynamic_seed_color);
+
+    // Selecting the second extracted swatch persists cleanly.
+    ui.draft.dynamic_seed_color = 0x3388EE;
+    try execute(&ui, &store, .apply);
+    try store.reconcile();
+    const saved = store.snapshot().appearance;
+    try std.testing.expectEqual(appearance.ColorSource.background, saved.color_source);
+    try std.testing.expectEqual(appearance.DynamicStyle.expressive, saved.dynamic_style);
+    try std.testing.expectEqual(appearance.DynamicTone.light, saved.dynamic_tone);
+    try std.testing.expectEqual(@as(u32, 0x3388EE), saved.dynamic_seed_color);
 }

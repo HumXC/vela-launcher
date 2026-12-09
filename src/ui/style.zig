@@ -2,6 +2,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const appearance = @import("../core/appearance.zig");
+const dynamic_palette = @import("dynamic_palette.zig");
 
 pub const Palette = struct {
     background: dvui.Color,
@@ -27,7 +28,7 @@ pub const Palette = struct {
     log_fatal: dvui.Color,
 
     pub fn fromSettings(settings: appearance.Settings) Palette {
-        const source = appearance.palette(settings.preset);
+        const source = dynamic_palette.resolve(settings);
         var result: Palette = undefined;
         inline for (@typeInfo(Palette).@"struct".field_names) |name| {
             if (comptime std.mem.eql(u8, name, "transparent")) {
@@ -36,7 +37,9 @@ pub const Palette = struct {
                 @field(result, name) = rgb(@field(source, name));
             }
         }
-        result.background = rgb(settings.background_color);
+        if (settings.color_source == .preset or settings.background_mode == .solid) {
+            result.background = rgb(settings.background_color);
+        }
         inline for (.{ "surface", "inset", "sidebar" }) |name| {
             @field(result, name) = materialColor(@field(result, name), settings.panel_opacity, .control);
         }

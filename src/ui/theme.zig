@@ -437,7 +437,7 @@ pub fn applyAppearance(settings: appearance.Settings) void {
     current_radius = @floatFromInt(settings.corner_radius);
     current_panel_opacity = settings.panel_opacity;
     var value = dvui.themeGet();
-    value.dark = settings.preset != .frost;
+    value.dark = settings.isDark();
     applyColors(&value);
     dvui.currentWindow().themeSet(value);
 }
