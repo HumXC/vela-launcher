@@ -95,7 +95,7 @@ pub fn draw(
             .margin = R.all(0),
         };
         if (enabled) {
-            _ = components.standaloneDropdown(@src(), "同步方式", &mode_labels, .{ .choice = &state.mode }, .{}, opts);
+            _ = components.dropdown(@src(), "同步方式", &mode_labels, .{ .choice = &state.mode }, .{}, opts);
         } else {
             _ = components.disabledDropdown(@src(), mode_labels[state.mode], opts);
         }
@@ -131,7 +131,7 @@ pub fn draw(
                     const labels = arena.alloc([]const u8, doc.instances.len) catch return;
                     for (doc.instances, 0..) |inst, i| labels[i] = inst.name;
                     if (enabled) {
-                        _ = components.standaloneDropdown(@src(), "选择实例", labels, .{ .choice = &state.instance_index }, .{}, opts);
+                        _ = components.dropdown(@src(), "选择实例", labels, .{ .choice = &state.instance_index }, .{}, opts);
                     } else {
                         _ = components.disabledDropdown(@src(), labels[state.instance_index], opts);
                     }
@@ -145,7 +145,7 @@ pub fn draw(
                     const labels = arena.alloc([]const u8, preset_list.len) catch return;
                     for (preset_list, 0..) |preset, i| labels[i] = preset.name;
                     if (enabled) {
-                        _ = components.standaloneDropdown(@src(), "选择预设", labels, .{ .choice = &state.preset_index }, .{}, opts);
+                        _ = components.dropdown(@src(), "选择预设", labels, .{ .choice = &state.preset_index }, .{}, opts);
                     } else {
                         _ = components.disabledDropdown(@src(), labels[state.preset_index], opts);
                     }

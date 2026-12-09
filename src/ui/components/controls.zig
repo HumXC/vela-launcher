@@ -819,21 +819,32 @@ fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, cho
 
 /// Disabled dropdown trigger matching the shared dropdown geometry without opening a popup.
 pub fn disabledDropdown(src: std.builtin.SourceLocation, label: []const u8, options: dvui.Options) DropdownResult {
-    var control: dvui.ButtonWidget = undefined;
-    control.init(src, .{ .grayed = true, .draw_focus = false }, options.override(.{
+    var btn_opts = dropdownOptions(label, &.{label}).override(options).override(.{
         .role = .combo_box,
         .tab_index = 0,
-    }));
+    });
+    if (btn_opts.min_size_content) |msc| {
+        const pad = btn_opts.paddingGet();
+        const brd = btn_opts.borderGet();
+        const extra_h = pad.y + pad.h + brd.y + brd.h;
+        if (msc.h > extra_h) {
+            btn_opts.min_size_content = .{ .w = msc.w, .h = @max(theme.bodyFont().lineHeight(), msc.h - extra_h) };
+        }
+    }
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{ .grayed = true, .draw_focus = false }, btn_opts);
     defer control.deinit();
     buttonState(&control, false, false);
-    dvui.labelNoFmt(@src(), label, .{}, control.style().override(.{
+    dvui.labelNoFmt(@src(), label, .{ .ellipsize = true, .align_y = 0.5 }, control.style().override(.{
         .font = theme.bodyFont(),
         .color_text = .{ .color = theme.colors.muted },
         .padding = R.all(0),
-        .margin = .{ .w = theme.spacing.row_gap },
+        .margin = .{ .w = 20 },
         .gravity_y = 0.5,
         .expand = .horizontal,
+        .max_size_content = .width(0),
         .background = false,
+        .role = .none,
     }));
     dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{
         .gravity_x = 1,
