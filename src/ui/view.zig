@@ -25,6 +25,7 @@ const server_manager = @import("../application/server_manager.zig");
 const servers_view = @import("servers_view.zig");
 const logs_view = @import("logs_view.zig");
 const tasks_view = @import("tasks_view.zig");
+const toast = @import("toast.zig");
 const worlds_manager = @import("../application/worlds_manager.zig");
 const worlds_view = @import("worlds_view.zig");
 const accounts_manager = @import("../application/accounts_manager.zig");
@@ -408,6 +409,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             }
         },
     };
+    toast.draw(tasks_view.drawerRightInset());
     if (services.packs) |packs| @import("pack_view.zig").dialogs(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations);
     if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogsWithUpdater(model, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.content_updater);
     if (services.instances_ui) |ui| if (ui.manage_requested) {
@@ -836,8 +838,6 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
     defer dvui.clipSet(previous_clip);
     const previous_alpha = dvui.alpha(progress);
     defer dvui.alphaSet(previous_alpha);
-    favorites_install_picker.drawInstallBanner(@src(), services.favorites_batch, services.allow_mutations);
-    content_updates_modal.drawUpgradeBanner(@src(), services.content_updater, services.allow_mutations);
     switch (model.panel) {
         .home => try drawHome(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .players => drawAccountSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),

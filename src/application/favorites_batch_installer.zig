@@ -74,7 +74,6 @@ pub const InstallSnapshot = struct {
     skipped: usize = 0,
     failed: usize = 0,
     current_item: []const u8 = "",
-    dismissed: bool = false,
 };
 
 pub fn computeSignature(doc: *const favorites.Document, mc_version: []const u8, loader: config.Loader) u64 {
@@ -518,7 +517,6 @@ pub const Controller = struct {
     install_last_succeeded: usize = 0,
     install_last_skipped: usize = 0,
     install_last_failed: usize = 0,
-    install_dismissed: bool = false,
 
     pub fn init(a: A, io: Io, paths: *const instances.Paths, options: Options) !Controller {
         var arena: std.heap.ArenaAllocator = .init(a);
@@ -680,13 +678,9 @@ pub const Controller = struct {
         errdefer job.destroy();
         job.future = try self.io.concurrent(InstallJob.run, .{job});
         self.install_current = job;
-        self.install_dismissed = false;
         self.install_last_phase = .working;
     }
 
-    pub fn dismissInstallBanner(self: *Controller) void {
-        self.install_dismissed = true;
-    }
 
     pub fn installSnapshot(self: *const Controller) InstallSnapshot {
         if (self.install_current) |job| {
@@ -701,7 +695,6 @@ pub const Controller = struct {
                 .skipped = job.skipped.load(.acquire),
                 .failed = job.failed.load(.acquire),
                 .current_item = cur_name,
-                .dismissed = false,
             };
         }
         return .{
@@ -712,7 +705,6 @@ pub const Controller = struct {
             .succeeded = self.install_last_succeeded,
             .skipped = self.install_last_skipped,
             .failed = self.install_last_failed,
-            .dismissed = self.install_dismissed,
         };
     }
 
@@ -724,7 +716,6 @@ pub const Controller = struct {
         self.install_last_succeeded = job.succeeded.load(.acquire);
         self.install_last_skipped = job.skipped.load(.acquire);
         self.install_last_failed = job.failed.load(.acquire);
-        self.install_dismissed = false;
     }
 
     pub fn tick(self: *Controller) void {

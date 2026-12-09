@@ -1,4 +1,4 @@
-//! Modal dialog and non-blocking progress banner for batch checking and
+//! Modal dialog for batch checking and
 //! transactionally upgrading installed mods, resource packs, and shaders.
 const std = @import("std");
 const dvui = @import("dvui");
@@ -478,61 +478,4 @@ fn compactAction(src: std.builtin.SourceLocation, key: []const u8, label: []cons
         .background = false,
     });
     return enabled and btn.clicked();
-}
-
-/// Non-blocking status banner shown while or after upgrading resources.
-pub fn drawUpgradeBanner(src: std.builtin.SourceLocation, controller: ?*updater.Controller, allow_mutations: bool) void {
-    const ctrl = controller orelse return;
-    const snap = ctrl.upgradeSnapshot();
-    if (snap.phase == .idle or snap.dismissed) return;
-
-    const card = components.bentoPanel(src, .{
-        .tag = "content-batch-upgrade-banner",
-        .padding = .{ .x = 14, .w = 14, .y = 10, .h = 10 },
-        .margin = .{ .h = theme.spacing.row_gap },
-    });
-    defer card.deinit();
-
-    const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    defer row.deinit();
-
-    const message: []const u8 = switch (snap.phase) {
-        .working => if (snap.current_item.len != 0)
-            fmt("正在更新「{s}」的{s} ({d}/{d})：{s}", .{ snap.instance_name, kindTitle(snap.kind), snap.completed, snap.total, snap.current_item })
-        else
-            fmt("正在更新「{s}」的{s} ({d}/{d})…", .{ snap.instance_name, kindTitle(snap.kind), snap.completed, snap.total }),
-        .complete => if (snap.failed > 0)
-            fmt("「{s}」{s}更新完成：成功 {d} 项，失败 {d} 项", .{ snap.instance_name, kindTitle(snap.kind), snap.succeeded, snap.failed })
-        else
-            fmt("已成功更新「{s}」的 {d} 项{s}", .{ snap.instance_name, snap.succeeded, kindTitle(snap.kind) }),
-        .canceled => fmt("已取消「{s}」的{s}更新（已完成 {d}/{d}）", .{ snap.instance_name, kindTitle(snap.kind), snap.succeeded, snap.total }),
-        .idle => "",
-    };
-
-    dvui.labelNoFmt(@src(), message, .{ .ellipsize = true, .align_y = 0.5 }, .{
-        .font = theme.bodyFont(),
-        .color_text = .{ .color = if (snap.phase == .complete and snap.failed > 0) theme.colors.danger else theme.colors.foreground },
-        .gravity_y = 0.5,
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
-        .margin = .{ .w = 8 },
-        .background = false,
-    });
-
-    if (snap.phase == .working) {
-        if (compactAction(@src(), "upgrade-banner-cancel", "取消", allow_mutations)) {
-            ctrl.cancelAll();
-        }
-    } else {
-        if (compactAction(@src(), "upgrade-banner-dismiss", "关闭", true)) {
-            ctrl.dismissUpgrade();
-        }
-    }
 }

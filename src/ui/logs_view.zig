@@ -4,6 +4,7 @@ const logs = @import("../core/logs.zig");
 const game_launch = @import("../application/game_launch.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const toast = @import("toast.zig");
 const R = dvui.Rect;
 const row_height = theme.style.feedback.log_row_height;
 const clipboard_limit = 1024 * 1024;
@@ -803,6 +804,7 @@ pub const View = struct {
         const text = utf8Prefix(line.text, clipboard_limit);
         dvui.clipboardTextSet(text);
         self.copy_status = if (text.len < line.text.len) .limited else .copied;
+        if (text.len < line.text.len) toast.warning("已复制当前行（超过 1 MB 已截断）") else toast.success("已复制当前日志行");
     }
 
     fn copyLines(self: *View, lines: []const logs.Line, filtered: bool) void {
@@ -828,6 +830,7 @@ pub const View = struct {
         }
         dvui.clipboardTextSet(memory[0..used]);
         self.copy_status = if (limited) .limited else .copied;
+        if (limited) toast.warning("已复制日志（超过 1 MB 已截断）") else toast.success("已复制日志到剪贴板");
     }
 
     fn status(self: *View, controller: *game_launch.Controller, visible_count: usize) !void {

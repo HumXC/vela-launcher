@@ -128,7 +128,6 @@ pub const UpgradeSnapshot = struct {
     succeeded: usize = 0,
     failed: usize = 0,
     current_item: []const u8 = "",
-    dismissed: bool = false,
 };
 
 fn folderForKind(kind: local.Kind) []const u8 {
@@ -740,7 +739,6 @@ pub const Controller = struct {
                 .succeeded = job.succeeded.load(.acquire),
                 .failed = job.failed.load(.acquire),
                 .current_item = current_name,
-                .dismissed = false,
             };
         }
         return self.upgrade_snapshot;
@@ -761,9 +759,6 @@ pub const Controller = struct {
         self.check_snapshot = .{};
     }
 
-    pub fn dismissUpgrade(self: *Controller) void {
-        if (self.upgrade_job == null) self.upgrade_snapshot.dismissed = true;
-    }
 
     pub fn startCheck(self: *Controller, instance: config.Instance, kind: local.Kind, entries: []const local.Entry) !void {
         self.retireCheck();
@@ -883,7 +878,6 @@ pub const Controller = struct {
                     .succeeded = succeeded,
                     .failed = job.failed.load(.acquire),
                     .current_item = "",
-                    .dismissed = false,
                 };
                 self.upgrade_arena = arena;
                 // Invalidate check results after any successful upgrade so stale versions aren't shown.

@@ -17,9 +17,17 @@ const DrawerState = struct {
     target_open: bool = false,
     slide_from: f32 = 0,
     slide_to: f32 = 0,
+    right_inset: f32 = 0,
     drawer_rect: ?dvui.Rect.Physical = null,
     tab_rect: ?dvui.Rect.Physical = null,
 };
+
+pub fn drawerRightInset() f32 {
+    if (builtin.is_test) return 0;
+    const drawer_id = dvui.currentWindow().data().id.update("vela-task-drawer");
+    const state = dvui.dataGetPtrDefault(null, drawer_id, "_vela_task_drawer", DrawerState, .{});
+    return state.right_inset;
+}
 
 fn animLerp(id: dvui.Id, name: []const u8, from: f32, to: f32) f32 {
     const progress = if (dvui.animationGet(id, name)) |a| a.value() else 1.0;
@@ -479,6 +487,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
     const drawer_h: f32 = @max(180, screen.h - 2 * drawer_margin);
     const drawer_x: f32 = screen.x + screen.w - (drawer_w + drawer_margin) * slide_t;
     const drawer_y: f32 = screen.y + drawer_margin;
+    state.right_inset = if (slide_t > 0.01) (drawer_w + drawer_margin) * slide_t else 0;
 
     // 1. Edge-docked pull-tab handle
     const tab_w: f32 = 24;
