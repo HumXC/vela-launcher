@@ -40,6 +40,7 @@ const worlds_manager = @import("application/worlds_manager.zig");
 const worlds_view = @import("ui/worlds_view.zig");
 const favorites = @import("core/favorites.zig");
 const favorites_view = @import("ui/favorites_view.zig");
+const favorites_batch_installer = @import("application/favorites_batch_installer.zig");
 pub const dvui_app: dvui.App = .{
     .config = .{ .startFn = start },
     .initFn = init,
@@ -104,6 +105,7 @@ const AppState = struct {
     mods_ui: mods_view.Ui = undefined,
     favorites_store: favorites.Store = undefined,
     favorites_ui: favorites_view.Ui = .{},
+    favorites_batch: favorites_batch_installer.Controller = undefined,
     ordinary_creation: instance_creation_controller.Controller = undefined,
     packs: @import("ui/pack_page.zig").Page = undefined,
     fatal_frame_error: ?anyerror = null,
@@ -140,6 +142,7 @@ const AppState = struct {
             .ordinary_creation = &self.ordinary_creation,
             .pack_creation = &self.packs.installer,
             .pack_catalog = &self.packs.browser,
+            .favorites_batch = &self.favorites_batch,
         };
     }
 
@@ -171,6 +174,7 @@ const AppState = struct {
             .mods_ui = &self.mods_ui,
             .favorites = &self.favorites_store,
             .favorites_ui = &self.favorites_ui,
+            .favorites_batch = &self.favorites_batch,
         };
     }
 
@@ -410,11 +414,20 @@ const AppState = struct {
         errdefer self.favorites_store.deinit();
         self.favorites_ui = favorites_view.Ui.init(main_init.gpa, main_init.io);
         errdefer self.favorites_ui.deinit();
+        const favorites_mutation = self.leases.mutation(4);
+        self.favorites_batch = try favorites_batch_installer.Controller.init(main_init.gpa, main_init.io, &self.paths, .{
+            .lease = .{ .context = favorites_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback },
+            .transport_options = .{ .allow_curseforge = true, .download_budget = &self.download_budget, .cache_root = self.paths.cache, .approved_download_hosts = &.{ "cdn.modrinth.com", "edge.forgecdn.net" } },
+            .allow_curseforge_remote = true,
+            .download_connections = self.configuration.snapshot().settings.download_connections,
+        });
+        errdefer self.favorites_batch.deinit();
         self.ordinary_creation = try instance_creation_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .task_registry = &self.tasks });
         errdefer self.ordinary_creation.deinit(self.creationServices());
         self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.ordinary_creation, &self.download_budget);
         errdefer self.packs.deinit(self.creationServices());
         self.packs.ui.picker_service = &self.picker;
+        self.packs.favorites_batch = &self.favorites_batch;
         try self.window.init(win);
         errdefer self.window.deinit();
         try fonts.install(win);
@@ -429,6 +442,7 @@ const AppState = struct {
         self.window.deinit();
         self.launcher.deinit();
         self.mods.deinit();
+        self.favorites_batch.deinit();
         self.favorites_ui.deinit();
         self.favorites_store.deinit();
         self.mods_ui.deinit();
@@ -474,7 +488,12 @@ const AppState = struct {
             return .ok;
         }
         if (self.policy.shutdown == .none) self.packs.syncActive(self.model.panel == .instances and self.instances_ui.mode == .packs, self.creationServices());
-        if (self.policy.shutdown == .none) self.favorites_ui.syncActive(self.model.panel == .favorites);
+        if (self.policy.shutdown == .none) {
+            const fav_picker_open = self.model.panel == .instances and
+                ((self.instances_ui.mode == .create and self.instances_ui.wizard.step == .confirm and self.instances_ui.wizard.favorites_choice.expanded) or
+                    (self.instances_ui.mode == .packs and self.packs.ui.route == .confirm and self.packs.ui.favorites_choice.expanded));
+            self.favorites_ui.syncActive(self.model.panel == .favorites or fav_picker_open);
+        }
         const main_init = dvui.App.main_init orelse return error.MissingAppInit;
         self.runtime().tick(self.policy.shutdown != .canceling);
         try @import("core/proxy_policy.zig").setDefault(main_init.io, self.configuration.snapshot().settings.proxy, main_init.environ_map);
@@ -544,6 +563,16 @@ const AppState = struct {
             if (settings.curseforge_credential_ref) |reference| cf_policy.credential_ref = reference[0..32].*;
             try self.content.setCurseForgePolicy(cf_policy);
             try self.packs.configure(cf_policy, settings.download_connections);
+            self.favorites_batch.configure(cf_policy, settings.download_connections);
+        }
+        if (self.policy.shutdown == .none and !self.ordinary_creation.ownership().pinned and !self.packs.installer.isBusy()) {
+            if (self.favorites_batch.queuedInstanceId()) |queued_id| {
+                if (instance_paths.findById(self.configuration.snapshot(), queued_id)) |created| {
+                    self.favorites_batch.startQueued(created.*) catch {};
+                } else if (!self.instance_manager.isBusy() and self.instance_manager.snapshot().phase != .awaiting_publication) {
+                    self.favorites_batch.clearQueued();
+                }
+            }
         }
         const closing_operations = self.runtime().shutdownSummary();
         self.policy.confirm_operations = closing_operations.any();

@@ -12,6 +12,8 @@ const java_manager = @import("../application/java_manager.zig");
 const preview_types = @import("../application/version_preview_types.zig");
 const java_picker = @import("java_creation_picker.zig");
 const favorites = @import("../core/favorites.zig");
+const favorites_batch_mod = @import("../application/favorites_batch_installer.zig");
+const favorites_picker = @import("favorites_install_picker.zig");
 
 pub const Route = enum { catalog, detail, local, confirm };
 pub const Intent = union(enum) { search, refresh, page: u32, project: usize, back, import_file, choose_archive, inspect_archive, prepare, install, cancel, dismiss, retry_publication, view_instance, manual: usize, optional: struct { index: usize, include: bool } };
@@ -33,6 +35,8 @@ pub const Presentation = struct {
     java_preview: preview_types.Snapshot = .{},
     registered_java: []const java_manager.Runtime = &.{},
     favorites: ?*favorites.Store = null,
+    favorites_batch: ?*favorites_batch_mod.Controller = null,
+    favorites_icons: ?*icons.Manager = null,
 };
 pub const Ui = struct {
     allocator: std.mem.Allocator,
@@ -71,11 +75,13 @@ pub const Ui = struct {
     task_visible: bool = false,
     icon_cache: ?icons.Manager = null,
     java_choice: java_picker.State = .{},
+    favorites_choice: favorites_picker.State = .{},
 
     pub fn init(a: std.mem.Allocator) Ui {
         return .{ .allocator = a, .catalog_owner = .init(a), .detail_owner = .init(a) };
     }
     pub fn deinit(self: *Ui) void {
+        self.favorites_choice.deinit(self.allocator);
         self.discardPicker();
         if (self.icon_cache) |*cache| cache.deinit();
         self.detail_owner.deinit();
@@ -416,6 +422,7 @@ fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
     if (state.pack) |pack| {
         packSummary(pack);
         java_picker.draw(@src(), &ui.java_choice, state.java_preview, pack.minecraft_version, state.registered_java, ready, "pack-confirm");
+        favorites_picker.draw(@src(), ui.allocator, &ui.favorites_choice, state.favorites, state.favorites_batch, state.favorites_icons, pack.minecraft_version, pack.loader, ready, "pack-confirm");
         var has_optional = false;
         for (0..pack.sourceFileCount()) |i| {
             if (!pack.sourceFile(i).required) {

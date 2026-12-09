@@ -96,6 +96,7 @@ pub const WizardState = struct {
     name_custom: bool = false,
     name_focus: NameFocus = .idle,
     java_choice: @import("../java_creation_picker.zig").State = .{},
+    favorites_choice: @import("../favorites_install_picker.zig").State = .{},
 };
 pub const Draft = struct {
     id: ?[]u8 = null,
@@ -221,11 +222,15 @@ pub const Ui = struct {
     wizard: WizardState = .{},
     /// Reassigned by page integration before drawing; never dereference between frames.
     java_preview: @import("../../application/version_preview_types.zig").Snapshot = .{},
+    favorites_store: ?*@import("../../core/favorites.zig").Store = null,
+    favorites_batch: ?*@import("../../application/favorites_batch_installer.zig").Controller = null,
+    favorites_icons: ?*@import("../resource_icons.zig").Manager = null,
 
     pub fn init(a: Allocator) Ui {
         return .{ .allocator = a };
     }
     pub fn deinit(self: *Ui) void {
+        self.wizard.favorites_choice.deinit(self.allocator);
         self.draft.deinit(self.allocator);
         self.task.deinit(self.allocator);
         if (self.pending) |p| if (p.text) |s| self.allocator.free(s);
@@ -256,6 +261,7 @@ pub const Ui = struct {
         self.submitted = false;
         self.settings_failure_scroll_pending = false;
         self.catalogue_requested = false;
+        self.wizard.favorites_choice.deinit(self.allocator);
         self.wizard = .{};
     }
 };
@@ -659,6 +665,15 @@ fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: a
         ui.task.failAdmission(ui.allocator, .creating, text(&ui.draft.name), err);
         return err;
     };
+    if (ui.favorites_batch) |batch_ctrl| {
+        const snap = batch_ctrl.resolveSnapshot();
+        if (std.mem.eql(u8, snap.minecraft_version, instance.minecraft_version) and snap.loader == instance.loader) {
+            if (ui.wizard.favorites_choice.collectSelected(ui.allocator, snap)) |targets| {
+                defer ui.allocator.free(targets);
+                if (targets.len != 0) batch_ctrl.queueForInstance(instance.id, targets) catch {};
+            } else |_| {}
+        }
+    }
     ui.submitted = true;
     ui.creation_active = true;
     ui.failure = null;

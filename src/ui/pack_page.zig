@@ -32,6 +32,7 @@ pub const Page = struct {
     pending_offset: u32 = 0,
     download_connections: u16 = 8,
     download_budget: *@import("../core/downloader.zig").Budget,
+    favorites_batch: ?*@import("../application/favorites_batch_installer.zig").Controller = null,
     pub fn init(a: A, io: std.Io, paths: *const paths_mod.Paths, coordinator: *creation.Controller, download_budget: *@import("../core/downloader.zig").Budget) !Page {
         var browser = try catalog.Controller.init(a, io, .{ .transport_options = .{ .allow_curseforge = true, .download_budget = download_budget, .cache_root = paths.cache } });
         errdefer browser.deinit();
@@ -225,6 +226,7 @@ pub const Page = struct {
         self.ui.failure = null;
         self.ui.detail_scroll = .{};
         self.ui.java_choice = .{};
+        self.ui.favorites_choice.reset(self.allocator);
     }
     fn loader(choice: usize) ?@import("../core/config.zig").Loader {
         return switch (choice) {
@@ -409,6 +411,17 @@ pub const Page = struct {
                 defer self.allocator.free(id);
                 const java_resolution = self.ui.java_choice.resolution();
                 try self.installer.start(.{ .id = id, .name = name, .minecraft_version = "", .java_path = java_resolution.java_path }, java_resolution.policy, services);
+                if (self.favorites_batch) |batch_ctrl| {
+                    if (self.installer.snapshot().pack_plan) |pack| {
+                        const snap = batch_ctrl.resolveSnapshot();
+                        if (std.mem.eql(u8, snap.minecraft_version, pack.minecraft_version) and snap.loader == pack.loader) {
+                            if (self.ui.favorites_choice.collectSelected(self.allocator, snap)) |targets| {
+                                defer self.allocator.free(targets);
+                                if (targets.len != 0) batch_ctrl.queueForInstance(id, targets) catch {};
+                            } else |_| {}
+                        }
+                    }
+                }
                 self.ui.task_visible = true;
             },
             .cancel => self.installer.cancel(services),

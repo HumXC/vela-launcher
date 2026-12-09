@@ -7,6 +7,7 @@ const manager_module = @import("../../application/instances_manager.zig");
 const library = @import("../../application/game_library.zig");
 const java_module = @import("../../application/java_manager.zig");
 const java_picker = @import("../java_creation_picker.zig");
+const favorites_picker = @import("../favorites_install_picker.zig");
 const inst_state = @import("state.zig");
 const R = dvui.Rect;
 const metrics = inst_state.metrics;
@@ -357,6 +358,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 wizardSummary(@src(), "instance-wizard-summary-loader", if (ui.draft.loader == .vanilla) "Mod Loader: 不使用 Mod 加载器" else fmt("Mod Loader: {s} {s}", .{ loaderTitle(ui.draft.loader), ui.draft.loader_version orelse "" }));
             }
             java_picker.draw(@src(), &ui.wizard.java_choice, ui.java_preview, ui.draft.base, registered_java, !locked, "instance-wizard");
+            favorites_picker.draw(@src(), ui.allocator, &ui.wizard.favorites_choice, ui.favorites_store, ui.favorites_batch, ui.favorites_icons, ui.draft.base, ui.draft.loader, !locked, "instance-wizard");
         },
     }
 }

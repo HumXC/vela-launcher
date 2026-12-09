@@ -36,6 +36,8 @@ const mods_view = @import("mods_view.zig");
 const mods_page = @import("mods_page.zig");
 const favorites = @import("../core/favorites.zig");
 const favorites_view = @import("favorites_view.zig");
+const favorites_batch_installer = @import("../application/favorites_batch_installer.zig");
+const favorites_install_picker = @import("favorites_install_picker.zig");
 
 pub fn boundedSidebarWidth(requested: f32, available: f32) f32 {
     const upper = @max(1, @min(500, available - 280));
@@ -195,6 +197,7 @@ pub const Services = struct {
     mods_ui: ?*mods_view.Ui = null,
     favorites: ?*favorites.Store = null,
     favorites_ui: ?*favorites_view.Ui = null,
+    favorites_batch: ?*favorites_batch_installer.Controller = null,
     ordinary_creation: ?*instance_creation_controller.Controller = null,
     allow_mutations: bool = true,
 };
@@ -251,7 +254,12 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
     const snapshot = library.snapshot();
     const java_preview = library.previewSnapshot();
-    if (services.instances_ui) |ui| ui.java_preview = java_preview;
+    if (services.instances_ui) |ui| {
+        ui.java_preview = java_preview;
+        ui.favorites_store = services.favorites;
+        ui.favorites_batch = services.favorites_batch;
+        ui.favorites_icons = if (services.favorites_ui) |fui| if (fui.icon_cache) |*cache| cache else null else null;
+    }
     if (java_preview.phase == .loading) dvui.timer(dvui.parentGet().data().id.update("instance-java-preview-poll"), 100_000);
     if (services.avatars) |avatars| {
         avatars.beginPicker(model.panel == .players);
@@ -703,6 +711,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
     defer dvui.clipSet(previous_clip);
     const previous_alpha = dvui.alpha(progress);
     defer dvui.alphaSet(previous_alpha);
+    favorites_install_picker.drawInstallBanner(@src(), services.favorites_batch, services.allow_mutations);
     switch (model.panel) {
         .home => try drawHome(model, launcher.snapshot(), pending, services),
         .players => drawAccountSelection(model, launcher.snapshot(), pending, services),
@@ -736,6 +745,8 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
                     pack_presentation.java_preview = ui.java_preview;
                     pack_presentation.registered_java = manager.entries();
                     pack_presentation.favorites = services.favorites;
+                    pack_presentation.favorites_batch = services.favorites_batch;
+                    pack_presentation.favorites_icons = if (services.favorites_ui) |fui| if (fui.icon_cache) |*cache| cache else null else null;
                     @import("pack_view.zig").draw(&packs.ui, pack_presentation, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
                 } else instances_view.drawWithEnabled(ui, services.configuration, manager_, snapshot, manager.entries(), !gates.instances);
             }

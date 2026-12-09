@@ -353,17 +353,10 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         const search_row = plain(@src(), .vertical, .{ .margin = .{ .y = theme.spacing.card_gap, .h = theme.spacing.card_gap } });
         defer search_row.deinit();
         var input: dvui.TextEntryWidget = undefined;
-        const font = theme.bodyFont();
-        const geometry = theme.textEntryGeometry(font.textHeight(), 0);
-        input.init(@src(), .{ .text = .{ .buffer = &ui.search } }, theme.controlOptions(font.textHeight()).override(.{
+        input.init(@src(), .{ .text = .{ .buffer = &ui.search } }, components.entryOptions("搜索收藏", .{
             .tag = "favorites-search",
-            .label = .{ .text = "搜索收藏" },
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .min_size_content = geometry.content,
-            .padding = geometry.padding,
-            .margin = R.all(0),
-            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .standalone = true,
+            .gap_after = 0,
         }));
         const was_empty = input.len == 0;
         if (was_empty) _ = input.textLayout.selectionGet(0);
@@ -697,16 +690,9 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             components.fieldLabel(@src(), "分组名称");
             {
                 var input: dvui.TextEntryWidget = undefined;
-                const font = theme.bodyFont();
-                const geometry = theme.textEntryGeometry(font.textHeight(), 0);
-                input.init(@src(), .{ .text = .{ .buffer = &ui.modal_name } }, theme.controlOptions(font.textHeight()).override(.{
+                input.init(@src(), .{ .text = .{ .buffer = &ui.modal_name } }, components.entryOptions("分组名称", .{
                     .tag = "favorites-group-name",
-                    .label = .{ .text = "分组名称" },
-                    .expand = .horizontal,
-                    .max_size_content = .width(0),
-                    .min_size_content = geometry.content,
-                    .padding = geometry.padding,
-                    .margin = R.all(0),
+                    .gap_after = 0,
                 }));
                 const was_empty = input.len == 0;
                 if (was_empty) _ = input.textLayout.selectionGet(0);

@@ -7,7 +7,7 @@ const config = @import("config.zig");
 const worlds = @import("worlds.zig");
 const Atomic = std.atomic.Value;
 const max_id_bytes = 200;
-pub const mutation_slots = 4;
+pub const mutation_slots = 5;
 
 const Reservation = struct {
     id: [max_id_bytes]u8 = undefined,
