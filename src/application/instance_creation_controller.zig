@@ -97,7 +97,7 @@ fn optionalEqual(a: ?[]const u8, b: ?[]const u8) bool {
 fn sameRow(a: config.Instance, b: config.Instance) bool {
     return textEqual(a.id, b.id) and textEqual(a.name, b.name) and textEqual(a.minecraft_version, b.minecraft_version) and
         a.loader == b.loader and optionalEqual(a.loader_version, b.loader_version) and optionalEqual(a.java_path, b.java_path) and
-        a.min_memory_mb == b.min_memory_mb and a.max_memory_mb == b.max_memory_mb and a.debug_launch == b.debug_launch and
+        a.min_memory_mb == b.min_memory_mb and a.max_memory_mb == b.max_memory_mb and a.debug_launch == b.debug_launch and a.disable_forge_early_window == b.disable_forge_early_window and
         (if (a.origin) |v| if (b.origin) |w| v.kind == w.kind and textEqual(v.project_id, w.project_id) and textEqual(v.version_id, w.version_id) else false else b.origin == null);
 }
 fn checkEnvironment(env: metadata.rules.Environment) !void {
@@ -655,6 +655,7 @@ pub const Controller = struct {
                         .min_memory_mb = owned_row.min_memory_mb,
                         .max_memory_mb = owned_row.max_memory_mb,
                         .debug_launch = owned_row.debug_launch,
+                        .disable_forge_early_window = owned_row.disable_forge_early_window,
                     },
                 }) catch {};
             }

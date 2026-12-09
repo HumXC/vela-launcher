@@ -16,22 +16,33 @@
   fontconfig,
   zenity,
   xdg-utils,
+  xorg,
+  useX11 ? false,
 }:
 let
-  libraries = lib.optionals stdenv.hostPlatform.isLinux [
-    stdenv.cc.cc.lib
-    stdenv.cc.libc
-    alsa-lib
-    dbus
-    libdecor
-    libusb1
-    libxkbcommon
-    wayland
-    libglvnd
-    vulkan-loader
-    udev
-    libsecret
+  x11Libraries = [
+    xorg.libX11
+    xorg.libXext
+    xorg.libXcursor
+    xorg.libXrandr
+    xorg.libXxf86vm
   ];
+  libraries =
+    lib.optionals stdenv.hostPlatform.isLinux [
+      stdenv.cc.cc.lib
+      stdenv.cc.libc
+      alsa-lib
+      dbus
+      libdecor
+      libusb1
+      libxkbcommon
+      wayland
+      libglvnd
+      vulkan-loader
+      udev
+      libsecret
+    ]
+    ++ lib.optionals (stdenv.hostPlatform.isLinux && useX11) x11Libraries;
   desktopItem = makeDesktopItem {
     name = "vela";
     desktopName = "Vela Launcher";
@@ -79,6 +90,7 @@ in
         # Scope library lookup to this process without rewriting Zig ELF metadata.
         makeWrapper ${stdenv.cc.bintools.dynamicLinker} "$out/bin/vela" \
           --add-flags "--library-path ${lib.makeLibraryPath libraries} $out/libexec/vela" \
+          ${lib.optionalString useX11 "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath x11Libraries}"} \
           --prefix PATH : ${
             lib.makeBinPath [
               fontconfig

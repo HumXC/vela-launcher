@@ -3,9 +3,10 @@
   stdenv,
   fetchurl,
   callPackage,
+  useX11 ? false,
 }:
 let
-  runtime = callPackage ./runtime.nix { };
+  runtime = callPackage ./runtime.nix { inherit useX11; };
   version = "0.1.1";
   releases = {
     x86_64-linux = {

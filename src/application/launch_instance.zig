@@ -2,6 +2,7 @@
 //! and managers and must be consumed before either owner changes.
 const std = @import("std");
 const config = @import("../core/config.zig");
+const forge_wayland = @import("../core/forge_wayland.zig");
 const instances = @import("../core/instances.zig");
 const java = @import("java_manager.zig");
 const accounts = @import("accounts_manager.zig");
@@ -20,6 +21,7 @@ pub const Selection = struct {
         defer session.deinit();
         const directory = try std.fs.path.join(allocator, &.{ launcher.root, "versions", self.instance.name });
         defer allocator.free(directory);
+        forge_wayland.syncIfInstanceExists(allocator, io, directory, self.instance);
         const endpoint = try serverEndpoint(self.document, self.instance.id);
         const args = arguments(self.document, self.instance, self.java_path, self.java_candidates, &session, launcher.root, directory, endpoint);
         // startWithOptions synchronously deep-copies all borrowed request/options

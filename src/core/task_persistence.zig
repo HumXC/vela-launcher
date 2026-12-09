@@ -22,6 +22,7 @@ pub const InstanceRecipe = struct {
     min_memory_mb: ?u32 = null,
     max_memory_mb: ?u32 = null,
     debug_launch: bool = false,
+    disable_forge_early_window: bool = true,
 };
 
 pub const Entry = struct {
@@ -51,6 +52,7 @@ fn cloneEntry(a: Allocator, entry: Entry) !Entry {
             .min_memory_mb = entry.instance.min_memory_mb,
             .max_memory_mb = entry.instance.max_memory_mb,
             .debug_launch = entry.instance.debug_launch,
+            .disable_forge_early_window = entry.instance.disable_forge_early_window,
         },
     };
 }

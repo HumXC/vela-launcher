@@ -31,6 +31,7 @@ pub const Instance = struct {
     min_memory_mb: ?u32 = null,
     max_memory_mb: ?u32 = null,
     debug_launch: bool = false,
+    disable_forge_early_window: bool = true,
     origin: ?Origin = null,
 };
 pub const Server = struct {

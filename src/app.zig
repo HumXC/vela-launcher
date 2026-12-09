@@ -222,12 +222,18 @@ const AppState = struct {
         if (actions.hide and !self.shutdown_waiting_picker) self.window.hide() catch |err| {
             std.log.warn("Cannot hide launcher window: {s}", .{@errorName(err)});
         };
-        if (actions.restore) self.window.restoreAndFocus() catch |err| {
-            std.log.warn("Cannot restore launcher window: {s}", .{@errorName(err)});
-        };
-        if (actions.prompt_background) self.window.showForPrompt() catch |err| {
-            std.log.warn("Cannot show shutdown confirmation: {s}", .{@errorName(err)});
-        };
+        if (actions.restore) {
+            self.window.restoreAndFocus() catch |err| {
+                std.log.warn("Cannot restore launcher window: {s}", .{@errorName(err)});
+            };
+            dvui.refresh(null, @src(), null);
+        }
+        if (actions.prompt_background) {
+            self.window.showForPrompt() catch |err| {
+                std.log.warn("Cannot show shutdown confirmation: {s}", .{@errorName(err)});
+            };
+            dvui.refresh(null, @src(), null);
+        }
         if (actions.cancel_background) {
             if (actions.pause_background) self.tasks.pauseAllPausable();
             java_view.discardPicker(&self.java_ui);

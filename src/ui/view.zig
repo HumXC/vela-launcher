@@ -385,6 +385,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                                     .min_memory_mb = entry.instance.min_memory_mb,
                                     .max_memory_mb = entry.instance.max_memory_mb,
                                     .debug_launch = entry.instance.debug_launch,
+                                    .disable_forge_early_window = entry.instance.disable_forge_early_window,
                                 };
                                 const java_policy: instance_creation_controller.JavaPolicy = switch (entry.instance.java_policy) {
                                     .auto => .auto,

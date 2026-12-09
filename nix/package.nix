@@ -10,6 +10,7 @@
   glslang,
   apple-sdk,
   pkgsStatic,
+  useX11 ? false,
 }:
 let
   # Zig 0.17 crashes when linking the Nix Apple iconv dylib; its static build works.
@@ -51,7 +52,7 @@ let
         }
       );
   };
-  runtime = callPackage ./runtime.nix { };
+  runtime = callPackage ./runtime.nix { inherit useX11; };
 in
 stdenv.mkDerivation {
   pname = "vela";

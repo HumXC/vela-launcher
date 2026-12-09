@@ -20,6 +20,7 @@
   fontconfig,
   xdg-utils,
   libxkbcommon,
+  xorg,
   zulu21,
   zulu25,
   wayland-scanner,
@@ -112,6 +113,11 @@ mkShellNoCC (
       udev
       libglvnd
       libsecret
+      xorg.libX11
+      xorg.libXext
+      xorg.libXcursor
+      xorg.libXrandr
+      xorg.libXxf86vm
     ];
   }
   // lib.optionalAttrs stdenv.hostPlatform.isDarwin {

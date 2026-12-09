@@ -106,12 +106,14 @@ pub const Draft = struct {
     original_min_memory: ?u32 = null,
     original_memory: ?u32 = null,
     original_debug: bool = false,
+    original_disable_forge_early_window: bool = true,
     installed: bool = false,
     /// Launch-options persistence; the editor chooses a registered runtime.
     java_path: [4097]u8 = @splat(0),
     min_memory: [11]u8 = @splat(0),
     memory: [11]u8 = @splat(0),
     debug_launch: bool = false,
+    disable_forge_early_window: bool = true,
     base: ?[]u8 = null,
     loader: config.Loader = .vanilla,
     loader_version: ?[]u8 = null,
@@ -141,11 +143,13 @@ pub const Draft = struct {
         if (instance.min_memory_mb) |m| _ = try std.fmt.bufPrint(draft.min_memory[0 .. draft.min_memory.len - 1], "{d}", .{m});
         if (instance.max_memory_mb) |m| _ = try std.fmt.bufPrint(draft.memory[0 .. draft.memory.len - 1], "{d}", .{m});
         draft.debug_launch = instance.debug_launch;
+        draft.disable_forge_early_window = instance.disable_forge_early_window;
         draft.installed = true;
         if (instance.java_path) |s| try setText(&draft.original_java_path, s);
         draft.original_min_memory = instance.min_memory_mb;
         draft.original_memory = instance.max_memory_mb;
         draft.original_debug = instance.debug_launch;
+        draft.original_disable_forge_early_window = instance.disable_forge_early_window;
         if (instance.origin) |o| {
             const project = try a.dupe(u8, o.project_id);
             errdefer a.free(project);
@@ -175,12 +179,12 @@ pub const Draft = struct {
         if (!validText(base, false)) return error.InvalidMinecraftVersion;
         if (self.loader != .vanilla and self.loader_version == null) return error.LoaderVersionRequired;
         if (self.loader_version) |version| if (!validText(version, false)) return error.InvalidLoaderVersion;
-        return .{ .id = self.id orelse return error.InvalidId, .name = name, .minecraft_version = base, .loader = self.loader, .loader_version = self.loader_version, .java_path = if (java.len == 0) null else java, .min_memory_mb = min_memory, .max_memory_mb = memory, .debug_launch = self.debug_launch, .origin = self.origin };
+        return .{ .id = self.id orelse return error.InvalidId, .name = name, .minecraft_version = base, .loader = self.loader, .loader_version = self.loader_version, .java_path = if (java.len == 0) null else java, .min_memory_mb = min_memory, .max_memory_mb = memory, .debug_launch = self.debug_launch, .disable_forge_early_window = self.disable_forge_early_window, .origin = self.origin };
     }
     pub fn original(self: *const Draft) !config.Instance {
         if (!self.installed) return error.InvalidAction;
         const java = text(&self.original_java_path);
-        return .{ .id = self.id orelse return error.InvalidId, .name = text(&self.original_name), .minecraft_version = self.base orelse return error.MinecraftVersionRequired, .loader = self.loader, .loader_version = self.loader_version, .java_path = if (java.len == 0) null else java, .min_memory_mb = self.original_min_memory, .max_memory_mb = self.original_memory, .debug_launch = self.original_debug, .origin = self.origin };
+        return .{ .id = self.id orelse return error.InvalidId, .name = text(&self.original_name), .minecraft_version = self.base orelse return error.MinecraftVersionRequired, .loader = self.loader, .loader_version = self.loader_version, .java_path = if (java.len == 0) null else java, .min_memory_mb = self.original_min_memory, .max_memory_mb = self.original_memory, .debug_launch = self.original_debug, .disable_forge_early_window = self.original_disable_forge_early_window, .origin = self.origin };
     }
 
     pub fn dirty(self: *const Draft) bool {
@@ -189,7 +193,7 @@ pub const Draft = struct {
         const memory = parseMemory(text(&self.memory)) catch return true;
         return !std.mem.eql(u8, text(&self.name), text(&self.original_name)) or
             !std.mem.eql(u8, text(&self.java_path), text(&self.original_java_path)) or
-            min_memory != self.original_min_memory or memory != self.original_memory or self.debug_launch != self.original_debug;
+            min_memory != self.original_min_memory or memory != self.original_memory or self.debug_launch != self.original_debug or self.disable_forge_early_window != self.original_disable_forge_early_window;
     }
 };
 

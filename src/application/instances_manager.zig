@@ -1,6 +1,7 @@
 //! Main-thread owner of publication. Workers own requests, filesystem results and cancellation.
 const std = @import("std");
 const config = @import("../core/config.zig");
+const forge_wayland = @import("../core/forge_wayland.zig");
 const instances = @import("../core/instances.zig");
 const tasks = @import("../core/tasks.zig");
 const worlds = @import("../core/worlds.zig");
@@ -189,7 +190,7 @@ fn sameIdentity(a: config.Instance, b: config.Instance) bool {
     return b.origin == null;
 }
 pub fn sameInstance(a: config.Instance, b: config.Instance) bool {
-    return sameIdentity(a, b) and sameOptional(a.java_path, b.java_path) and a.min_memory_mb == b.min_memory_mb and a.max_memory_mb == b.max_memory_mb and a.debug_launch == b.debug_launch;
+    return sameIdentity(a, b) and sameOptional(a.java_path, b.java_path) and a.min_memory_mb == b.min_memory_mb and a.max_memory_mb == b.max_memory_mb and a.debug_launch == b.debug_launch and a.disable_forge_early_window == b.disable_forge_early_window;
 }
 fn validateRequest(instance: config.Instance) !void {
     if (!config.validId(instance.id)) return error.InvalidId;
@@ -274,7 +275,12 @@ const Job = struct {
                     self.result.?.instance.min_memory_mb = edited.min_memory_mb;
                     self.result.?.instance.max_memory_mb = edited.max_memory_mb;
                     self.result.?.instance.debug_launch = edited.debug_launch;
+                    self.result.?.instance.disable_forge_early_window = edited.disable_forge_early_window;
                 }
+                if (std.fs.path.join(a, &.{ self.root, ".minecraft", "versions", self.result.?.instance.name })) |inst_dir| {
+                    defer a.free(inst_dir);
+                    forge_wayland.syncIfInstanceExists(a, self.io, inst_dir, self.result.?.instance);
+                } else |_| {}
             },
             .deleting => {
                 control.report(.finalizing, 0, null);
@@ -284,6 +290,10 @@ const Job = struct {
                 const adapter = self.installer orelse return error.InstallAdapterUnavailable;
                 self.installed = try adapter.run(adapter.context, a, self.io, .{ .root = self.root, .instance = self.request, .lease = worker_lease, .namespace_token = self.namespace_token, .download_connections = self.download_connections, .download_budget = self.download_budget, .installer_java = self.installer_java, .metadata = self.metadata, .precommit = self.precommit }, control);
                 // Adapter success is a committed transaction: a late token cannot undo it.
+                if (std.fs.path.join(a, &.{ self.root, ".minecraft", "versions", self.installed.?.instance.name })) |inst_dir| {
+                    defer a.free(inst_dir);
+                    forge_wayland.syncIfInstanceExists(a, self.io, inst_dir, self.installed.?.instance);
+                } else |_| {}
             },
             .loading_loaders => {
                 const adapter = self.catalogue_adapter orelse return error.LoaderCatalogueUnavailable;
@@ -811,6 +821,10 @@ pub const Manager = struct {
         var document = doc.*;
         document.instances = entries;
         try store.update(document);
+        if (std.fs.path.join(self.allocator, &.{ self.root, ".minecraft", "versions", updated.name })) |inst_dir| {
+            defer self.allocator.free(inst_dir);
+            forge_wayland.syncIfInstanceExists(self.allocator, self.io, inst_dir, updated);
+        } else |_| {}
     }
     pub fn select(_: *Manager, store: *config.Store, id: []const u8) !void {
         var doc = store.snapshot().*;

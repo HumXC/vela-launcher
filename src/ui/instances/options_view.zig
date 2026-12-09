@@ -4,6 +4,7 @@ const theme = @import("../theme.zig");
 const components = @import("../components.zig");
 const manager_module = @import("../../application/instances_manager.zig");
 const java_module = @import("../../application/java_manager.zig");
+const forge_wayland = @import("../../core/forge_wayland.zig");
 const inst_state = @import("state.zig");
 const wizard = @import("wizard_view.zig");
 const R = dvui.Rect;
@@ -105,6 +106,25 @@ fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, ta
     }
 }
 
+fn installedForgeWayland(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void {
+    const row_height = @max(theme.sizing.switch_height, theme.bodyFont().lineHeight());
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{ .tag = "instance-settings-forge-wayland", .label = .{ .text = "禁用 Forge 早期加载窗口" }, .role = .ak_switch, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = row_height }, .padding = R.all(0), .border = R.all(0), .margin = .{ .h = 4 }, .background = false, .tab_index = if (enabled) null else 0 });
+    defer control.deinit();
+    components.buttonState(&control, enabled, false);
+    if (enabled and control.clicked()) ui.draft.disable_forge_early_window = !ui.draft.disable_forge_early_window;
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (ui.draft.disable_forge_early_window) .ak_true else .ak_false);
+    dvui.labelNoFmt(@src(), "禁用 Forge 早期加载窗口", .{}, .{ .tag = "instance-settings-forge-wayland-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });
+    const track = dvui.box(@src(), .{}, .{ .tag = "instance-settings-forge-wayland-switch", .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (row_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height }, .padding = R.all(0), .margin = R.all(0), .corners = .all(theme.sizing.switch_height / 2), .border = R.all(0), .background = true, .color_fill = .{ .color = if (ui.draft.disable_forge_early_window) theme.colors.accent else theme.colors.muted }, .role = .none, .tab_index = 0 });
+    const knob = dvui.box(@src(), .{}, .{ .tag = "instance-settings-forge-wayland-knob", .rect = .{ .x = if (ui.draft.disable_forge_early_window) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset, .y = theme.sizing.switch_inset, .w = theme.sizing.switch_knob, .h = theme.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(theme.sizing.switch_knob / 2), .color_fill = .{ .color = theme.colors.foreground }, .role = .none, .tab_index = 0 });
+    knob.deinit();
+    track.deinit();
+    if (enabled and dvui.focusedWidgetId() == control.data().id) {
+        ui.focus.widget = @backingInt(control.data().id);
+        ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
+    }
+}
+
 fn installedDebug(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void {
     const row_height = theme.style.cards.disclosure_height;
     var control: dvui.ButtonWidget = undefined;
@@ -199,6 +219,17 @@ pub fn drawEditor(ui: *Ui, manager: *manager_module.Manager, registered_java: []
                 defer panel.deinit();
                 installedDebug(ui, @src(), editable);
             }
+        }
+        if (forge_wayland.shouldShowOption(ui.draft.loader)) {
+            const pad = theme.spacing.panel_padding - theme.sizing.control_border;
+            const panel = components.bentoPanel(@src(), .{
+                .tag = "instance-forge-wayland",
+                .padding = R.all(pad),
+                .margin = .{ .h = theme.spacing.group_gap },
+            });
+            defer panel.deinit();
+            installedForgeWayland(ui, @src(), editable);
+            components.textBlock(@src(), "将 config/fml.toml 的 earlyWindowControl 设为 false，避免 Linux Wayland 下 GLFW 初始化崩溃。", .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted } });
         }
         if (components.button(@src(), "删除", .{ .standalone = true, .tag = "instance-settings-delete", .expand = true, .placement = .footer, .enabled = editable, .destructive = true })) {
             // Restore the actual trigger, rather than an older entry that would scroll into view.
