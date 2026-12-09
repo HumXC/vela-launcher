@@ -9,12 +9,43 @@ const row_height = theme.style.feedback.log_row_height;
 const clipboard_limit = 1024 * 1024;
 const marker_limit = 128;
 
+const FilterPreset = enum { all, warnings_and_errors, errors_only };
+
 const Filters = struct {
     sources: [2]bool = .{ true, true },
     severities: [6]bool = .{ true, true, true, true, true, true },
 
     fn accepts(self: Filters, line: anytype) bool {
         return self.sources[@backingInt(line.source)] and self.severities[@backingInt(line.severity)];
+    }
+
+    fn applyPreset(self: *Filters, preset: FilterPreset) void {
+        self.sources = .{ true, true };
+        self.severities = switch (preset) {
+            .all => .{ true, true, true, true, true, true },
+            .warnings_and_errors => .{ false, false, false, true, true, true },
+            .errors_only => .{ false, false, false, false, true, true },
+        };
+    }
+
+    fn matchesPreset(self: Filters, preset: FilterPreset) bool {
+        if (!self.sources[0] or !self.sources[1]) return false;
+        const expected: [6]bool = switch (preset) {
+            .all => .{ true, true, true, true, true, true },
+            .warnings_and_errors => .{ false, false, false, true, true, true },
+            .errors_only => .{ false, false, false, false, true, true },
+        };
+        return std.mem.eql(bool, &self.severities, &expected);
+    }
+
+    fn isFiltered(self: Filters) bool {
+        return !self.matchesPreset(.all);
+    }
+
+    fn enableErrors(self: *Filters) void {
+        self.sources = .{ true, true };
+        self.severities[@backingInt(logs.Severity.@"error")] = true;
+        self.severities[@backingInt(logs.Severity.fatal)] = true;
     }
 };
 
@@ -36,6 +67,9 @@ pub const View = struct {
     pending_attempt: u64 = 0,
     search_status: enum { none, found, no_match, boundary } = .none,
     copy_status: enum { none, copied, limited } = .none,
+    context_line: ?u64 = null,
+    context_pos: dvui.Point.Natural = .{},
+    context_menu_rect: ?dvui.Rect.Physical = null,
 
     pub fn finish(self: *View, controller: *game_launch.Controller) void {
         const same_attempt = self.pending_attempt == controller.snapshot().attempt_id;
@@ -59,6 +93,12 @@ pub const View = struct {
         self.scroll.velocity = .{};
         self.search_status = .none;
         self.copy_status = .none;
+        self.closeContextMenu();
+    }
+
+    fn closeContextMenu(self: *View) void {
+        self.context_line = null;
+        self.context_menu_rect = null;
     }
 
     // Both entry points synchronize before using selection or search state.
@@ -72,6 +112,9 @@ pub const View = struct {
         const buffer = controller.logBuffer();
         if (self.selected) |id| if (buffer.get(id) == null) {
             self.selected = null;
+        };
+        if (self.context_line) |id| if (buffer.get(id) == null) {
+            self.closeContextMenu();
         };
         if (self.cursor) |cursor| if (buffer.get(cursor.id) == null) {
             self.cursor = null;
@@ -89,20 +132,44 @@ pub const View = struct {
     /// Draw inside the parent's utility menu, before draw renders the viewport.
     pub fn drawSidebar(self: *View, controller: *game_launch.Controller) !void {
         self.synchronize(controller);
+        const buffer = controller.logBuffer();
         // Keep controls reachable in short windows; the parent's footer stays outside.
         const area = components.scrollBody(@src());
         defer area.deinit();
         const controls = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0) });
         defer controls.deinit();
 
-        components.section(@src(), "View");
-        _ = dvui.checkbox(@src(), &self.follow_tail, "Follow latest output", components.checkboxOptions("Follow latest output", .{ .tag = "logs-filter-follow" }));
+        components.section(@src(), "显示");
+        _ = components.checkboxStyled(@src(), &self.follow_tail, "自动跟随最新输出", .{ .tag = "logs-filter-follow" });
 
-        if (self.filterBar()) {
+        components.section(@src(), "快捷筛选");
+        var changed = false;
+        const total_count = buffer.lineCount();
+        const error_count = buffer.severityCount(.@"error") + buffer.severityCount(.fatal);
+        const warn_and_error_count = buffer.severityCount(.warn) + error_count;
+        const presets = .{
+            .{ FilterPreset.all, "logs-preset-all", "全部日志", total_count, dvui.entypo.list },
+            .{ FilterPreset.warnings_and_errors, "logs-preset-warn", "警告与错误", warn_and_error_count, dvui.entypo.info_with_circle },
+            .{ FilterPreset.errors_only, "logs-preset-error", "仅错误", error_count, dvui.entypo.cross },
+        };
+        inline for (presets) |preset| {
+            const label = if (preset[3] > 0) components.fmt("{s} ({d})", .{ preset[2], preset[3] }) else preset[2];
+            if (components.sidebarItem(@src(), preset[1], label, .{
+                .icon = preset[4],
+                .selected = self.filters.matchesPreset(preset[0]),
+            })) {
+                self.filters.applyPreset(preset[0]);
+                changed = true;
+            }
+        }
+
+        if (self.filterBar(buffer)) changed = true;
+
+        if (changed) {
             self.anchor = null;
             self.cursor = null;
             self.search_status = .none;
-            self.scroll.viewport.y = 0;
+            if (!self.follow_tail) self.scroll.viewport.y = 0;
         }
     }
 
@@ -123,12 +190,28 @@ pub const View = struct {
             max_bytes = @max(max_bytes, line.text.len);
         }
         const indices = storage[0..count];
+        // Dismiss an open context menu on outside click or Escape before drawing rows.
+        if (self.context_line != null) {
+            for (dvui.events()) |event| {
+                if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                    self.closeContextMenu();
+                    break;
+                }
+                if (event.evt == .mouse and event.evt.mouse.action == .press) {
+                    const inside = if (self.context_menu_rect) |rect| rect.contains(event.evt.mouse.p) else false;
+                    if (!inside) {
+                        self.closeContextMenu();
+                        break;
+                    }
+                }
+            }
+        }
         // Reserve the footer before any header/search content can consume space.
         // Clipboard requests run after rows handle this frame's selection events.
         const copy = blk: {
             const footer = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 1, .padding = R.all(0), .margin = .{ .y = theme.spacing.row_gap }, .background = false });
             defer footer.deinit();
-            const actions = self.outputBar(controller);
+            const actions = self.outputBar(controller, count);
             // Diagnostics can grow after exit or copy; keep their own bounded
             // scroll area so the output targets and log viewport stay reachable.
             const diagnostics_height = @min(theme.sizing.control_height, @max(2 * theme.spacing.panel_compact_padding, theme.monoFont().lineHeight() + theme.spacing.row_gap));
@@ -139,7 +222,7 @@ pub const View = struct {
             }
             break :blk actions;
         };
-        self.header(controller);
+        self.header(controller, indices);
         self.searchBar(buffer);
         if (copy.latest) {
             // Footer input wins over navigation from edits in this frame.
@@ -149,7 +232,7 @@ pub const View = struct {
         }
         self.scroll.virtual_size = .{
             .h = @as(f32, @floatFromInt(count)) * row_height,
-            .w = @max(self.scroll.viewport.w, 196 + @as(f32, @floatFromInt(max_bytes)) * theme.monoFont().textSize("M").w),
+            .w = @max(self.scroll.viewport.w, 122 + @as(f32, @floatFromInt(max_bytes)) * theme.monoFont().textSize("M").w),
         };
         if (!self.follow_tail) {
             if (self.anchor) |id| {
@@ -177,11 +260,21 @@ pub const View = struct {
                 try self.errorRail(buffer, indices, rail.data().contentRect().h);
             }
             // Paint the material before ScrollArea initializes its scrollbars.
-            const viewport = theme.panel(@src(), .{}, .{ .tag = "logs-surface", .expand = .both, .background = true, .color_fill = .{ .color = theme.panelColor(theme.colors.background) }, .border = R.all(0), .padding = R.all(0), .margin = R.all(0), .corners = .all(0) });
+            const viewport = theme.panel(@src(), .{}, .{
+                .tag = "logs-surface",
+                .expand = .both,
+                .background = true,
+                .color_fill = .{ .color = theme.panelColor(theme.colors.background) },
+                .border = R.all(1),
+                .color_border = .{ .color = theme.colors.outline },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .corners = .all(theme.cardRadius()),
+            });
             defer viewport.deinit();
             const before = self.scroll.viewport.y;
             var user_scroll: dvui.Point = .{};
-            const area = components.scrollArea(@src(), .{ .scroll_info = &self.scroll, .vertical_bar = .show, .horizontal_bar = .auto, .user_scroll = &user_scroll }, .{ .tag = "logs-viewport", .expand = .both, .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.background) }, .padding = R.all(0), .margin = R.all(0), .corners = .all(0) });
+            const area = components.scrollAreaWithGutter(@src(), .{ .scroll_info = &self.scroll, .vertical_bar = .show, .horizontal_bar = .auto, .user_scroll = &user_scroll }, .{ .tag = "logs-viewport", .expand = .both, .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.background) }, .padding = R.all(0), .margin = R.all(0), .corners = .all(theme.cardRadius()) }, theme.spacing.list_row_padding);
             // Scrollbars process input during area initialization, before the
             // container starts tracking user_scroll. Capture that movement now;
             // deinit also clamps after viewport growth, which is not user input.
@@ -199,74 +292,182 @@ pub const View = struct {
                 }
                 const visible = visibleRows(count, self.scroll.viewport.y, self.scroll.viewport.h);
                 for (indices[visible.first..visible.end], visible.first..) |index, row| self.drawLine(lines[index], row);
-                if (count == 0) dvui.labelNoFmt(@src(), if (lines.len == 0) "No retained output" else "No matching lines", .{}, .{ .padding = R.all(theme.spacing.panel_compact_padding), .color_text = .{ .color = theme.colors.muted } });
+                if (count == 0) dvui.labelNoFmt(@src(), if (lines.len == 0) "暂无日志输出" else "当前筛选条件下没有可显示的日志", .{}, .{ .padding = R.all(theme.spacing.panel_compact_padding), .color_text = .{ .color = theme.colors.muted } });
             }
         }
         if (copy.selected) self.copySelected(buffer);
-        if (copy.retained) self.copyRetained(buffer);
+        if (copy.visible) self.copyLines(buffer.lines(), self.filters.isFiltered());
+        self.drawContextMenu(buffer, indices);
     }
 
-    fn header(self: *View, controller: *game_launch.Controller) void {
+    fn header(self: *View, controller: *game_launch.Controller, indices: []const usize) void {
+        const buffer = controller.logBuffer();
+        const snap = controller.snapshot();
+        const error_count = buffer.errorIds().len;
         const column = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.row_gap }, .background = false });
         defer column.deinit();
-        // The title gets the whole panel width; status never squeezes it into
-        // stacked fragments in compact windows. Keep the standard title font.
-        dvui.labelNoFmt(@src(), if (self.follow_tail) "Live output" else "Retained output", .{}, .{ .font = theme.titleFont(), .background = false, .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap } });
-        const phase_row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
-        defer phase_row.deinit();
-        dvui.labelNoFmt(@src(), if (self.follow_tail) "Following latest" else "Scroll paused", .{ .align_y = 0.5 }, .{ .font = theme.captionFont(), .gravity_y = 0.5, .color_text = .{ .color = if (self.follow_tail) theme.colors.accent else theme.colors.muted }, .background = false, .padding = R.all(0), .margin = R.all(0) });
-        dvui.label(@src(), "{d} errors", .{controller.logBuffer().errorIds().len}, .{ .font = theme.captionFont(), .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = severityColor(.@"error") }, .background = false, .padding = R.all(0), .margin = .{ .x = theme.spacing.row_gap } });
+
+        const title_row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
+        defer title_row.deinit();
+
+        if (error_count > 0) {
+            const error_label = components.fmt("定位错误 ({d})", .{error_count});
+            if (components.button(@src(), error_label, .{
+                .standalone = true,
+                .destructive = true,
+                .gravity_x = 1,
+                .placement = .footer,
+                .min_width = 0,
+                .tag = "logs-jump-error",
+                .tooltip = "跳转到下一条错误日志",
+            })) {
+                self.jumpToNextError(buffer, indices);
+            }
+        }
+
+        dvui.labelNoFmt(@src(), "游戏日志", .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = theme.titleFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+        });
+
+        const phase_text = phaseLabel(snap.phase);
+        const follow_text = if (self.follow_tail) "实时跟随" else "已暂停滚动";
+        const subtitle = if (snap.exit_code) |code|
+            if (snap.version_id) |ver|
+                components.fmt("{s} (退出码 {d}) · {s} · {s}", .{ phase_text, code, ver, follow_text })
+            else
+                components.fmt("{s} (退出码 {d}) · {s}", .{ phase_text, code, follow_text })
+        else if (snap.version_id) |ver|
+            components.fmt("{s} · {s} · {s}", .{ phase_text, ver, follow_text })
+        else
+            components.fmt("{s} · {s}", .{ phase_text, follow_text });
+
+        const subtitle_color = if (snap.phase == .failed or (snap.exit_code != null and snap.exit_code.? != 0))
+            theme.colors.danger
+        else if (snap.phase == .preparing or snap.phase == .running)
+            theme.colors.accent
+        else
+            theme.colors.muted;
+
+        dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = theme.captionFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .color_text = .{ .color = subtitle_color },
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+        });
     }
 
-    fn filterBar(self: *View) bool {
+    fn filterBar(self: *View, buffer: *const logs.Buffer) bool {
         var changed = false;
-        components.section(@src(), "Sources");
-        inline for (.{ "stdout", "stderr" }, .{ "logs-filter-stdout", "logs-filter-stderr" }, 0..) |name, tag, i| {
-            const source = dvui.box(@src(), .{}, .{ .id_extra = i, .expand = .horizontal, .background = false, .padding = R.all(0), .margin = R.all(0) });
-            changed = dvui.checkbox(@src(), &self.filters.sources[i], name, components.checkboxOptions(name, .{ .tag = tag })) or changed;
-            source.deinit();
+        components.section(@src(), "日志级别");
+        const severities = .{
+            .{ "追踪", "logs-filter-trace", logs.Severity.trace },
+            .{ "调试", "logs-filter-debug", logs.Severity.debug },
+            .{ "信息", "logs-filter-info", logs.Severity.info },
+            .{ "警告", "logs-filter-warning", logs.Severity.warn },
+            .{ "错误", "logs-filter-error", logs.Severity.@"error" },
+            .{ "致命", "logs-filter-fatal", logs.Severity.fatal },
+        };
+        inline for (severities, 0..) |item, i| {
+            const sev_count = buffer.severityCount(item[2]);
+            const label = if (sev_count > 0) components.fmt("{s} ({d})", .{ item[0], sev_count }) else item[0];
+            changed = components.checkboxStyled(@src(), &self.filters.severities[i], label, .{
+                .tag = item[1],
+                .id_extra = i,
+                .label_color = severityColor(item[2]),
+            }) or changed;
         }
-        components.section(@src(), "Severity");
-        inline for (.{ "Trace", "Debug", "Info", "Warning", "Error", "Fatal" }, .{ "logs-filter-trace", "logs-filter-debug", "logs-filter-info", "logs-filter-warning", "logs-filter-error", "logs-filter-fatal" }, 0..) |name, tag, i| {
-            changed = components.checkboxStyled(@src(), &self.filters.severities[i], name, .{ .tag = tag, .id_extra = i, .label_color = severityColor(@fromBackingInt(@intCast(i))) }) or changed;
+        components.section(@src(), "输出流");
+        inline for (.{ "标准输出 (stdout)", "错误输出 (stderr)" }, .{ "logs-filter-stdout", "logs-filter-stderr" }, 0..) |name, tag, i| {
+            changed = components.checkboxStyled(@src(), &self.filters.sources[i], name, .{ .tag = tag, .id_extra = i }) or changed;
         }
         return changed;
     }
 
     fn searchBar(self: *View, buffer: *const logs.Buffer) void {
+        const has_query = std.mem.sliceTo(&self.query, 0).len != 0;
         {
-            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "logs-search-toolbar", .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = theme.sizing.control_height }, .padding = R.all(0), .margin = R.all(0), .background = false });
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .tag = "logs-search-toolbar",
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .min_size_content = .{ .h = theme.sizing.control_height },
+                .padding = R.all(0),
+                .margin = .{ .h = if (has_query and self.search_status != .none) theme.spacing.detail_gap else theme.spacing.row_gap },
+                .background = false,
+            });
             defer row.deinit();
             // Pack navigation first at the right edge so the query keeps the rest
-            // of the width even on the first DVUI layout frame. Apply navigation
-            // after the entry has consumed this frame's edits.
-            // Align with the entry border, not its row including the bottom field gap.
-            const navigation = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1, .gravity_y = 0, .min_size_content = .{ .w = 2 * (theme.sizing.icon_button + theme.sizing.sidebar_action_gap), .h = theme.sizing.icon_button }, .padding = R.all(0), .margin = R.all(0), .background = false });
-            const enabled = std.mem.sliceTo(&self.query, 0).len != 0;
-            const previous = components.iconButton(@src(), "上一个匹配", dvui.entypo.chevron_up, .{ .standalone = true, .tag = "logs-search-prev", .enabled = enabled });
-            const next = components.iconButton(@src(), "下一个匹配", dvui.entypo.chevron_down, .{ .standalone = true, .tag = "logs-search-next", .enabled = enabled });
+            // of the width even on the first DVUI layout frame.
+            const button_count: f32 = if (has_query) 3 else 2;
+            const navigation = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .gravity_x = 1,
+                .gravity_y = 0,
+                .min_size_content = .{ .w = button_count * (theme.sizing.icon_button + theme.sizing.sidebar_action_gap), .h = theme.sizing.icon_button },
+                .padding = R.all(0),
+                .margin = .{ .x = theme.sizing.sidebar_action_gap },
+                .background = false,
+            });
+            const clear_clicked = if (has_query) components.iconButton(@src(), "清空搜索", dvui.entypo.cross, .{ .standalone = true, .tag = "logs-search-clear", .enabled = true }) else false;
+            const previous = components.iconButton(@src(), "上一个匹配", dvui.entypo.chevron_up, .{ .standalone = true, .tag = "logs-search-prev", .enabled = has_query });
+            const next = components.iconButton(@src(), "下一个匹配", dvui.entypo.chevron_down, .{ .standalone = true, .tag = "logs-search-next", .enabled = has_query });
             navigation.deinit();
-            const changed = components.entry(@src(), "搜索日志", &self.query, .{ .tag = "logs-search-entry", .gap_after = 0 });
+
+            var input: dvui.TextEntryWidget = undefined;
+            input.init(@src(), .{ .text = .{ .buffer = &self.query } }, components.entryOptions("搜索日志", .{ .tag = "logs-search-entry", .gap_after = 0, .standalone = true }));
+            input.processEvents();
+            theme.entryBackdrop(input.data());
+            input.draw();
+            const placeholder = components.EntryPlaceholder.capture(&input, false);
+            const changed = input.text_changed;
+            const submitted = input.enter_pressed;
+            input.deinit();
+            placeholder.draw(@src(), "搜索日志关键词…");
+
+            if (clear_clicked) {
+                self.query = @splat(0);
+                self.cursor = null;
+                self.jump = null;
+                self.search_status = .none;
+                return;
+            }
             const empty = std.mem.sliceTo(&self.query, 0).len == 0;
             if (changed) {
                 self.cursor = null;
                 self.jump = null;
                 self.search_status = .none;
                 if (!empty) self.search(buffer, .forward);
+            } else if (!empty and submitted) {
+                self.search(buffer, .forward);
             }
             if (!empty and previous) self.search(buffer, .backward);
             if (!empty and next) self.search(buffer, .forward);
         }
-        const message: []const u8 = switch (self.search_status) {
-            .none => "Search retained output",
-            .found => "Match selected",
-            .no_match => "No matches in enabled filters",
-            .boundary => "No more matches",
-        };
-        statusText(@src(), message, theme.colors.muted, .{ .h = theme.spacing.row_gap }, 0);
+        if (std.mem.sliceTo(&self.query, 0).len != 0 and self.search_status != .none) {
+            const message: []const u8 = switch (self.search_status) {
+                .none => "",
+                .found => "已定位到匹配行（按回车继续查找）",
+                .no_match => "当前筛选条件下无匹配结果",
+                .boundary => "已到达匹配边界",
+            };
+            const color = switch (self.search_status) {
+                .found => theme.colors.accent,
+                .no_match => theme.colors.warning,
+                .none, .boundary => theme.colors.muted,
+            };
+            statusText(@src(), message, color, .{ .h = theme.spacing.row_gap }, 0);
+        }
     }
 
-    fn outputBar(self: *View, controller: *game_launch.Controller) struct { selected: bool, retained: bool, latest: bool } {
+    fn outputBar(self: *View, controller: *game_launch.Controller, visible_count: usize) struct { selected: bool, visible: bool, latest: bool } {
         const buffer = controller.logBuffer();
         const snap = controller.snapshot();
         const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "logs-output-toolbar", .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = theme.sizing.icon_button }, .padding = R.all(0), .margin = R.all(0), .background = false });
@@ -276,7 +477,13 @@ pub const View = struct {
         const side = theme.sizing.icon_button;
         const gap = std.math.clamp((row.data().contentRect().w - 5 * side) / 4, 0, theme.spacing.row_gap);
         const step = side + gap;
-        const latest = components.iconButton(@src(), "跳转到最新日志", dvui.entypo.chevron_down, .{ .standalone = true, .tag = "logs-jump-latest", .enabled = buffer.lineCount() != 0, .rect = .{ .x = 0, .y = 0, .w = side, .h = side } });
+        const latest = components.iconButton(@src(), if (self.follow_tail) "正在跟随最新日志" else "跳转到最新日志", dvui.entypo.chevron_down, .{
+            .standalone = true,
+            .selected = self.follow_tail,
+            .tag = "logs-jump-latest",
+            .enabled = buffer.lineCount() != 0,
+            .rect = .{ .x = 0, .y = 0, .w = side, .h = side },
+        });
         if (latest) {
             self.jump = null;
             self.anchor = null;
@@ -284,17 +491,59 @@ pub const View = struct {
             self.follow_tail = true;
             self.scroll.velocity = .{};
         }
-        const selected = components.iconButton(@src(), "复制选中日志", dvui.entypo.copy, .{ .standalone = true, .tag = "logs-copy-line", .enabled = self.selected != null, .rect = .{ .x = step, .y = 0, .w = side, .h = side } });
-        const retained = components.iconButton(@src(), "复制保留日志", dvui.entypo.documents, .{ .standalone = true, .tag = "logs-copy-output", .enabled = buffer.lineCount() != 0, .rect = .{ .x = 2 * step, .y = 0, .w = side, .h = side } });
-        if (components.iconButton(@src(), "清空保留日志", dvui.entypo.trash, .{ .standalone = true, .tag = "logs-clear-output", .enabled = buffer.lineCount() != 0, .rect = .{ .x = 3 * step, .y = 0, .w = side, .h = side } })) {
+        const selected = components.iconButton(@src(), "复制选中行", dvui.entypo.copy, .{
+            .standalone = true,
+            .tag = "logs-copy-line",
+            .enabled = self.selected != null,
+            .rect = .{ .x = step, .y = 0, .w = side, .h = side },
+        });
+        const copy_all_label = if (self.filters.isFiltered()) "复制当前筛选日志" else "复制全部日志";
+        const visible = components.iconButton(@src(), copy_all_label, dvui.entypo.documents, .{
+            .standalone = true,
+            .tag = "logs-copy-output",
+            .enabled = visible_count != 0,
+            .rect = .{ .x = 2 * step, .y = 0, .w = side, .h = side },
+        });
+        if (components.iconButton(@src(), "清空日志", dvui.entypo.trash, .{
+            .standalone = true,
+            .tag = "logs-clear-output",
+            .enabled = buffer.lineCount() != 0,
+            .rect = .{ .x = 3 * step, .y = 0, .w = side, .h = side },
+        })) {
             self.pending_clear = true;
             self.pending_attempt = snap.attempt_id;
         }
-        if (components.iconButton(@src(), "停止游戏", dvui.entypo.controller_stop, .{ .standalone = true, .tag = "logs-stop-game", .enabled = snap.phase == .preparing or snap.phase == .running, .rect = .{ .x = 4 * step, .y = 0, .w = side, .h = side } })) {
+        const can_stop = snap.phase == .preparing or snap.phase == .running;
+        if (components.iconButton(@src(), "停止游戏", dvui.entypo.controller_stop, .{
+            .standalone = true,
+            .destructive = can_stop,
+            .tag = "logs-stop-game",
+            .enabled = can_stop,
+            .rect = .{ .x = 4 * step, .y = 0, .w = side, .h = side },
+        })) {
             self.pending_stop = true;
             self.pending_attempt = snap.attempt_id;
         }
-        return .{ .selected = selected, .retained = retained, .latest = latest };
+        return .{ .selected = selected, .visible = visible, .latest = latest };
+    }
+
+    fn jumpToNextError(self: *View, buffer: *const logs.Buffer, indices: []const usize) void {
+        const error_ids = buffer.errorIds();
+        if (error_ids.len == 0) return;
+        const lines = buffer.lines();
+        if (nextVisibleErrorId(error_ids, self.selected, lines, indices)) |target| {
+            self.selected = target;
+            self.jump = target;
+            self.follow_tail = false;
+            return;
+        }
+        // Errors exist but are hidden by current filters; reveal them and jump.
+        self.filters.enableErrors();
+        if (nextErrorId(error_ids, self.selected)) |target| {
+            self.selected = target;
+            self.jump = target;
+            self.follow_tail = false;
+        }
     }
 
     fn search(self: *View, buffer: *const logs.Buffer, direction: logs.Direction) void {
@@ -330,16 +579,142 @@ pub const View = struct {
         var button: dvui.ButtonWidget = undefined;
         const selected = self.selected != null and self.selected.? == line.id;
         const matched = self.cursor != null and self.cursor.?.id == line.id;
-        button.init(@src(), .{}, .{ .id_extra = @intCast(line.id), .rect = .{ .x = 0, .y = @as(f32, @floatFromInt(row)) * row_height, .w = self.scroll.virtual_size.w, .h = row_height }, .padding = R.all(0), .margin = R.all(0), .border = R.all(0), .corners = .all(0), .color_fill = .{ .color = if (selected) theme.style.colors.pressed_surface else if (matched) theme.style.colors.log_match else theme.style.colors.transparent }, .color_fill_hover = .{ .color = if (selected) theme.style.colors.pressed_surface else if (matched) theme.style.colors.log_match else theme.colors.selected_surface }, .color_fill_press = .{ .color = if (matched and !selected) theme.style.colors.log_match else theme.style.colors.pressed_surface }, .label = .{ .text = "Log line" } });
+        button.init(@src(), .{ .draw_focus = false }, .{
+            .id_extra = @intCast(line.id),
+            .rect = .{ .x = 0, .y = @as(f32, @floatFromInt(row)) * row_height, .w = self.scroll.virtual_size.w, .h = row_height },
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(0),
+            .color_fill = .{ .color = if (selected) theme.style.colors.pressed_surface else if (matched) theme.style.colors.log_match else theme.style.colors.transparent },
+            .color_fill_hover = .{ .color = if (selected) theme.style.colors.pressed_surface else if (matched) theme.style.colors.log_match else theme.colors.selected_surface },
+            .color_fill_press = .{ .color = if (matched and !selected) theme.style.colors.log_match else theme.style.colors.pressed_surface },
+            .label = .{ .text = "日志行" },
+        });
         defer button.deinit();
         button.processEvents();
         theme.surface.buttonBackground(&button);
         const opts: dvui.Options = .{ .font = theme.monoFont(), .background = false, .padding = R.all(0), .margin = R.all(0), .role = .none };
-        dvui.labelNoFmt(@src(), if (line.source == .stdout) "OUT" else "ERR", .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 6, .y = 0, .w = 32, .h = row_height }, .color_text = .{ .color = if (line.source == .stdout) theme.colors.muted else theme.colors.warning } }));
-        dvui.labelNoFmt(@src(), @tagName(line.severity), .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 44, .y = 0, .w = 48, .h = row_height }, .color_text = .{ .color = severityColor(line.severity) } }));
-        dvui.labelNoFmt(@src(), if (line.truncated) "CUT" else if (line.invalid_utf8) "UTF" else "", .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 98, .y = 0, .w = 28, .h = row_height }, .color_text = .{ .color = theme.colors.muted } }));
-        dvui.labelNoFmt(@src(), line.text, .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 132, .y = 0, .w = self.scroll.virtual_size.w - 132, .h = row_height }, .color_text = .{ .color = severityColor(line.severity) } }));
-        if (button.clicked()) self.selected = line.id;
+        dvui.labelNoFmt(@src(), if (line.source == .stdout) "OUT" else "ERR", .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 10, .y = 0, .w = 34, .h = row_height }, .color_text = .{ .color = if (line.source == .stdout) theme.colors.muted else theme.colors.warning } }));
+        dvui.labelNoFmt(@src(), severityShortTag(line.severity), .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 48, .y = 0, .w = 34, .h = row_height }, .color_text = .{ .color = severityColor(line.severity) } }));
+        const expanded = expandTabsForDisplay(dvui.currentWindow().arena(), line.text);
+        const display_text = if (line.truncated)
+            components.fmt("[截断] {s}", .{expanded})
+        else if (line.invalid_utf8)
+            components.fmt("[UTF] {s}", .{expanded})
+        else
+            expanded;
+        const text_font = if (hasNonAscii(display_text)) theme.fontSized(theme.typography.mono) else theme.monoFont();
+        dvui.labelNoFmt(@src(), display_text, .{ .align_y = 0.5 }, opts.override(.{ .font = text_font, .rect = .{ .x = 90, .y = 0, .w = self.scroll.virtual_size.w - 90, .h = row_height }, .color_text = .{ .color = severityColor(line.severity) } }));
+        if (button.clicked()) {
+            self.selected = line.id;
+            self.closeContextMenu();
+        }
+        const row_rect = button.data().borderRectScale().r;
+        for (dvui.events()) |*event| {
+            if (!event.handled and event.evt == .mouse and event.evt.mouse.action == .press and event.evt.mouse.button == .right and row_rect.contains(event.evt.mouse.p)) {
+                event.handle(@src(), button.data());
+                self.selected = line.id;
+                self.context_line = line.id;
+                self.context_pos = .cast(dvui.windowRectScale().pointFromPhysical(event.evt.mouse.p));
+                self.context_menu_rect = null;
+                break;
+            }
+        }
+    }
+
+    fn drawContextMenu(self: *View, buffer: *const logs.Buffer, indices: []const usize) void {
+        const line_id = self.context_line orelse return;
+        if (buffer.get(line_id) == null) {
+            self.closeContextMenu();
+            return;
+        }
+        const screen = dvui.windowRect();
+        const margin: f32 = 8;
+        const item_h: f32 = 36;
+        const divider_h: f32 = 9;
+        const pad: f32 = 6;
+        const chrome_h: f32 = pad * 2 + 2;
+        const menu_w: f32 = 184;
+        const menu_h: f32 = item_h * 5 + divider_h + chrome_h;
+
+        const x = std.math.clamp(self.context_pos.x, screen.x + margin, @max(screen.x + margin, screen.x + screen.w - margin - menu_w));
+        const y = if (self.context_pos.y + menu_h <= screen.y + screen.h - margin)
+            self.context_pos.y
+        else if (self.context_pos.y - menu_h >= screen.y + margin)
+            self.context_pos.y - menu_h
+        else
+            std.math.clamp(self.context_pos.y, screen.y + margin, @max(screen.y + margin, screen.y + screen.h - margin - menu_h));
+
+        var floating: dvui.FloatingWidget = undefined;
+        floating.init(@src(), .{}, .{
+            .rect = .{ .x = x, .y = y, .w = menu_w, .h = menu_h },
+            .tag = "logs-context-menu",
+            .role = .menu,
+            .label = .{ .text = "日志操作" },
+            .border = R.all(1),
+            .corners = .all(theme.controlRadius()),
+            .padding = R.all(pad),
+            .margin = R.all(0),
+            .background = false,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = theme.colors.control_outline },
+        });
+        defer floating.deinit();
+        theme.popupBackground(floating.data());
+        self.context_menu_rect = floating.data().borderRectScale().r;
+
+        const menu_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer menu_col.deinit();
+
+        if (drawContextMenuItem(0, "logs-ctx-copy-line", "复制此行", dvui.entypo.copy, item_h, true)) {
+            self.selected = line_id;
+            self.copySelected(buffer);
+            self.closeContextMenu();
+            return;
+        }
+        if (drawContextMenuItem(1, "logs-ctx-copy-filtered", "复制当前筛选日志", dvui.entypo.documents, item_h, indices.len > 0)) {
+            self.copyLines(buffer.lines(), true);
+            self.closeContextMenu();
+            return;
+        }
+        if (drawContextMenuItem(2, "logs-ctx-copy-all", "复制全部日志", dvui.entypo.archive, item_h, buffer.lineCount() > 0)) {
+            self.copyLines(buffer.lines(), false);
+            self.closeContextMenu();
+            return;
+        }
+
+        const divider = dvui.box(@src(), .{}, .{
+            .expand = .horizontal,
+            .min_size_content = .{ .h = 1 },
+            .max_size_content = .height(1),
+            .padding = R.all(0),
+            .margin = .{ .x = 8, .y = 4, .w = 8, .h = 4 },
+            .background = true,
+            .color_fill = .{ .color = theme.colors.outline },
+            .role = .none,
+        });
+        divider.deinit();
+
+        if (drawContextMenuItem(3, "logs-ctx-next-error", "跳转下一条错误", dvui.entypo.chevron_down, item_h, buffer.errorIds().len > 0)) {
+            self.jumpToNextError(buffer, indices);
+            self.closeContextMenu();
+            return;
+        }
+        if (drawContextMenuItem(4, "logs-ctx-follow", "跟随最新输出", dvui.entypo.cw, item_h, buffer.lineCount() > 0)) {
+            self.jump = null;
+            self.anchor = null;
+            self.anchor_fraction = 0;
+            self.follow_tail = true;
+            self.scroll.velocity = .{};
+            self.closeContextMenu();
+            return;
+        }
     }
 
     fn errorRail(self: *View, buffer: *const logs.Buffer, indices: []const usize, height: f32) !void {
@@ -354,9 +729,20 @@ pub const View = struct {
         }
         for (ids[0..bins], 0..) |maybe_id, bin| {
             const id = maybe_id orelse continue;
-            const name = try std.fmt.allocPrint(dvui.currentWindow().arena(), "Error line {d}", .{id});
+            const name = try std.fmt.allocPrint(dvui.currentWindow().arena(), "错误日志 · 第 {d} 行", .{id});
             var marker: dvui.ButtonWidget = undefined;
-            marker.init(@src(), .{}, .{ .id_extra = bin, .rect = .{ .x = 2, .y = @as(f32, @floatFromInt(bin)) * height / @as(f32, @floatFromInt(bins)), .w = 8, .h = 5 }, .padding = R.all(0), .margin = R.all(0), .border = R.all(0), .corners = .all(0), .color_fill = .{ .color = severityColor(.@"error") }, .color_fill_hover = .{ .color = severityColor(.@"error") }, .color_fill_press = .{ .color = severityColor(.@"error") }, .label = .{ .text = name } });
+            marker.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = bin,
+                .rect = .{ .x = 2, .y = @as(f32, @floatFromInt(bin)) * height / @as(f32, @floatFromInt(bins)), .w = 8, .h = 5 },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .corners = .all(2),
+                .color_fill = .{ .color = severityColor(.@"error") },
+                .color_fill_hover = .{ .color = severityColor(.@"error") },
+                .color_fill_press = .{ .color = severityColor(.@"error") },
+                .label = .{ .text = name },
+            });
             marker.processEvents();
             theme.surface.buttonBackground(&marker);
             components.tooltip(@src(), marker.data().id, marker.data().borderRectScale().r, name);
@@ -376,12 +762,13 @@ pub const View = struct {
         self.copy_status = if (text.len < line.text.len) .limited else .copied;
     }
 
-    fn copyRetained(self: *View, buffer: *const logs.Buffer) void {
+    fn copyLines(self: *View, lines: []const logs.Line, filtered: bool) void {
         const arena = dvui.currentWindow().arena();
         const memory = arena.alloc(u8, clipboard_limit) catch return;
         var used: usize = 0;
         var limited = false;
-        for (buffer.lines()) |line| {
+        for (lines) |line| {
+            if (filtered and !self.filters.accepts(line)) continue;
             if (used == memory.len) {
                 limited = true;
                 break;
@@ -405,19 +792,99 @@ pub const View = struct {
         const snap = controller.snapshot();
         const health = controller.logStatus();
         const arena = dvui.currentWindow().arena();
-        const summary = try std.fmt.allocPrint(arena, "{s}  {s}  {d}/{d} lines  {d} KiB  {d} errors  omitted {d}", .{ @tagName(snap.phase), snap.version_id orelse "", visible_count, buffer.lineCount(), buffer.byteCount() / 1024, buffer.errorIds().len, health.dropped_packets });
-        statusText(@src(), summary, theme.colors.muted, .{ .y = 4 }, 0);
-        if (self.copy_status != .none) statusText(@src(), if (self.copy_status == .limited) "Copied first 1 MiB" else "Copied", theme.colors.muted, .{ .y = 4 }, 1);
+        const total = buffer.lineCount();
+        const kib = buffer.byteCount() / 1024;
+        const base = if (visible_count != total)
+            try std.fmt.allocPrint(arena, "显示 {d} / {d} 行 · {d} KiB", .{ visible_count, total, kib })
+        else
+            try std.fmt.allocPrint(arena, "共 {d} 行 · {d} KiB", .{ total, kib });
+        const with_dropped = if (health.dropped_packets > 0)
+            try std.fmt.allocPrint(arena, "{s} · 丢弃 {d} 包", .{ base, health.dropped_packets })
+        else
+            base;
+        const summary = switch (self.copy_status) {
+            .none => with_dropped,
+            .copied => try std.fmt.allocPrint(arena, "{s} · 已复制到剪贴板", .{with_dropped}),
+            .limited => try std.fmt.allocPrint(arena, "{s} · 已复制前 1 MiB", .{with_dropped}),
+        };
+        statusText(@src(), summary, if (self.copy_status != .none) theme.colors.accent else theme.colors.muted, .{ .y = 4 }, 0);
         const failures = .{ health.disk_failure, health.capture_failure, health.view_failure, snap.failure };
-        inline for (.{ "Disk", "Capture", "View", "Launch" }, 0..) |name, i| {
+        inline for (.{ "磁盘写入失败", "日志捕获失败", "视图异常", "启动失败" }, 0..) |name, i| {
             if (failures[i]) |failure| {
-                const text = try std.fmt.allocPrint(arena, "{s}: {s}", .{ name, @errorName(failure) });
-                statusText(@src(), text, severityColor(.@"error"), R.all(0), i);
+                const text = try std.fmt.allocPrint(arena, "{s}：{s}", .{ name, @errorName(failure) });
+                statusText(@src(), text, severityColor(.@"error"), R.all(0), i + 1);
             }
         }
-        if (snap.exit_code) |code| dvui.label(@src(), "Exit code: {d}", .{code}, .{ .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0) });
     }
 };
+
+fn drawContextMenuItem(id_extra: usize, tag: []const u8, label: []const u8, icon: []const u8, height: f32, enabled: bool) bool {
+    var control: dvui.ButtonWidget = undefined;
+    control.init(@src(), .{ .grayed = !enabled, .draw_focus = false }, .{
+        .id_extra = id_extra,
+        .tag = tag,
+        .role = .menu_item,
+        .label = .{ .text = label },
+        .expand = .horizontal,
+        .min_size_content = .{ .h = height },
+        .max_size_content = .size(.{ .w = 0, .h = height }),
+        .padding = .{ .x = 10, .w = 10, .y = 0, .h = 0 },
+        .margin = R.all(0),
+        .border = R.all(0),
+        .corners = .all(theme.controlRadius() - 2),
+        .background = true,
+        .color_fill = .{ .color = theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = if (enabled) theme.colors.selected_surface else theme.style.colors.transparent },
+        .color_fill_press = .{ .color = if (enabled) theme.colors.pressed_surface else theme.style.colors.transparent },
+        .tab_index = if (enabled) null else 0,
+    });
+    defer control.deinit();
+    components.buttonState(&control, enabled, false);
+    const text_color = if (!enabled) theme.colors.muted else theme.colors.foreground;
+    const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .expand = .both,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer row.deinit();
+    components.fixedIcon(@src(), label, icon, 14, .{
+        .color_text = .{ .color = text_color },
+        .margin = .{ .w = 8 },
+    });
+    dvui.labelNoFmt(@src(), label, .{ .ellipsize = true, .align_y = 0.5 }, .{
+        .font = theme.bodyFont(),
+        .color_text = .{ .color = text_color },
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .gravity_y = 0.5,
+        .background = false,
+        .padding = R.all(0),
+        .margin = R.all(0),
+    });
+    return enabled and control.clicked();
+}
+
+fn phaseLabel(phase: game_launch.Phase) []const u8 {
+    return switch (phase) {
+        .idle => "空闲",
+        .preparing => "准备启动",
+        .running => "运行中",
+        .exited => "已退出",
+        .failed => "启动失败",
+    };
+}
+
+fn severityShortTag(severity: logs.Severity) []const u8 {
+    return switch (severity) {
+        .trace => "TRC",
+        .debug => "DBG",
+        .info => "INF",
+        .warn => "WRN",
+        .@"error" => "ERR",
+        .fatal => "FTL",
+    };
+}
 
 fn statusText(src: std.builtin.SourceLocation, text: []const u8, color: dvui.Color, margin: R, id: usize) void {
     const layout = dvui.textLayout(src, .{}, .{ .id_extra = id, .expand = .horizontal, .max_size_content = .width(0), .font = theme.captionFont(), .color_text = .{ .color = color }, .background = false, .padding = R.all(0), .margin = margin });
@@ -461,6 +928,26 @@ fn rowForId(lines: anytype, indices: []const usize, id: u64) ?usize {
     return if (left < indices.len and lines[indices[left]].id == id) left else null;
 }
 
+fn nextErrorId(error_ids: []const u64, current: ?u64) ?u64 {
+    if (error_ids.len == 0) return null;
+    const anchor = current orelse return error_ids[0];
+    for (error_ids) |id| {
+        if (id > anchor) return id;
+    }
+    return error_ids[0];
+}
+
+fn nextVisibleErrorId(error_ids: []const u64, current: ?u64, lines: anytype, indices: []const usize) ?u64 {
+    if (error_ids.len == 0 or indices.len == 0) return null;
+    var first_visible: ?u64 = null;
+    for (error_ids) |id| {
+        if (rowForId(lines, indices, id) == null) continue;
+        if (first_visible == null) first_visible = id;
+        if (current == null or id > current.?) return id;
+    }
+    return first_visible;
+}
+
 fn markerBin(row: usize, count: usize, bins: usize) usize {
     if (count == 0 or bins == 0) return 0;
     return @min(bins - 1, row * bins / count);
@@ -474,6 +961,33 @@ fn nextCursor(cursor: anytype, forward: bool) ?@TypeOf(cursor) {
     if (cursor.byte_offset > 0) return .{ .id = cursor.id, .byte_offset = cursor.byte_offset - 1 };
     if (cursor.id == 0) return null;
     return .{ .id = cursor.id - 1, .byte_offset = std.math.maxInt(usize) };
+}
+
+fn hasNonAscii(text: []const u8) bool {
+    for (text) |byte| {
+        if (byte >= 0x80) return true;
+    }
+    return false;
+}
+
+fn expandTabsForDisplay(arena: std.mem.Allocator, text: []const u8) []const u8 {
+    if (std.mem.indexOfScalar(u8, text, '\t') == null) return text;
+    var tabs: usize = 0;
+    for (text) |byte| {
+        if (byte == '\t') tabs += 1;
+    }
+    const out = arena.alloc(u8, text.len + tabs * 3) catch return text;
+    var pos: usize = 0;
+    for (text) |byte| {
+        if (byte == '\t') {
+            @memcpy(out[pos..][0..4], "    ");
+            pos += 4;
+        } else {
+            out[pos] = byte;
+            pos += 1;
+        }
+    }
+    return out;
 }
 
 fn utf8Prefix(text: []const u8, limit: usize) []const u8 {
@@ -493,6 +1007,42 @@ test "source and severity filters compose without excluding unknown info" {
     filter.severities[4] = false;
     try std.testing.expect(!filter.accepts(Line{ .source = .stdout, .severity = .@"error" }));
     try std.testing.expect(filter.accepts(Line{ .source = .stdout, .severity = .warn }));
+}
+
+test "filter presets toggle and match cleanly" {
+    var filter: Filters = .{};
+    try std.testing.expect(filter.matchesPreset(.all));
+    try std.testing.expect(!filter.isFiltered());
+
+    filter.applyPreset(.warnings_and_errors);
+    try std.testing.expect(filter.matchesPreset(.warnings_and_errors));
+    try std.testing.expect(filter.isFiltered());
+    try std.testing.expect(!filter.severities[2]);
+    try std.testing.expect(filter.severities[3]);
+    try std.testing.expect(filter.severities[4]);
+
+    filter.applyPreset(.errors_only);
+    try std.testing.expect(filter.matchesPreset(.errors_only));
+    try std.testing.expect(!filter.severities[3]);
+    try std.testing.expect(filter.severities[4]);
+    try std.testing.expect(filter.severities[5]);
+
+    filter.applyPreset(.all);
+    try std.testing.expect(filter.matchesPreset(.all));
+}
+
+test "next error navigation cycles through visible and all errors" {
+    const Line = struct { id: u64 };
+    const lines = [_]Line{ .{ .id = 10 }, .{ .id = 20 }, .{ .id = 30 }, .{ .id = 40 } };
+    const indices = [_]usize{ 0, 2, 3 };
+    const error_ids = [_]u64{ 20, 30, 40 };
+
+    try std.testing.expectEqual(@as(?u64, 30), nextVisibleErrorId(&error_ids, null, &lines, &indices));
+    try std.testing.expectEqual(@as(?u64, 40), nextVisibleErrorId(&error_ids, 30, &lines, &indices));
+    try std.testing.expectEqual(@as(?u64, 30), nextVisibleErrorId(&error_ids, 40, &lines, &indices));
+    try std.testing.expectEqual(@as(?u64, 20), nextErrorId(&error_ids, null));
+    try std.testing.expectEqual(@as(?u64, 30), nextErrorId(&error_ids, 20));
+    try std.testing.expectEqual(@as(?u64, 20), nextErrorId(&error_ids, 40));
 }
 
 test "virtual rows stay bounded and handle empty, overscroll and partial rows" {
@@ -534,6 +1084,16 @@ test "inclusive searches advance without repeating first-byte matches" {
     try std.testing.expectEqual(Cursor{ .id = 8, .byte_offset = 4 }, nextCursor(Cursor{ .id = 8, .byte_offset = 3 }, true).?);
     try std.testing.expectEqual(Cursor{ .id = 7, .byte_offset = std.math.maxInt(usize) }, nextCursor(Cursor{ .id = 8 }, false).?);
     try std.testing.expect(nextCursor(Cursor{ .id = 0 }, false) == null);
+}
+
+test "tab expansion replaces tabs with four spaces without mutating plain lines" {
+    const plain = "hello world";
+    try std.testing.expectEqualStrings(plain, expandTabsForDisplay(std.testing.allocator, plain));
+    const indented = expandTabsForDisplay(std.testing.allocator, "\tat com.example.Main(Main.java:1)");
+    defer std.testing.allocator.free(indented);
+    try std.testing.expectEqualStrings("    at com.example.Main(Main.java:1)", indented);
+    try std.testing.expect(!hasNonAscii(plain));
+    try std.testing.expect(hasNonAscii("中文日志"));
 }
 
 test "bounded clipboard prefixes never split UTF-8" {

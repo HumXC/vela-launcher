@@ -44,6 +44,7 @@ pub const checkboxStyled = controls.checkboxStyled;
 pub const checkbox = controls.checkbox;
 pub const toggle = controls.toggle;
 pub const scrollArea = controls.scrollArea;
+pub const scrollAreaWithGutter = controls.scrollAreaWithGutter;
 pub const scrollBody = controls.scrollBody;
 pub const bentoPanel = controls.bentoPanel;
 pub const FormPanelOptions = controls.FormPanelOptions;

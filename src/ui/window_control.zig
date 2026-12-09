@@ -174,10 +174,15 @@ pub const Control = struct {
         if ((hidden or minimized) and !c.SDL_RaiseWindow(window)) return error.RaiseWindowFailed;
     }
 
+    /// Only show a hidden window or un-minimize a minimized one; never alter
+    /// the size or maximized/fullscreen state of an already-visible window.
     pub fn restoreAndFocus(self: *Control) !void {
         const window = self.window orelse return error.NotInitialized;
-        if (!c.SDL_ShowWindow(window)) return error.ShowWindowFailed;
-        if (!c.SDL_RestoreWindow(window)) return error.RestoreWindowFailed;
+        const flags = c.SDL_GetWindowFlags(window);
+        const hidden = flags & c.SDL_WINDOW_HIDDEN != 0;
+        const minimized = flags & c.SDL_WINDOW_MINIMIZED != 0;
+        if (hidden and !c.SDL_ShowWindow(window)) return error.ShowWindowFailed;
+        if (minimized and !c.SDL_RestoreWindow(window)) return error.RestoreWindowFailed;
         if (!c.SDL_RaiseWindow(window)) return error.RaiseWindowFailed;
     }
 

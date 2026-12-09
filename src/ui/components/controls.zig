@@ -978,6 +978,10 @@ fn animLerp(id: dvui.Id, name: []const u8, from: f32, to: f32) f32 {
 /// briefly after scrolling or while the pointer approaches the scroll edge.
 /// The vertical bar is drawn in the right gutter outside content cards.
 pub fn scrollArea(src: std.builtin.SourceLocation, init_opts: dvui.ScrollAreaWidget.InitOpts, opts: dvui.Options) *dvui.ScrollAreaWidget {
+    return scrollAreaWithGutter(src, init_opts, opts, 0);
+}
+
+pub fn scrollAreaWithGutter(src: std.builtin.SourceLocation, init_opts: dvui.ScrollAreaWidget.InitOpts, opts: dvui.Options, gutter_offset: f32) *dvui.ScrollAreaWidget {
     const parent_id = dvui.parentGet().data().id;
     const line: u32 = src.line;
     const extra: usize = opts.id_extra orelse 0;
@@ -1022,7 +1026,7 @@ pub fn scrollArea(src: std.builtin.SourceLocation, init_opts: dvui.ScrollAreaWid
     if ((can_v or can_h) and !state.rect.empty()) {
         if (state.subwindow) |subwin| {
             const edge = scrollbar_edge_px * state.scale;
-            const gutter_right = @min(state.rect.x + state.rect.w + (scrollbar_gutter_gap + 14) * state.scale, win_r.x + win_r.w);
+            const gutter_right = @min(state.rect.x + state.rect.w + (scrollbar_gutter_gap + gutter_offset + 14) * state.scale, win_r.x + win_r.w);
             for (dvui.events()) |event| {
                 if (event.evt == .mouse and event.evt.mouse.action == .position and event.evt.mouse.floating_win == subwin) {
                     const p = event.evt.mouse.p;
@@ -1104,7 +1108,7 @@ pub fn scrollArea(src: std.builtin.SourceLocation, init_opts: dvui.ScrollAreaWid
 
     if (can_v and visibility > 0.01 and !rs.r.empty()) {
         const bar_w = (5.0 + 2.0 * hover_t) * rs.s;
-        const bar_x = @min(rs.r.x + rs.r.w + scrollbar_gutter_gap * rs.s, win_r.x + win_r.w - bar_w - 4 * rs.s);
+        const bar_x = @min(rs.r.x + rs.r.w + (scrollbar_gutter_gap + gutter_offset) * rs.s, win_r.x + win_r.w - bar_w - 4 * rs.s);
         const track_y = rs.r.y + 2 * rs.s;
         const track_h = @max(0, rs.r.h - 4 * rs.s);
         if (track_h > 0) {

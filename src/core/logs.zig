@@ -142,11 +142,21 @@ const Partial = struct {
     }
 };
 
+const XmlState = struct {
+    in_event: bool = false,
+    in_cdata: bool = false,
+    severity: Severity = .info,
+    thread: [64]u8 = @splat(0),
+    thread_len: usize = 0,
+    has_emitted_prefix: bool = false,
+};
+
 pub const Buffer = struct {
     allocator: Allocator,
     limits: Limits,
     redactor: Redactor,
     partial: [2]Partial,
+    xml: [2]XmlState = .{ .{}, .{} },
     storage: []Line,
     head: usize = 0,
     len: usize = 0,
@@ -200,6 +210,7 @@ pub const Buffer = struct {
             partial.clear();
             partial.skip_lf = false;
         }
+        self.xml = .{ .{}, .{} };
     }
 
     pub fn reset(self: *Buffer) void {
@@ -326,11 +337,20 @@ pub const Buffer = struct {
         partial.text.appendSliceAssumeCapacity(truncation_marker);
     }
 
-    fn publish(self: *Buffer, source: Source) !void {
+    fn publishRecord(self: *Buffer, source: Source, raw_text: []const u8, severity: Severity, was_truncated: bool, invalid_utf8: bool) !void {
         if (self.next_id == std.math.maxInt(u64)) return error.IdExhausted;
-        const partial = &self.partial[@backingInt(source)];
-        const text = try self.allocator.dupe(u8, partial.text.items);
-        const severity = classify(text, source);
+        var truncated = was_truncated;
+        const text = if (raw_text.len <= self.limits.max_line_bytes)
+            try self.allocator.dupe(u8, raw_text)
+        else blk: {
+            truncated = true;
+            var end = self.limits.max_line_bytes - truncation_marker.len;
+            while (end > 0 and end < raw_text.len and (raw_text[end] & 0xc0) == 0x80) end -= 1;
+            const buf = try self.allocator.alloc(u8, end + truncation_marker.len);
+            @memcpy(buf[0..end], raw_text[0..end]);
+            @memcpy(buf[end..], truncation_marker);
+            break :blk buf;
+        };
         if (self.head + self.len == self.storage.len) {
             std.mem.copyForwards(Line, self.storage[0..self.len], self.lines());
             self.head = 0;
@@ -339,7 +359,7 @@ pub const Buffer = struct {
             std.mem.copyForwards(u64, self.errors[0..self.error_len], self.errorIds());
             self.error_head = 0;
         }
-        self.storage[self.head + self.len] = .{ .id = self.next_id, .generation = self.generation, .source = source, .severity = severity, .text = text, .truncated = partial.truncated, .invalid_utf8 = partial.invalid_utf8 };
+        self.storage[self.head + self.len] = .{ .id = self.next_id, .generation = self.generation, .source = source, .severity = severity, .text = text, .truncated = truncated, .invalid_utf8 = invalid_utf8 };
         self.len += 1;
         self.retained_bytes += text.len;
         self.counts[@backingInt(severity)] += 1;
@@ -348,8 +368,112 @@ pub const Buffer = struct {
             self.error_len += 1;
         }
         self.next_id += 1;
-        partial.clear();
         self.prune();
+    }
+
+    fn publishXmlPayload(self: *Buffer, source: Source, xml: *XmlState, payload: []const u8, truncated: bool, invalid_utf8: bool) !void {
+        if (!xml.has_emitted_prefix and xml.thread_len > 0) {
+            xml.has_emitted_prefix = true;
+            const prefix_level = severityUpperName(xml.severity);
+            const thread = xml.thread[0..xml.thread_len];
+            // Format: "[{thread}/{LEVEL}] {payload}"
+            const total_len = 1 + thread.len + 1 + prefix_level.len + 2 + payload.len;
+            const combined = try self.allocator.alloc(u8, total_len);
+            defer self.allocator.free(combined);
+            var pos: usize = 0;
+            combined[pos] = '[';
+            pos += 1;
+            @memcpy(combined[pos..][0..thread.len], thread);
+            pos += thread.len;
+            combined[pos] = '/';
+            pos += 1;
+            @memcpy(combined[pos..][0..prefix_level.len], prefix_level);
+            pos += prefix_level.len;
+            @memcpy(combined[pos..][0..2], "] ");
+            pos += 2;
+            @memcpy(combined[pos..][0..payload.len], payload);
+            try self.publishRecord(source, combined, xml.severity, truncated, invalid_utf8);
+            return;
+        }
+        xml.has_emitted_prefix = true;
+        try self.publishRecord(source, payload, xml.severity, truncated, invalid_utf8);
+    }
+
+    fn publish(self: *Buffer, source: Source) !void {
+        const partial = &self.partial[@backingInt(source)];
+        const xml = &self.xml[@backingInt(source)];
+        const raw = partial.text.items;
+        const trimmed = std.mem.trim(u8, raw, " \t");
+
+        if (!xml.in_event) {
+            if (std.mem.startsWith(u8, trimmed, "<log4j:Event ") or std.mem.eql(u8, trimmed, "<log4j:Event>")) {
+                xml.* = .{ .in_event = true };
+                if (parseXmlAttribute(trimmed, "level")) |lvl| xml.severity = parseLog4jLevel(lvl);
+                if (parseXmlAttribute(trimmed, "thread")) |thr| {
+                    const copy_len = @min(thr.len, xml.thread.len);
+                    @memcpy(xml.thread[0..copy_len], thr[0..copy_len]);
+                    xml.thread_len = copy_len;
+                }
+                if (std.mem.indexOf(u8, raw, "<![CDATA[")) |start| {
+                    const content_start = start + "<![CDATA[".len;
+                    if (std.mem.indexOfPos(u8, raw, content_start, "]]>")) |end| {
+                        try self.publishXmlPayload(source, xml, raw[content_start..end], partial.truncated, partial.invalid_utf8);
+                    } else {
+                        xml.in_cdata = true;
+                        const payload = raw[content_start..];
+                        if (payload.len > 0) try self.publishXmlPayload(source, xml, payload, partial.truncated, partial.invalid_utf8);
+                    }
+                }
+                if (std.mem.indexOf(u8, raw, "</log4j:Event>") != null) {
+                    xml.in_event = false;
+                    xml.in_cdata = false;
+                }
+                partial.clear();
+                return;
+            }
+            try self.publishRecord(source, raw, classify(raw, source), partial.truncated, partial.invalid_utf8);
+            partial.clear();
+            return;
+        }
+
+        if (!xml.in_cdata) {
+            if (std.mem.indexOf(u8, raw, "<![CDATA[")) |start| {
+                const content_start = start + "<![CDATA[".len;
+                if (std.mem.indexOfPos(u8, raw, content_start, "]]>")) |end| {
+                    try self.publishXmlPayload(source, xml, raw[content_start..end], partial.truncated, partial.invalid_utf8);
+                    if (std.mem.indexOfPos(u8, raw, end, "</log4j:Event>") != null) xml.in_event = false;
+                } else {
+                    xml.in_cdata = true;
+                    const payload = raw[content_start..];
+                    if (payload.len > 0) try self.publishXmlPayload(source, xml, payload, partial.truncated, partial.invalid_utf8);
+                }
+                partial.clear();
+                return;
+            }
+            if (std.mem.indexOf(u8, trimmed, "</log4j:Event>") != null) {
+                xml.in_event = false;
+                partial.clear();
+                return;
+            }
+            if (trimmed.len == 0 or std.mem.startsWith(u8, trimmed, "<log4j:") or std.mem.startsWith(u8, trimmed, "</log4j:")) {
+                partial.clear();
+                return;
+            }
+            try self.publishRecord(source, raw, xml.severity, partial.truncated, partial.invalid_utf8);
+            partial.clear();
+            return;
+        }
+
+        if (std.mem.indexOf(u8, raw, "]]>")) |end| {
+            xml.in_cdata = false;
+            const payload = raw[0..end];
+            if (payload.len > 0) try self.publishXmlPayload(source, xml, payload, partial.truncated, partial.invalid_utf8);
+            if (std.mem.indexOfPos(u8, raw, end, "</log4j:Event>") != null) xml.in_event = false;
+            partial.clear();
+            return;
+        }
+        try self.publishXmlPayload(source, xml, raw, partial.truncated, partial.invalid_utf8);
+        partial.clear();
     }
 
     /// Automatic after publish; explicitly calling it also invalidates views.
@@ -420,6 +544,42 @@ pub const Buffer = struct {
         }
     }
 };
+
+fn parseXmlAttribute(line: []const u8, attr: []const u8) ?[]const u8 {
+    var pos: usize = 0;
+    while (pos < line.len) {
+        const idx = std.mem.indexOfPos(u8, line, pos, attr) orelse return null;
+        const after = idx + attr.len;
+        const boundary_ok = idx == 0 or line[idx - 1] == ' ' or line[idx - 1] == '\t';
+        if (boundary_ok and after + 1 < line.len and line[after] == '=' and line[after + 1] == '"') {
+            const val_start = after + 2;
+            const val_end = std.mem.indexOfScalarPos(u8, line, val_start, '"') orelse return null;
+            return line[val_start..val_end];
+        }
+        pos = after;
+    }
+    return null;
+}
+
+fn parseLog4jLevel(value: []const u8) Severity {
+    if (std.ascii.eqlIgnoreCase(value, "FATAL")) return .fatal;
+    if (std.ascii.eqlIgnoreCase(value, "ERROR")) return .@"error";
+    if (std.ascii.eqlIgnoreCase(value, "WARN") or std.ascii.eqlIgnoreCase(value, "WARNING")) return .warn;
+    if (std.ascii.eqlIgnoreCase(value, "DEBUG")) return .debug;
+    if (std.ascii.eqlIgnoreCase(value, "TRACE")) return .trace;
+    return .info;
+}
+
+fn severityUpperName(severity: Severity) []const u8 {
+    return switch (severity) {
+        .trace => "TRACE",
+        .debug => "DEBUG",
+        .info => "INFO",
+        .warn => "WARN",
+        .@"error" => "ERROR",
+        .fatal => "FATAL",
+    };
+}
 
 fn asciiEqual(a: []const u8, b: []const u8) bool {
     for (a, b) |x, y| if (std.ascii.toLower(x) != std.ascii.toLower(y)) return false;
@@ -506,3 +666,29 @@ test "large lines truncate with marker without splitting a codepoint" {
     try testing.expect(!buffer.lines()[1].truncated);
 }
 
+
+test "log4j xml events unwrap into clean lines with exact severity and throwable stack frames" {
+    var buffer = try Buffer.init(testing.allocator, .{ .max_lines = 16, .max_bytes = 4096, .max_line_bytes = 512 }, &.{});
+    defer buffer.deinit();
+    const sample =
+        "<log4j:Event logger=\"net.minecraft.client.renderer.texture.TextureAtlas\" timestamp=\"1796798228015\" level=\"INFO\" thread=\"Render thread\">\n" ++
+        "  <log4j:Message><![CDATA[Created: 512x512x0 minecraft:textures/atlas/shulker_boxes.png-atlas]]></log4j:Message>\n" ++
+        "</log4j:Event>\n" ++
+        "<log4j:Event logger=\"net.minecraft.client.Minecraft\" timestamp=\"1796798228016\" level=\"ERROR\" thread=\"Render thread\">\n" ++
+        "  <log4j:Message><![CDATA[Failed to load]]></log4j:Message>\n" ++
+        "  <log4j:Throwable><![CDATA[java.lang.RuntimeException: boom\n" ++
+        "\tat com.example.Mod.init(Mod.java:12)\n" ++
+        "]]></log4j:Throwable>\n" ++
+        "</log4j:Event>\n";
+    try buffer.feed(.stdout, sample);
+    try testing.expectEqual(@as(usize, 4), buffer.lineCount());
+    const out = buffer.lines();
+    try testing.expectEqual(Severity.info, out[0].severity);
+    try testing.expectEqualStrings("[Render thread/INFO] Created: 512x512x0 minecraft:textures/atlas/shulker_boxes.png-atlas", out[0].text);
+    try testing.expectEqual(Severity.@"error", out[1].severity);
+    try testing.expectEqualStrings("[Render thread/ERROR] Failed to load", out[1].text);
+    try testing.expectEqual(Severity.@"error", out[2].severity);
+    try testing.expectEqualStrings("java.lang.RuntimeException: boom", out[2].text);
+    try testing.expectEqual(Severity.@"error", out[3].severity);
+    try testing.expectEqualStrings("\tat com.example.Mod.init(Mod.java:12)", out[3].text);
+}
