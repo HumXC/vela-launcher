@@ -365,7 +365,7 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
                 entry.processEvents();
                 theme.drawEntry(&entry, false);
                 if (entry.text_changed) ui.edited(.client_id, true);
-                entry.deinit();
+                theme.deinitEntry(&entry);
                 drawFieldReset(ui, .client_id);
             }
             drawFieldStatus(ui, .client_id);

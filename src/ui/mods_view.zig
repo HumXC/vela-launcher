@@ -317,7 +317,7 @@ fn drawSearch(ui: *Ui) void {
     input.processEvents();
     theme.drawEntry(&input, true);
     const placeholder = components.EntryPlaceholder.capture(&input, false);
-    input.deinit();
+    theme.deinitEntry(&input);
     placeholder.draw(@src(), "搜索名称 / ID");
 }
 fn drawToolbar(ui: *Ui) void {
@@ -466,7 +466,7 @@ fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
     }
     // Children receive events first so clicking info never also selects/toggles the card.
     card.processEvents();
-    if (card.focused()) theme.surface.outline(card.data(), 2, .{ .color = card.data().options.themeGet().focus });
+    if (card.focused()) theme.surface.outline(card.data(), 1, .{ .color = card.data().options.themeGet().focus });
     if (card.clicked()) ui.selectPath(entry.path) catch |err| {
         ui.failure = err;
     };
@@ -502,7 +502,7 @@ fn infoButton(ui: *Ui, rect: R, path: []const u8) bool {
     button.processEvents();
     dvui.icon(@src(), "查看信息", dvui.entypo.info_with_circle, .{}, .{ .min_size_content = .all(24), .max_size_content = .size(.all(24)), .padding = .all(0), .margin = .all(0), .role = .none, .color_text = .{ .color = theme.colors.accent } });
     if (button.focused()) {
-        theme.surface.outline(button.data(), 2, .{ .color = button.data().options.themeGet().focus });
+        theme.surface.outline(button.data(), 1, .{ .color = button.data().options.themeGet().focus });
         // Keep the pure icon visible when keyboard focus moves from the card.
         if (!samePath(ui.selected_path, path)) ui.selectPath(path) catch |err| {
             ui.failure = err;

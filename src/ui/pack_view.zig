@@ -189,7 +189,7 @@ fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []cons
     if (empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
     theme.drawEntry(&input, standalone);
     const hint = components.EntryPlaceholder.capture(&input, true);
-    input.deinit();
+    theme.deinitEntry(&input);
     hint.draw(src, placeholder);
 }
 pub fn failureMessage(err: anyerror) []const u8 {

@@ -116,7 +116,7 @@ pub const Editor = struct {
         // Disable teardown's matchEvent loop BEFORE it can re-enable context.
         // TextLayout then persists false, blocking next init's copy/cut toolbar.
         lockExports(entry);
-        entry.deinit();
+        @import("surface.zig").textEntryDeinit(entry);
     }
 
     fn dispatch(self: *Editor, entry: *dvui.TextEntryWidget, event: *dvui.Event, result: *Result) void {

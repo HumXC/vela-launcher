@@ -376,7 +376,7 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         if (was_empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
         theme.drawEntry(&input, true);
         const placeholder = components.EntryPlaceholder.capture(&input, true);
-        input.deinit();
+        theme.deinitEntry(&input);
         placeholder.draw(@src(), "搜索已收藏的名称、简介或 ID");
     }
 
@@ -808,7 +808,7 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 if (was_empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
                 theme.drawEntry(&input, false);
                 const placeholder = components.EntryPlaceholder.capture(&input, true);
-                input.deinit();
+                theme.deinitEntry(&input);
                 placeholder.draw(@src(), "例如：性能优化、生电必备、画质光影");
             }
             switch (action) {

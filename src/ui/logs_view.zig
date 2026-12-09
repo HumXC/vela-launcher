@@ -472,7 +472,7 @@ pub const View = struct {
             const placeholder = components.EntryPlaceholder.capture(&input, false);
             const changed = input.text_changed;
             const submitted = input.enter_pressed;
-            input.deinit();
+            theme.deinitEntry(&input);
             placeholder.draw(@src(), "搜索日志关键词…");
 
             if (clear_clicked) {

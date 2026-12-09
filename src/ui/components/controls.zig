@@ -496,7 +496,7 @@ pub fn entry(src: std.builtin.SourceLocation, name: []const u8, buffer: []u8, op
         }
     }
     const changed = options.enabled and control.text_changed;
-    control.deinit();
+    theme.deinitEntry(&control);
     return changed;
 }
 
@@ -541,11 +541,14 @@ const DropdownPlacement = struct {
     needs_scroll: bool,
 };
 
+pub const dropdown_menu_padding: f32 = 6;
+pub const dropdown_item_height: f32 = 38;
+
 fn computeDropdownPlacement(trigger_rect: R, screen: R, entry_count: usize, max_label_w: f32) DropdownPlacement {
     const margin: f32 = 8;
-    const pad: f32 = 6;
+    const pad: f32 = dropdown_menu_padding;
     const border: f32 = 1;
-    const item_h: f32 = 38;
+    const item_h: f32 = dropdown_item_height;
     const max_popup_h: f32 = 320;
     const chrome_h: f32 = pad * 2 + border * 2;
     const raw_items_h: f32 = @as(f32, @floatFromInt(@max(@as(usize, 1), entry_count))) * item_h;
@@ -588,40 +591,59 @@ fn computeDropdownPlacement(trigger_rect: R, screen: R, entry_count: usize, max_
     };
 }
 
-fn drawDropdownEntry(
-    entry_label: []const u8,
-    index: usize,
-    is_selected: bool,
-    item_h: f32,
-) bool {
-    var item_btn: dvui.ButtonWidget = undefined;
-    item_btn.init(@src(), .{}, .{
+pub fn dropdownMenuItemOptions(entry_label: []const u8, index: usize, is_selected: bool) dvui.Options {
+    return .{
         .id_extra = index,
         .role = .menu_item,
         .label = .{ .text = entry_label },
         .expand = .horizontal,
-        .min_size_content = .{ .h = item_h },
-        .max_size_content = .height(item_h),
+        .min_size_content = .{ .h = dropdown_item_height },
+        .max_size_content = .height(dropdown_item_height),
         .padding = .{ .x = 12, .y = 0, .w = 12, .h = 0 },
         .margin = R.all(0),
         .border = R.all(0),
         .corners = .all(theme.controlRadius()),
         .color_fill = .{ .color = if (is_selected) theme.colors.selected_surface else theme.style.colors.transparent },
         .color_fill_hover = .{ .color = theme.style.colors.pressed_surface },
-    });
-    item_btn.processEvents();
-    theme.surface.buttonBackground(&item_btn);
+    };
+}
+
+pub fn drawDropdownMenuItemContent(entry_label: []const u8, is_selected: bool, show_check: bool) void {
+    if (show_check and is_selected) {
+        dvui.icon(@src(), "当前类型", dvui.entypo.check, .{}, .{
+            .gravity_x = 1,
+            .gravity_y = 0.5,
+            .min_size_content = .{ .w = 16, .h = 16 },
+            .color_text = .{ .color = theme.colors.accent },
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .role = .none,
+        });
+    }
     dvui.labelNoFmt(@src(), entry_label, .{ .ellipsize = true, .align_y = 0.5 }, .{
         .font = theme.bodyFont(),
         .color_text = .{ .color = if (is_selected) theme.colors.selected_text else theme.colors.foreground },
         .padding = R.all(0),
-        .margin = R.all(0),
+        .margin = if (show_check and is_selected) .{ .w = 24 } else R.all(0),
         .gravity_y = 0.5,
         .expand = .horizontal,
         .max_size_content = .width(0),
         .background = false,
         .role = .none,
     });
+}
+
+fn drawDropdownEntry(
+    entry_label: []const u8,
+    index: usize,
+    is_selected: bool,
+) bool {
+    var item_btn: dvui.ButtonWidget = undefined;
+    item_btn.init(@src(), .{}, dropdownMenuItemOptions(entry_label, index, is_selected));
+    item_btn.processEvents();
+    theme.surface.buttonBackground(&item_btn);
+    drawDropdownMenuItemContent(entry_label, is_selected, false);
     const clicked = item_btn.clicked();
     item_btn.deinit();
     return clicked;
@@ -719,8 +741,7 @@ fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, cho
             max_label_w = @max(max_label_w, body_font.textSize(entry_label).w);
         }
         const placement = computeDropdownPlacement(trigger_rect, screen, entries.len, max_label_w);
-        const pad: f32 = 6;
-        const item_h: f32 = 38;
+        const pad: f32 = dropdown_menu_padding;
 
         var floating: dvui.FloatingWidget = undefined;
         floating.init(@src(), .{}, .{
@@ -753,7 +774,7 @@ fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, cho
             defer scroll.deinit();
             for (entries, 0..) |entry_label, i| {
                 const is_selected = if (selected_idx) |idx| idx == i else false;
-                if (drawDropdownEntry(entry_label, i, is_selected, item_h)) picked = i;
+                if (drawDropdownEntry(entry_label, i, is_selected)) picked = i;
             }
         } else {
             const list_box = dvui.box(@src(), .{ .dir = .vertical }, .{
@@ -765,7 +786,7 @@ fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, cho
             defer list_box.deinit();
             for (entries, 0..) |entry_label, i| {
                 const is_selected = if (selected_idx) |idx| idx == i else false;
-                if (drawDropdownEntry(entry_label, i, is_selected, item_h)) picked = i;
+                if (drawDropdownEntry(entry_label, i, is_selected)) picked = i;
             }
         }
 

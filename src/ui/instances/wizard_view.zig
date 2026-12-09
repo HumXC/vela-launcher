@@ -52,7 +52,7 @@ fn wizardSearch(src: std.builtin.SourceLocation, name: []const u8, tag: []const 
     if (enabled) input.processEvents();
     theme.drawEntry(&input, true);
     const placeholder = components.EntryPlaceholder.capture(&input, false);
-    input.deinit();
+    theme.deinitEntry(&input);
     placeholder.draw(src, name);
 }
 
@@ -149,7 +149,7 @@ fn wizardName(ui: *Ui, enabled: bool) void {
     dvui.labelNoFmt(@src(), "名称:", .{}, .{ .tag = "instance-wizard-name-label", .font = theme.bodyFont(), .padding = R.all(0), .margin = .{ .h = settingsLabelGap() }, .background = false });
     var input: dvui.TextEntryWidget = undefined;
     input.init(@src(), .{ .text = .{ .buffer = &ui.draft.name } }, components.entryOptions("名称", .{ .tag = "instance-wizard-name" }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0), .tab_index = if (enabled) null else 0 }));
-    defer input.deinit();
+    defer theme.deinitEntry(&input);
     if (enabled) input.processEvents();
     observeNameEdit(ui);
     if ((ui.wizard.name_focus == .pending or ui.wizard.name_focus == .layout_seen) and enabled) {

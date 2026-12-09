@@ -117,43 +117,25 @@ pub fn drawEntry(entry: *dvui.TextEntryWidget, standalone: bool) void {
     surface.textEntryDraw(entry, !painted_fill);
 }
 
+pub fn deinitEntry(entry: *dvui.TextEntryWidget) void {
+    surface.textEntryDeinit(entry);
+}
+
 fn popupBlurActive() bool {
     return (comptime dvui.Backend.support_read_pixels) and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100;
 }
 
-/// Applies backdrop blur + translucent panel tint to a floating dropdown/menu
-/// popup after its container is installed and before its items are drawn.
-fn popupBackdrop(data: *dvui.WidgetData) void {
+/// Paints a floating popup surface with rounded fill + outline, adding live
+/// backdrop blur when safely inside window bounds and falling back to the
+/// blurred wallpaper material when near a window edge.
+pub fn popupBackground(data: *dvui.WidgetData) void {
     const subwindow_id = dvui.subwindowCurrentId();
     var target = data;
     var depth: usize = 0;
     while (target.id != subwindow_id and depth < 8) : (depth += 1) {
         target = target.parent.data();
     }
-    const region = target.borderRectScale();
-    const corners = dvui.CornerRect.all(controlRadius());
-    const previous_clip = dvui.clipGet();
-    dvui.clipSet(region.r.intersect(dvui.windowRectScale().r));
-    defer dvui.clipSet(previous_clip);
-    modalBackdrop(region, corners);
-    if (comptime dvui.Backend.support_read_pixels) {
-        if (backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100) return;
-        surface.fill(region, corners, .{ .color = panelColor(colors.surface) });
-        surface.outlineRect(region, corners, 1, .{ .color = colors.control_outline });
-    }
-}
-
-/// Paints a floating popup surface with rounded fill + outline, adding live
-/// backdrop blur when blur is enabled.
-pub fn popupBackground(data: *dvui.WidgetData) void {
-    if (popupBlurActive()) {
-        popupBackdrop(data);
-        return;
-    }
-    const region = data.borderRectScale();
-    const corners = dvui.CornerRect.all(controlRadius());
-    surface.fill(region, corners, .{ .color = panelColor(colors.surface) });
-    surface.outlineRect(region, corners, 1, .{ .color = colors.control_outline });
+    floatingPanelBackground(target, dvui.CornerRect.all(controlRadius()), colors.control_outline, true);
 }
 
 /// Paints a floating glass panel matching the main sidebar material, with custom
@@ -253,7 +235,8 @@ pub fn buttonBackground(button: *dvui.ButtonWidget, options: struct { material: 
 
 /// Draw a single resolved contour for uniform-radius cards; focus shares selection emphasis.
 pub fn drawCardOutline(data: *dvui.WidgetData, active: bool) void {
-    surface.outline(data, if (active) 2 else data.options.borderGet().x, .{ .color = if (active) colors.accent else colors.outline });
+    const border_w = data.options.borderGet().x;
+    surface.outline(data, if (active) @max(border_w, 1) else border_w, .{ .color = if (active) colors.accent else colors.outline });
 }
 
 /// Foreground content inherits font and text state, never the parent's fill.

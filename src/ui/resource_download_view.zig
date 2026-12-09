@@ -108,7 +108,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             if (was_empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
             theme.drawEntry(&input, true);
             const placeholder = components.EntryPlaceholder.capture(&input, true);
-            input.deinit();
+            theme.deinitEntry(&input);
             placeholder.draw(@src(), "搜索名称或关键词");
         }
         {

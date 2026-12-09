@@ -265,12 +265,13 @@ pub fn buttonBackground(button: *dvui.ButtonWidget) void {
 pub fn buttonOutline(button: *dvui.ButtonWidget) void {
     const data = button.data();
     const focused = button.init_options.draw_focus and !button.init_options.grayed and button.focused();
-    outline(data, if (focused) 2 else data.options.borderGet().x, if (focused) .{ .color = data.options.themeGet().focus } else data.options.color(.border));
+    const border_w = data.options.borderGet().x;
+    outline(data, if (focused) @max(border_w, 1) else border_w, if (focused) .{ .color = data.options.themeGet().focus } else data.options.color(.border));
 }
 
 /// Paints an anti-aliased TextEntryWidget fill (when not already painted by a
-/// backdrop), clips out DVUI's jagged outset focusBorder during draw(), and
-/// renders the uniform SDF outline strictly inside the widget bounds.
+/// backdrop) and draws its text/caret. Pair with textEntryDeinit() so the SDF
+/// outline paints after TextEntryWidget's inner scroll clip is popped.
 pub fn textEntryDraw(entry: *dvui.TextEntryWidget, paint_fill: bool) void {
     const data = entry.data();
     const border = data.options.borderGet();
@@ -280,13 +281,51 @@ pub fn textEntryDraw(entry: *dvui.TextEntryWidget, paint_fill: bool) void {
             fill(data.backgroundRectScale(), insetCorners(data.options.cornersGet(), border.x, border.y), fill_color);
         }
     }
-    const rs = data.borderRectScale();
-    const inner_clip = data.contentRectScale().r.outsetAll(2 * rs.s);
-    const prev_clip = dvui.clip(inner_clip);
+    var win_theme = dvui.themeGet();
+    const prev_focus = win_theme.focus;
+    win_theme.focus = dvui.Color.transparent;
+    dvui.currentWindow().themeSet(win_theme);
     entry.draw();
-    dvui.clipSet(prev_clip);
+    win_theme.focus = prev_focus;
+    dvui.currentWindow().themeSet(win_theme);
+
+    if (data.id == dvui.focusedWidgetId() and data.visible()) {
+        const caret_rs = entry.textLayout.screenRectScale(entry.textLayout.cursor_rect);
+        if (caret_rs.r.h > 0) {
+            const caret: dvui.Rect.Physical = .{
+                .x = @round(caret_rs.r.x),
+                .y = @round(caret_rs.r.y),
+                .w = @max(caret_rs.r.w, @max(1.0, @round(1.5 * caret_rs.s))),
+                .h = @round(caret_rs.r.h),
+            };
+            caret.fill(.{}, .{ .color = .{ .color = prev_focus } });
+        }
+    }
+}
+
+/// Tears down a TextEntryWidget while suppressing DVUI's native 2px outset
+/// focusBorder() in deinit(), then paints our uniform 1px SDF outline strictly
+/// inside the widget bounds under the restored outer clip.
+pub fn textEntryDeinit(entry: *dvui.TextEntryWidget) void {
+    const data = entry.data();
+    const rs = data.borderRectScale();
+    const corners = data.options.cornersGet();
+    const border_w = data.options.borderGet().x;
     const focused = data.id == dvui.focusedWidgetId();
-    outline(data, if (focused) 2 else border.x, if (focused) .{ .color = data.options.themeGet().focus } else .{ .color = data.options.themeGet().border });
+    var win_theme = dvui.themeGet();
+    const prev_focus = win_theme.focus;
+    const outline_color = if (focused) prev_focus else win_theme.border;
+    const outline_w = if (focused) @max(border_w, 1) else border_w;
+
+    win_theme.focus = dvui.Color.transparent;
+    dvui.currentWindow().themeSet(win_theme);
+    entry.deinit();
+    win_theme.focus = prev_focus;
+    dvui.currentWindow().themeSet(win_theme);
+
+    if (outline_w > 0 and !dvui.clipGet().intersect(rs.r).empty()) {
+        outlineRect(rs, corners, outline_w, .{ .color = outline_color });
+    }
 }
 
 /// Native image layout/semantics with the same rounded mask policy as panel textures.

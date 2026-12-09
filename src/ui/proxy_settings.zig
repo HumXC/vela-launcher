@@ -454,7 +454,7 @@ pub const PasswordEditor = struct {
         opts.name = "ProxyPasswordEditor";
         opts.tab_index = if (enabled) null else 0;
         entry.init(@src(), .{ .text = .{ .buffer = self.bytes[0..512] }, .password_char = "•", .multiline = false, .cache_layout = false, .tree_sitter = null }, opts);
-        defer entry.deinit();
+        defer theme.deinitEntry(&entry);
         lockExports(&entry);
         if (entry.data().accesskit_node()) |node| {
             dvui.AccessKit.nodeClearValue(node);

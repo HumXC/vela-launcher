@@ -95,7 +95,7 @@ fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, ta
     settingsFieldLabel(src, name, fmt("{s}-label", .{tag}));
     var input: dvui.TextEntryWidget = undefined;
     input.init(src, .{ .text = .{ .buffer = buffer } }, components.entryOptions(name, .{ .tag = tag, .gap_after = 0 }).override(.{ .id_extra = 1, .tab_index = if (enabled) null else 0, .color_text = if (enabled) null else .{ .color = theme.colors.muted } }));
-    defer input.deinit();
+    defer theme.deinitEntry(&input);
     if (!enabled) if (input.data().accesskit_node()) |node| dvui.AccessKit.nodeSetDisabled(node);
     if (enabled) input.processEvents();
     if (numeric and enabled) input.filterIn("0123456789");

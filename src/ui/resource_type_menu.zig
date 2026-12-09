@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const local = @import("../core/local_content.zig");
 const theme = @import("theme.zig");
+const controls = @import("components/controls.zig");
 const R = dvui.Rect;
 const delay_ns = 200 * std.time.ns_per_ms;
 const kinds = [_]local.Kind{ .mod, .resourcepack, .shader };
@@ -101,7 +102,8 @@ pub fn menuRect(trigger: R, window: R, scale: f32) R {
     const right = @max(left, window.x + window.w - inset);
     const bottom = @max(top, window.y + window.h - inset);
     const width = @min(200 * scale, right - left);
-    const height = @min(162 * scale, bottom - top);
+    const menu_h = @as(f32, @floatFromInt(kinds.len)) * controls.dropdown_item_height + controls.dropdown_menu_padding * 2 + 2;
+    const height = @min(menu_h * scale, bottom - top);
     var x = trigger.x + trigger.w + inset;
     if (x + width > right) x = trigger.x - inset - width;
     return .{
@@ -320,7 +322,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
         .label = .{ .text = "资源类型" },
         .border = .all(scale),
         .corners = .all(theme.controlRadius() * scale),
-        .padding = .all(8 * scale),
+        .padding = .all(controls.dropdown_menu_padding * scale),
         .margin = .all(0),
         .background = false,
         .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
@@ -331,20 +333,14 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
     state.menu_id = floating.data().id;
     const content_width = floating.data().contentRect().w / scale;
     for (kinds, 0..) |kind, i| {
+        const item_h = controls.dropdown_item_height;
         var item: dvui.ButtonWidget = undefined;
-        item.init(@src(), .{}, .{
-            .id_extra = i,
+        item.init(@src(), .{}, controls.dropdownMenuItemOptions(titles[i], i, kind == current).override(.{
             .tag = tags[i],
             .role = .menu_item_radio,
-            .label = .{ .text = titles[i] },
-            .rect = .{ .x = 0, .y = @as(f32, @floatFromInt(i)) * 48, .w = content_width, .h = 48 },
-            .padding = .all(0),
-            .margin = .all(0),
-            .border = .all(0),
-            .corners = .all(theme.controlRadius()),
-            .color_fill = .{ .color = if (kind == current) theme.colors.selected_surface else theme.style.colors.transparent },
-            .color_fill_hover = .{ .color = theme.style.colors.pressed_surface },
-        });
+            .expand = .none,
+            .rect = .{ .x = 0, .y = @as(f32, @floatFromInt(i)) * item_h, .w = content_width, .h = item_h },
+        }));
         state.item_ids[i] = item.data().id;
         if (state.focus_pending and state.focused_index == i) {
             focusItem(state, focus_event_num);
@@ -361,8 +357,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
         item.processEvents();
         if (item.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, kind == current);
         theme.surface.buttonBackground(&item);
-        text(@src(), titles[i], .{ .x = 16, .w = @max(0, content_width - 56), .h = 48 }, theme.bodyFont(), if (kind == current) theme.colors.selected_text else theme.colors.foreground);
-        if (kind == current) icon(@src(), "当前类型", dvui.entypo.check, .{ .x = content_width - 32, .y = 16, .w = 16, .h = 16 }, theme.colors.accent);
+        controls.drawDropdownMenuItemContent(titles[i], kind == current, true);
         const chosen = item.clicked();
         item.deinit();
         if (chosen) {
@@ -424,7 +419,7 @@ test "resource menu bounds and safe corridor in both directions and scaled windo
     const trigger: R = .{ .x = 24, .y = 520, .w = 220, .h = 48 };
     const menu = menuRect(trigger, window, 1);
     try std.testing.expectEqual(@as(f32, 252), menu.x);
-    try std.testing.expectEqual(@as(f32, 430), menu.y);
+    try std.testing.expectEqual(@as(f32, 464), menu.y);
     try std.testing.expect(corridor(trigger, menu).contains(.{ .x = 248, .y = 540 }));
     try std.testing.expect(!corridor(trigger, menu).contains(.{ .x = 300, .y = 400 }));
     const right_trigger: R = .{ .x = 650, .y = 30, .w = 120, .h = 48 };
