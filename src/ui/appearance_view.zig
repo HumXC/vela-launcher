@@ -30,7 +30,6 @@ pub const Ui = struct {
     failure: ?anyerror = null,
     alerted_failure: ?anyerror = null,
     alerted_preview_failure: ?anyerror = null,
-    saved: bool = false,
     drawn: bool = false,
     active: bool = false,
     navigation: ?model.Msg = null,
@@ -73,7 +72,6 @@ pub const Ui = struct {
     }
     fn edited(self: *Ui) void {
         self.failure = null;
-        self.saved = false;
         if (dvui.current_window != null) dvui.refresh(null, @src(), null);
     }
     fn discardPicker(self: *Ui) void {
@@ -215,7 +213,6 @@ pub fn draw(ui: *Ui, store: *config.Store) !void {
     components.title(@src(), "主题");
     components.hint(@src(), "修改实时显示，点击保存后保留设置。");
     if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "主题操作失败", failureMessage(err));
-    if (ui.saved) components.text(@src(), "主题已保存", theme.colors.accent);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(24) });
     drawFooter(ui, store);
     const scroll = components.scrollBody(@src());
@@ -479,7 +476,6 @@ pub fn finish(ui: *Ui, store: *config.Store) void {
     execute(ui, store, command) catch |err| {
         std.log.warn("Theme action {s} failed: {s}", .{ @tagName(command), @errorName(err) });
         ui.failure = err;
-        ui.saved = false;
     };
 }
 fn execute(ui: *Ui, store: *config.Store, command: Command) !void {
@@ -549,7 +545,6 @@ fn execute(ui: *Ui, store: *config.Store, command: Command) !void {
             ui.baseline = next_baseline;
             ui.syncHex();
             ui.failure = null;
-            ui.saved = true;
             if (image) |processed| {
                 // Applied cache transitions happen at the next frame boundary.
                 // Never retire an image still referenced by queued draw commands.
