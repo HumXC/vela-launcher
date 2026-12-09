@@ -16,6 +16,7 @@ const max_auto_retries: u8 = 3;
 const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
 const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms };
+const field_count = @typeInfo(Field).@"enum".field_names.len;
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
 fn now() i128 {
     return if (dvui.current_window != null) dvui.currentWindow().frame_time_ns else 0;
@@ -42,7 +43,7 @@ pub const Ui = struct {
     game_exit_behavior: config.GameExitBehavior,
     curseforge_enabled: bool,
     curseforge_terms_approved: bool,
-    edits: [7]EditState = @splat(.{}),
+    edits: [field_count]EditState = @splat(.{}),
     last_focus: ?dvui.Id = null,
     restore_field: ?Field = null,
     failure: ?anyerror = null,
@@ -547,7 +548,7 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
             ui.retry_due = 0;
         } else return;
     }
-    var accepted: [6]bool = @splat(false);
+    var accepted: [field_count]bool = @splat(false);
     var candidate = store.snapshot().settings;
     var any = false;
     for (&ui.edits, 0..) |*state, i| {
@@ -698,4 +699,22 @@ test "settings autosave flush retries after a transient save failure" {
     try std.testing.expect(ui.failure == null);
     try std.testing.expect(!ui.dirty());
     try std.testing.expectEqual(@as(u32, 3072), store.snapshot().settings.default_memory_mb);
+}
+
+test "settings finishSettings persists cf_terms without out-of-bounds" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try testRoot(&tmp);
+    defer std.testing.allocator.free(root);
+    var store = try config.Store.init(std.testing.allocator, std.testing.io, root);
+    defer store.deinit();
+    var ui = try Ui.init(std.testing.allocator, store.snapshot().settings);
+    defer ui.deinit();
+
+    ui.curseforge_terms_approved = true;
+    ui.edits[@backingInt(Field.cf_terms)] = .{ .dirty = true, .due = 0 };
+    finishSettings(&ui, &store, false);
+
+    try std.testing.expect(store.snapshot().settings.curseforge_terms_approved);
+    try std.testing.expect(!ui.edits[@backingInt(Field.cf_terms)].dirty);
 }
