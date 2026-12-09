@@ -6,6 +6,7 @@ const instances = @import("../core/instances.zig");
 const worlds = @import("../core/worlds.zig");
 const instance_leases = @import("../core/instance_leases.zig");
 const tree = @import("../core/worlds_tree.zig");
+const worlds_watch = @import("../core/worlds_watch.zig");
 const tasks = @import("../core/tasks.zig");
 const A = std.mem.Allocator;
 const Io = std.Io;
@@ -220,6 +221,7 @@ const Job = struct {
     request: ?Request,
     options: worlds.Options,
     worker: Worker,
+    silent: bool = false,
     task: ?*tasks.Task = null,
     cancellation: std.atomic.Value(bool) = .init(false),
     done: std.atomic.Value(bool) = .init(false),
@@ -301,6 +303,7 @@ pub const Manager = struct {
     last_operation: ?*Job = null,
     list_failure: ?anyerror = null,
     operation_failure: ?anyerror = null,
+    watcher: worlds_watch.Watcher = .{},
 
     pub fn init(a: A, io: Io, paths: *const instances.Paths, registry: *tasks.Registry, scope: worlds.WorldScope) !Manager {
         return initOptions(a, io, paths, registry, .{ .scope = scope });
@@ -327,6 +330,7 @@ pub const Manager = struct {
 
     /// Shutdown only: cancel and join before task completion or freeing any refs.
     pub fn deinit(self: *Manager) void {
+        self.watcher.deinit();
         self.cancelActive();
         if (self.pending) |job| {
             self.cancelTask(job);
@@ -351,10 +355,12 @@ pub const Manager = struct {
         return state == .running;
     }
     pub fn snapshot(self: *const Manager) Snapshot {
+        const active_visible = self.active != null and !self.active.?.silent;
+        const pending_visible = self.pending != null and !self.pending.?.silent;
         var result: Snapshot = .{
             .instance = if (self.selected) |s| s.instance else null,
-            .worker_active = self.active != null or self.pending != null,
-            .loading = (self.active != null and self.active.?.request == null) or (self.pending != null and self.pending.?.request == null),
+            .worker_active = active_visible or pending_visible,
+            .loading = (active_visible and self.active.?.request == null) or (pending_visible and self.pending.?.request == null),
             .failure = self.operation_failure orelse self.list_failure,
         };
         if (self.published) |job| {
@@ -377,6 +383,7 @@ pub const Manager = struct {
             self.cancelTask(job);
             job.destroy();
         }
+        self.watcher.deinit();
         if (self.selected) |s| s.destroy();
         if (self.published) |job| job.destroy();
         self.selected = next;
@@ -396,6 +403,23 @@ pub const Manager = struct {
         self.pending = pending;
         self.active_current = false;
         self.list_failure = null;
+    }
+    pub fn refreshSilent(self: *Manager) !void {
+        if (self.active != null or self.pending != null) return;
+        const selected = self.selected orelse return error.NoSelectedInstance;
+        const pending = try Job.create(self.allocator, self.io, self.paths, selected.instance, null, self.options);
+        pending.silent = true;
+        self.pending = pending;
+    }
+    pub fn pollWatch(self: *Manager) bool {
+        if (self.active != null or self.pending != null) return false;
+        return self.watcher.poll();
+    }
+    pub fn isWatchActive(self: *const Manager) bool {
+        return self.watcher.isActive();
+    }
+    pub fn hasBackgroundWork(self: *const Manager) bool {
+        return self.active != null or self.pending != null;
     }
     pub fn shutdownOperation(self: *const Manager) ?@import("../core/shutdown.zig").Operation {
         const job = self.active orelse self.pending orelse return null;
@@ -447,10 +471,19 @@ pub const Manager = struct {
     }
     pub fn perform(self: *Manager, request: Request) !void {
         const selected = self.selected orelse return error.NoSelectedInstance;
-        if (self.active != null or self.pending != null) return error.WorldWorkerBusy;
+        if (self.pending) |job| {
+            if (!job.silent) return error.WorldWorkerBusy;
+            self.cancelTask(job);
+            job.destroy();
+            self.pending = null;
+        }
+        if (self.active) |job| {
+            if (!job.silent) return error.WorldWorkerBusy;
+            self.cancelActive();
+        }
         try validate(selected.instance, request);
-        if (self.isRunning(selected.instance.id)) return error.InstanceRunning;
-        if (request == .copy and self.isRunning(request.copy.target.id)) return error.InstanceRunning;
+        if (running(self.options.guard, selected.instance.id)) return error.InstanceRunning;
+        if (request == .copy and running(self.options.guard, request.copy.target.id)) return error.InstanceRunning;
         const job = try Job.create(self.allocator, self.io, self.paths, selected.instance, request, self.options);
         errdefer job.destroy();
         const is_primary = request == .backup or request == .copy or request == .restore or request == .delete;
@@ -492,6 +525,8 @@ pub const Manager = struct {
             if (self.published) |old| old.destroy();
             self.published = job;
             self.list_failure = job.failure;
+            const live_worlds: []const worlds.World = if (job.result.world_list) |list| list.items else &.{};
+            self.watcher.sync(self.allocator, self.paths, job.instance, live_worlds);
         } else job.destroy();
     }
     pub fn tick(self: *Manager) void {

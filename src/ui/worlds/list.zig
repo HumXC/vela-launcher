@@ -343,13 +343,12 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     };
     const desired = selectedInstance(doc);
     const current = if (desired) |v| sameInstance(v, source) else false;
-    const running = manager.isRunning(source.id);
     if (!current) {
         components.text(@src(), "正在切换实例…", theme.colors.muted);
         return;
     }
     const can_view = controls_enabled and !ui.select_queued and ui.draft == null;
-    const enabled = can_view and !running and !snapshot.worker_active;
+    const enabled = can_view and !snapshot.worker_active;
     var selected_world: ?worlds.World = null;
     for (snapshot.worlds) |world| {
         if (sameId(ui.selected_world, world.folder)) {
@@ -363,7 +362,6 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
         defer scroll.deinit();
     if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureText(err));
     if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取存档失败", failureText(err));
-    if (running) components.text(@src(), "实例正在运行，可以查看存档，修改操作暂不可用", theme.colors.warning);
     if (snapshot.worlds.len == 0 and !snapshot.loading) components.emptyState(@src(), "此实例还没有存档");
     var budget: usize = preview_limit;
     {
@@ -403,7 +401,7 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
                 .avatar_tag = fmt("world-preview-{s}", .{world.folder}),
                 .description = description,
                 .status = worldStatus(world),
-                .status_color = if (world.access == .in_use) theme.colors.accent else theme.colors.warning,
+                .status_color = theme.colors.warning,
                 .tag = fmt("world-card-{s}", .{world.folder}),
                 .show_check = false,
             })) {

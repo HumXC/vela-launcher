@@ -159,6 +159,7 @@ pub const Ui = struct {
     entry_refresh_pending: bool = false,
     was_running: bool = false,
     return_refresh_after_ns: ?i128 = null,
+    watch_refresh_after_ns: ?i128 = null,
     directory_open: ?OwnedDirectoryOpen = null,
 
     pub fn init(a: A) !Ui {
@@ -171,6 +172,7 @@ pub const Ui = struct {
         if (!active) {
             self.entry_refresh_pending = false;
             self.return_refresh_after_ns = null;
+            self.watch_refresh_after_ns = null;
             self.closeContextMenu();
         }
         self.page_active = active;
@@ -382,11 +384,9 @@ fn applyRequest(owned: *const OwnedRequest, store: *config.Store, manager: *worl
     const snapshot = manager.snapshot();
     const current = snapshot.instance orelse return error.SelectionChanged;
     if (!sameInstance(owned.source, selected) or !sameInstance(owned.source, current)) return error.SelectionChanged;
-    if (manager.isRunning(owned.source.id)) return error.InstanceRunning;
     if (owned.value == .copy) {
         const target = findInstance(store.snapshot(), owned.value.copy.target.id) orelse return error.InstanceNotFound;
         if (!sameInstance(target, owned.value.copy.target)) return error.SelectionChanged;
-        if (manager.isRunning(target.id)) return error.InstanceRunning;
     }
     try manager.perform(owned.value);
 }
@@ -453,6 +453,23 @@ pub fn finish(ui: *Ui, store: *config.Store, manager: *worlds_manager.Manager) v
         manager.refresh() catch |err| {
             ui.failure = err;
         };
+    }
+    if (has_selected_instance and sync != .scanned and !mutationPending(manager) and ui.draft == null and !ui.context_open) {
+        const now = dvui.frameTimeNS();
+        if (manager.pollWatch()) {
+            ui.watch_refresh_after_ns = now + 250 * std.time.ns_per_ms;
+        } else if (!manager.isWatchActive() and running_now and ui.watch_refresh_after_ns == null) {
+            ui.watch_refresh_after_ns = now + 2 * std.time.ns_per_s;
+        }
+        if (ui.watch_refresh_after_ns) |after_ns| {
+            if (now >= after_ns) {
+                ui.watch_refresh_after_ns = null;
+                manager.refreshSilent() catch {};
+            } else if (manager.isWatchActive()) {
+                dvui.refresh(null, @src(), null);
+            }
+        }
+        if (manager.hasBackgroundWork()) dvui.refresh(null, @src(), null);
     }
     for (ui.requests.items) |*request| {
         applyRequest(request, store, manager) catch |err| {

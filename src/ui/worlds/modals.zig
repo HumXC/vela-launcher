@@ -23,11 +23,13 @@ fn draftBlocked(draft: *const Draft, doc: *const config.Document, manager: *worl
     const current = snapshot.instance orelse return error.SelectionChanged;
     const selected = selectedInstance(doc) orelse return error.SelectionChanged;
     if (!sameInstance(draft.source, current) or !sameInstance(draft.source, selected)) return error.SelectionChanged;
-    if (manager.isRunning(draft.source.id)) return error.InstanceRunning;
+    const target_folder = if (draft.operation == .restore) std.mem.sliceTo(&draft.name, 0) else draft.folder;
+    for (snapshot.worlds) |world| {
+        if (std.mem.eql(u8, world.folder, target_folder) and world.access != .available) return error.WorldLocked;
+    }
     if (draft.operation == .copy) {
         if (draft.target_id) |id| {
             _ = findInstance(doc, id) orelse return error.InstanceNotFound;
-            if (manager.isRunning(id)) return error.InstanceRunning;
         } else return error.TargetRequired;
     }
     return null;

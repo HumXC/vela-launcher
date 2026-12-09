@@ -64,12 +64,11 @@ test "world backup view real deleted and folder-renamed records restore to safe 
     try ui.queueDraft(&doc);
     try std.testing.expect(!ui.requests.items[0].value.restore.confirmed);
     try coordinator.reserveLaunch(source.id);
-    try std.testing.expectError(error.InstanceRunning, manager.perform(ui.requests.items[0].value));
-    coordinator.releaseLaunch();
     try manager.perform(ui.requests.items[0].value);
     ui.releaseRequests();
     ui.closeDraft();
     try settleLifecycle(&manager);
+    coordinator.releaseLaunch();
     try std.testing.expect(manager.snapshot().failure == null and manager.snapshot().outcome.?.state == .committed);
     const restored = try tmp.dir.readFileAlloc(io, ".minecraft/versions/Owner/saves/old-folder/region/data", a, .limited(64));
     defer a.free(restored);

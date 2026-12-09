@@ -267,9 +267,8 @@ pub const Mutation = struct {
         defer worlds.transaction_gate.unlock(owner.io);
         owner.drainReleasesLocked();
         switch (self.worldStateLocked(ids, null, read_only)) {
-            .running => return error.InstanceRunning,
             .busy => return error.InstanceBusy,
-            .available => {},
+            .running, .available => {},
         }
         if (self.pair_active or self.reservation.len != 0 or self.secondary.len != 0) return error.InstanceBusy;
         // Preflight every fallible condition before changing either reservation.
@@ -301,9 +300,8 @@ pub const Mutation = struct {
             if (!self.secondary.matches(target) or self.secondary.epoch.load(.acquire) != generation) return error.LeaseNotHeld;
         } else if (stamp.target_generation != null or self.secondary.len != 0) return error.LeaseNotHeld;
         switch (self.worldStateLocked(ids, self, read_only)) {
-            .running => return error.InstanceRunning,
             .busy => return error.InstanceBusy,
-            .available => {},
+            .running, .available => {},
         }
     }
     fn worldRelease(context: ?*anyopaque, _: worlds.ScopeIds, stamp: worlds.ScopeStamp) void {
