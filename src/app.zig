@@ -41,6 +41,8 @@ const worlds_manager = @import("application/worlds_manager.zig");
 const worlds_view = @import("ui/worlds_view.zig");
 const favorites = @import("core/favorites.zig");
 const favorites_view = @import("ui/favorites_view.zig");
+const game_presets = @import("core/game_presets.zig");
+const game_options_view = @import("ui/game_options_view.zig");
 const favorites_batch_installer = @import("application/favorites_batch_installer.zig");
 const content_updater = @import("application/content_updater.zig");
 pub const dvui_app: dvui.App = .{
@@ -107,6 +109,8 @@ const AppState = struct {
     mods_ui: mods_view.Ui = undefined,
     favorites_store: favorites.Store = undefined,
     favorites_ui: favorites_view.Ui = .{},
+    game_presets: game_presets.Store = undefined,
+    game_options_ui: game_options_view.Ui = undefined,
     favorites_batch: favorites_batch_installer.Controller = undefined,
     content_updater: content_updater.Controller = undefined,
     ordinary_creation: instance_creation_controller.Controller = undefined,
@@ -180,6 +184,9 @@ const AppState = struct {
             .mods_ui = &self.mods_ui,
             .favorites = &self.favorites_store,
             .favorites_ui = &self.favorites_ui,
+            .game_presets = &self.game_presets,
+            .game_options_ui = &self.game_options_ui,
+            .paths = &self.paths,
             .favorites_batch = &self.favorites_batch,
             .content_updater = &self.content_updater,
         };
@@ -488,6 +495,10 @@ const AppState = struct {
         self.mods_ui.acquisition.favorites = &self.favorites_store;
         self.favorites_ui = favorites_view.Ui.init(main_init.gpa, main_init.io);
         errdefer self.favorites_ui.deinit();
+        self.game_presets = try game_presets.Store.init(main_init.gpa, main_init.io, self.paths.root);
+        errdefer self.game_presets.deinit();
+        self.game_options_ui = game_options_view.Ui.init(main_init.gpa);
+        errdefer self.game_options_ui.deinit();
         const favorites_mutation = self.leases.contentMutation(4);
         self.favorites_batch = try favorites_batch_installer.Controller.init(main_init.gpa, main_init.io, &self.paths, .{
             .lease = .{ .context = favorites_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback },
@@ -511,6 +522,7 @@ const AppState = struct {
         self.packs.ui.picker_service = &self.picker;
         self.packs.favorites = &self.favorites_store;
         self.packs.favorites_batch = &self.favorites_batch;
+        self.packs.game_presets = &self.game_presets;
         try self.window.init(win);
         errdefer self.window.deinit();
         try fonts.install(win);
@@ -527,6 +539,8 @@ const AppState = struct {
         self.mods.deinit();
         self.content_updater.deinit();
         self.favorites_batch.deinit();
+        self.game_options_ui.deinit();
+        self.game_presets.deinit();
         self.favorites_ui.deinit();
         self.favorites_store.deinit();
         self.mods_ui.deinit();
@@ -657,6 +671,15 @@ const AppState = struct {
                     self.favorites_batch.startQueued(created.*) catch {};
                 } else if (!self.instance_manager.isBusy() and self.instance_manager.snapshot().phase != .awaiting_publication) {
                     self.favorites_batch.clearQueued();
+                }
+            }
+            if (self.game_presets.queuedSyncInstanceId()) |queued_id| {
+                if (instance_paths.findById(self.configuration.snapshot(), queued_id)) |created| {
+                    self.game_presets.applyQueuedSync(created.*, &self.paths, self.configuration.snapshot()) catch |err| {
+                        std.log.warn("Failed to sync game options to {s}: {s}", .{ created.name, @errorName(err) });
+                    };
+                } else if (!self.instance_manager.isBusy() and self.instance_manager.snapshot().phase != .awaiting_publication) {
+                    self.game_presets.clearQueuedSync();
                 }
             }
         }

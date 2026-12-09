@@ -97,6 +97,7 @@ pub const WizardState = struct {
     name_focus: NameFocus = .idle,
     java_choice: @import("../java_creation_picker.zig").State = .{},
     favorites_choice: @import("../favorites_install_picker.zig").State = .{},
+    options_sync: @import("../game_options_sync_picker.zig").State = .{},
     settings_expanded: bool = false,
 };
 pub const Draft = struct {
@@ -231,6 +232,7 @@ pub const Ui = struct {
     favorites_store: ?*@import("../../core/favorites.zig").Store = null,
     favorites_batch: ?*@import("../../application/favorites_batch_installer.zig").Controller = null,
     favorites_icons: ?*@import("../resource_icons.zig").Manager = null,
+    game_presets: ?*@import("../../core/game_presets.zig").Store = null,
 
     pub fn init(a: Allocator) Ui {
         return .{ .allocator = a };
@@ -701,6 +703,11 @@ fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: a
                 defer ui.allocator.free(targets);
                 if (targets.len != 0) batch_ctrl.queueForInstance(instance.id, targets) catch {};
             } else |_| {}
+        }
+    }
+    if (ui.game_presets) |preset_store| {
+        if (ui.wizard.options_sync.selectedSource(store.snapshot(), preset_store)) |source| {
+            preset_store.queueSyncForInstance(instance.id, source) catch {};
         }
     }
     ui.submitted = true;

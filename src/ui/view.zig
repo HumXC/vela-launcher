@@ -40,6 +40,8 @@ const mods_view = @import("mods_view.zig");
 const mods_page = @import("mods_page.zig");
 const favorites = @import("../core/favorites.zig");
 const favorites_view = @import("favorites_view.zig");
+const game_presets_mod = @import("../core/game_presets.zig");
+const game_options_view = @import("game_options_view.zig");
 const favorites_batch_installer = @import("../application/favorites_batch_installer.zig");
 const favorites_install_picker = @import("favorites_install_picker.zig");
 const content_updater = @import("../application/content_updater.zig");
@@ -204,6 +206,9 @@ pub const Services = struct {
     mods_ui: ?*mods_view.Ui = null,
     favorites: ?*favorites.Store = null,
     favorites_ui: ?*favorites_view.Ui = null,
+    game_presets: ?*game_presets_mod.Store = null,
+    game_options_ui: ?*game_options_view.Ui = null,
+    paths: ?*const instances.Paths = null,
     favorites_batch: ?*favorites_batch_installer.Controller = null,
     content_updater: ?*content_updater.Controller = null,
     ordinary_creation: ?*instance_creation_controller.Controller = null,
@@ -268,6 +273,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         ui.favorites_store = services.favorites;
         ui.favorites_batch = services.favorites_batch;
         ui.favorites_icons = if (services.favorites_ui) |fui| if (fui.icon_cache) |*cache| cache else null else null;
+        ui.game_presets = services.game_presets;
     }
     if (java_preview.phase == .loading) dvui.timer(dvui.parentGet().data().id.update("instance-java-preview-poll"), 100_000);
     if (services.avatars) |avatars| {
@@ -348,6 +354,12 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawSidebar(ui, store, services.allow_mutations);
+                },
+                .game_options => {
+                    const side = tools.beginUtilityMenu("游戏设置");
+                    defer side.deinit();
+                    tools.utilityMenuFooter(model, &pending);
+                    if (services.game_presets) |store| if (services.game_options_ui) |ui| game_options_view.drawSidebar(ui, store, services.allow_mutations);
                 },
                 else => sidebar(model, &pending, services.configuration.snapshot(), services.servers, services.worlds, services.avatars),
             }
@@ -448,6 +460,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     } else discardJavaIntents(java_ui, services.java_download_ui);
     if (!gates.worlds) try worlds_view.drawModal(services.worlds_ui, services.configuration.snapshot(), services.worlds);
     if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawModal(ui, store, services.allow_mutations);
+    if (services.game_presets) |store| if (services.game_options_ui) |ui| game_options_view.drawModal(ui, services.configuration.snapshot(), store);
     if (services.instances_ui) |ui| guardInstanceLeave(model, ui, &pending);
     appearance_view.guardNavigation(services.appearance, &pending, services.configuration);
     try appearance_view.dialogs(services.appearance, services.configuration);
@@ -564,6 +577,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
     if (!gates.worlds) {
         worlds_view.finish(services.worlds_ui, services.configuration, services.worlds);
+        if (services.game_presets) |store| if (services.game_options_ui) |ui| if (services.paths) |p| game_options_view.finish(ui, services.configuration.snapshot(), store, p);
         syncSidebarWorlds(model, services.configuration.snapshot(), services.worlds);
     }
     if (services.accounts) |accounts| if (services.accounts_ui) |ui| accounts_view.finishWithAllowed(ui, services.configuration, accounts, !gates.instances);
@@ -911,6 +925,9 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         .favorites => if (services.favorites) |store| {
             if (services.favorites_ui) |ui| favorites_view.drawPage(ui, store, services.allow_mutations);
         },
+        .game_options => if (services.game_presets) |store| {
+            if (services.game_options_ui) |ui| game_options_view.drawPage(ui, services.configuration.snapshot(), store, services.allow_mutations);
+        },
         .worlds => try worlds_view.drawWithEnabled(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds),
         .logs => try services.logs.draw(launcher),
         .instances => if (services.instances) |manager_| {
@@ -923,6 +940,8 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
                     pack_presentation.favorites = services.favorites;
                     pack_presentation.favorites_batch = services.favorites_batch;
                     pack_presentation.favorites_icons = if (services.favorites_ui) |fui| if (fui.icon_cache) |*cache| cache else null else null;
+                    pack_presentation.document = services.configuration.snapshot();
+                    pack_presentation.game_presets = services.game_presets;
                     @import("pack_view.zig").draw(&packs.ui, pack_presentation, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
                 } else instances_view.drawWithEnabled(ui, services.configuration, manager_, snapshot, manager.entries(), !gates.instances);
             }

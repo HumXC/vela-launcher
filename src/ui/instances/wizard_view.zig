@@ -8,6 +8,7 @@ const library = @import("../../application/game_library.zig");
 const java_module = @import("../../application/java_manager.zig");
 const java_picker = @import("../java_creation_picker.zig");
 const favorites_picker = @import("../favorites_install_picker.zig");
+const options_sync_picker = @import("../game_options_sync_picker.zig");
 const forge_wayland = @import("../../core/forge_wayland.zig");
 const inst_state = @import("state.zig");
 const R = dvui.Rect;
@@ -360,6 +361,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
             java_picker.draw(@src(), &ui.wizard.java_choice, ui.java_preview, ui.draft.base, registered_java, !locked, "instance-wizard");
             favorites_picker.draw(@src(), ui.allocator, &ui.wizard.favorites_choice, ui.favorites_store, ui.favorites_batch, ui.favorites_icons, ui.draft.base, ui.draft.loader, !locked, "instance-wizard");
             drawWizardSettings(ui, doc, !locked);
+            options_sync_picker.draw(@src(), &ui.wizard.options_sync, doc, ui.game_presets, !locked, "instance-wizard");
         },
     }
 }

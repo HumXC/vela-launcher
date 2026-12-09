@@ -35,6 +35,7 @@ pub const Page = struct {
     download_budget: *@import("../core/downloader.zig").Budget,
     favorites: ?*favorites_mod.Store = null,
     favorites_batch: ?*@import("../application/favorites_batch_installer.zig").Controller = null,
+    game_presets: ?*@import("../core/game_presets.zig").Store = null,
     pub fn init(a: A, io: std.Io, paths: *const paths_mod.Paths, coordinator: *creation.Controller, download_budget: *@import("../core/downloader.zig").Budget) !Page {
         var browser = try catalog.Controller.init(a, io, .{ .transport_options = .{ .allow_curseforge = true, .download_budget = download_budget, .cache_root = paths.cache } });
         errdefer browser.deinit();
@@ -229,6 +230,7 @@ pub const Page = struct {
         self.ui.detail_scroll = .{};
         self.ui.java_choice = .{};
         self.ui.favorites_choice.reset(self.allocator);
+        self.ui.options_sync.reset();
     }
     fn loader(choice: usize) ?@import("../core/config.zig").Loader {
         return switch (choice) {
@@ -464,6 +466,11 @@ pub const Page = struct {
                                 if (targets.len != 0) batch_ctrl.queueForInstance(id, targets) catch {};
                             } else |_| {}
                         }
+                    }
+                }
+                if (self.game_presets) |preset_store| {
+                    if (self.ui.options_sync.selectedSource(services.store.snapshot(), preset_store)) |source| {
+                        preset_store.queueSyncForInstance(id, source) catch {};
                     }
                 }
                 self.ui.task_visible = true;

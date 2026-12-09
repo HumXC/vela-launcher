@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, mods, favorites };
+pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, mods, favorites, game_options };
 pub const Category = enum { game, settings, theme };
 
 pub const GameName = struct {
@@ -30,6 +30,7 @@ pub const Msg = union(enum) {
     open_worlds,
     open_mods,
     open_favorites,
+    open_game_options,
     select_category: Category,
     use_game: []const u8,
     select_instance: []const u8,
@@ -102,6 +103,7 @@ pub const Model = struct {
             .worlds => "返回存档",
             .mods => "返回资源管理",
             .favorites => "返回收藏",
+            .game_options => "返回游戏设置",
         };
     }
 
@@ -140,6 +142,7 @@ pub fn transition(model: *Model, msg: Msg) void {
         .open_worlds => model.push(.worlds),
         .open_logs => model.push(.logs),
         .open_favorites => model.push(.favorites),
+        .open_game_options => model.push(.game_options),
         .select_category => |category| {
             if (model.panel == .more) model.category = category;
         },
