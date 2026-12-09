@@ -129,6 +129,13 @@ jobs:
         with:
           version: 0.17.0
           cache-key: ${{ matrix.target }}
+      - name: Cache local Zig build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .zig-cache
+          key: zig-local-${{ matrix.target }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/**/*.zig') }}
+          restore-keys: |
+            zig-local-${{ matrix.target }}-
       - name: Test release validation
         run: '"$PYTHON" -m unittest discover -s scripts -p test_release.py'
       - name: Run complete local test suites
@@ -160,6 +167,49 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
           retention-days: 14
+
+  publish-latest:
+    name: Publish rolling latest Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify complete release and checksums
+        working-directory: dist
+        run: |
+          for platform in linux windows macos; do
+            extension=tar.gz
+            if [[ "$platform" == windows ]]; then extension=zip; fi
+            for arch in x86_64 aarch64; do
+              archive="vela-$RELEASE_TAG-$platform-$arch.$extension"
+              test -f "$archive"
+              test -f "$archive.sha256"
+            done
+          done
+          sha256sum --check --strict ./*.sha256
+      - name: Replace rolling latest release
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release delete latest --yes --cleanup-tag
+          else
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest" >/dev/null 2>&1 || true
+          fi
+          short_sha="${GITHUB_SHA:0:7}"
+          gh release create latest dist/*.tar.gz dist/*.zip dist/*.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "Vela Latest ($short_sha)" \
+            --notes "Automated multiplatform build for commit \`$GITHUB_SHA\`."
 
   release:
     name: Publish GitHub Release
