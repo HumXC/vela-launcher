@@ -155,9 +155,6 @@ pub const View = struct {
             }
         }
 
-        components.section(@src(), "显示");
-        _ = components.checkboxStyled(@src(), &self.follow_tail, "自动跟随最新输出", .{ .tag = "logs-filter-follow" });
-
         components.section(@src(), "快捷筛选");
         var changed = false;
         const total_count = buffer.lineCount();
@@ -180,6 +177,9 @@ pub const View = struct {
         }
 
         if (self.filterBar(buffer)) changed = true;
+
+        components.section(@src(), "显示");
+        _ = components.checkboxStyled(@src(), &self.follow_tail, "自动跟随最新输出", .{ .tag = "logs-filter-follow", .compact = true });
 
         if (changed) {
             self.anchor = null;
@@ -323,33 +323,59 @@ pub const View = struct {
         const column = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.row_gap }, .background = false });
         defer column.deinit();
 
-        const title_row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
-        defer title_row.deinit();
+        {
+            const title_row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
+            defer title_row.deinit();
 
-        if (error_count > 0) {
-            const error_label = components.fmt("定位错误 ({d})", .{error_count});
-            if (components.button(@src(), error_label, .{
-                .standalone = true,
-                .destructive = true,
-                .gravity_x = 1,
-                .placement = .footer,
-                .min_width = 0,
-                .tag = "logs-jump-error",
-                .tooltip = "跳转到下一条错误日志",
-            })) {
-                self.jumpToNextError(buffer, indices);
+            if (error_count > 0) {
+                const error_label = components.fmt("定位错误 ({d})", .{error_count});
+                const font = theme.captionFont();
+                var jump_btn: dvui.ButtonWidget = undefined;
+                jump_btn.init(@src(), .{ .draw_focus = true }, .{
+                    .tag = "logs-jump-error",
+                    .label = .{ .text = "跳转到下一条错误日志" },
+                    .font = font,
+                    .gravity_x = 1,
+                    .gravity_y = 0.5,
+                    .padding = .{ .x = 10, .w = 10, .y = 4, .h = 4 },
+                    .margin = .{ .x = theme.spacing.row_gap },
+                    .border = R.all(1),
+                    .corners = .all(theme.controlRadius()),
+                    .background = true,
+                    .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+                    .color_fill_hover = .{ .color = theme.colors.selected_surface },
+                    .color_fill_press = .{ .color = theme.colors.pressed_surface },
+                    .color_border = .{ .color = theme.colors.outline },
+                });
+                jump_btn.processEvents();
+                theme.buttonBackground(&jump_btn, .{ .material = true });
+                dvui.labelNoFmt(@src(), error_label, .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = font,
+                    .color_text = .{ .color = theme.colors.danger },
+                    .background = false,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                });
+                const jump_id = jump_btn.data().id;
+                const jump_rect = jump_btn.data().borderRectScale().r;
+                const jump_clicked = jump_btn.clicked();
+                jump_btn.deinit();
+                components.tooltip(@src(), jump_id, jump_rect, "跳转到下一条错误日志");
+                if (jump_clicked) {
+                    self.jumpToNextError(buffer, indices);
+                }
             }
-        }
 
-        dvui.labelNoFmt(@src(), "游戏日志", .{ .ellipsize = true, .align_y = 0.5 }, .{
-            .font = theme.titleFont(),
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .gravity_y = 0.5,
-            .background = false,
-            .padding = R.all(0),
-            .margin = R.all(0),
-        });
+            dvui.labelNoFmt(@src(), "游戏日志", .{ .ellipsize = true, .align_y = 0.5 }, .{
+                .font = theme.titleFont(),
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+            });
+        }
 
         const phase_text = phaseLabel(snap.phase);
         const follow_text = if (self.follow_tail) "实时跟随" else "已暂停滚动";
@@ -399,11 +425,12 @@ pub const View = struct {
                 .tag = item[1],
                 .id_extra = i,
                 .label_color = severityColor(item[2]),
+                .compact = true,
             }) or changed;
         }
         components.section(@src(), "输出流");
         inline for (.{ "标准输出 (stdout)", "错误输出 (stderr)" }, .{ "logs-filter-stdout", "logs-filter-stderr" }, 0..) |name, tag, i| {
-            changed = components.checkboxStyled(@src(), &self.filters.sources[i], name, .{ .tag = tag, .id_extra = i }) or changed;
+            changed = components.checkboxStyled(@src(), &self.filters.sources[i], name, .{ .tag = tag, .id_extra = i, .compact = true }) or changed;
         }
         return changed;
     }

@@ -166,19 +166,23 @@ pub fn floatingPanelBackground(data: *dvui.WidgetData, corners: dvui.CornerRect,
         surface.outlineRect(region, corners, 1, .{ .color = border_color });
         return;
     }
+    const inner_region = dvui.RectScale{ .r = region.r.insetAll(region.s), .s = region.s };
+    const inner_corners = surface.insetCorners(corners, 1, 1);
     if (backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image and data.visible()) {
-        if (surface.Material.start(region, corners)) |m| {
+        if (surface.Material.start(inner_region, inner_corners)) |m| {
             var material = m;
-            defer material.finish();
-            var settings = backdrop_settings;
-            settings.image_blur = @max(settings.image_blur, settings.panel_blur);
-            background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
-            surface.fill(material.bounds(), .{}, color);
+            {
+                defer material.finish();
+                var settings = backdrop_settings;
+                settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+                background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+                surface.fill(material.bounds(), .{}, color);
+            }
             surface.outlineRect(region, corners, 1, .{ .color = border_color });
             return;
         }
     }
-    surface.fill(region, corners, color);
+    surface.fill(inner_region, inner_corners, color);
     surface.outlineRect(region, corners, 1, .{ .color = border_color });
 }
 
@@ -201,13 +205,17 @@ pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
     const border_color = data.options.color(.border);
     const has_bg = data.options.background orelse false;
     if (has_bg and hasBackdrop(data)) {
-        if (surface.Material.start(outer_rs, outer_corners)) |m| {
+        const inner_rs = data.backgroundRectScale();
+        const inner_corners = surface.insetCorners(outer_corners, border.x, border.y);
+        if (surface.Material.start(inner_rs, inner_corners)) |m| {
             var material = m;
-            defer material.finish();
-            var settings = backdrop_settings;
-            settings.image_blur = @max(settings.image_blur, settings.panel_blur);
-            background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
-            surface.fill(material.bounds(), .{}, fill_color);
+            {
+                defer material.finish();
+                var settings = backdrop_settings;
+                settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+                background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+                surface.fill(material.bounds(), .{}, fill_color);
+            }
             if (border_width > 0) surface.outlineRect(outer_rs, outer_corners, border_width, border_color);
             return;
         }

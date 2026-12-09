@@ -873,11 +873,12 @@ pub const CheckboxOptions = struct {
     tag: ?[]const u8 = null,
     id_extra: usize = 0,
     label_color: ?dvui.Color = null,
+    compact: bool = false,
 };
 
 /// Semantic options keep indicator geometry and colors independent of the label.
 pub fn checkboxOptions(name: []const u8, options: CheckboxOptions) dvui.Options {
-    return dvui.checkbox_defaults.override(.{ .tag = options.tag, .id_extra = options.id_extra, .label = .{ .text = name }, .font = theme.bodyFont(), .padding = R.all(0), .margin = .{ .h = theme.spacing.field_gap } });
+    return dvui.checkbox_defaults.override(.{ .tag = options.tag, .id_extra = options.id_extra, .label = .{ .text = name }, .font = theme.bodyFont(), .padding = R.all(0), .margin = .{ .h = if (options.compact) theme.spacing.compact_field_gap else theme.spacing.field_gap } });
 }
 
 fn drawCheckbox(src: std.builtin.SourceLocation, value: *bool, name: []const u8, enabled: bool, options: CheckboxOptions) bool {

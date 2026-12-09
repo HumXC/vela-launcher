@@ -522,7 +522,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
             .padding = R.all(0),
             .margin = R.all(0),
             .border = R.all(0),
-            .corners = .all(tab_radius),
+            .corners = .all(tab_radius - 1),
             .background = true,
             .color_fill = .{ .color = theme.style.colors.transparent },
             .color_fill_hover = .{ .color = theme.colors.selected_surface },
