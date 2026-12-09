@@ -69,6 +69,13 @@ pub const Coordinator = struct {
         std.debug.assert(self.mutations[slot].owner == self);
         return &self.mutations[slot];
     }
+    /// Mutation slot allowed while the target instance is running (e.g. resource packs,
+    /// shaders, and mods), while still serializing against other mutations on the same ID.
+    pub fn contentMutation(self: *Coordinator, slot: usize) *Mutation {
+        const item = self.mutation(slot);
+        item.allow_running = true;
+        return item;
+    }
     pub fn worldScope(self: *Coordinator, slot: usize) worlds.WorldScope {
         return self.mutation(slot).worldScope();
     }
@@ -138,6 +145,7 @@ pub const Coordinator = struct {
 
 pub const Mutation = struct {
     owner: ?*Coordinator = null,
+    allow_running: bool = false,
     reservation: Reservation = .{},
     secondary: Reservation = .{},
     pair_active: bool = false,
@@ -150,8 +158,8 @@ pub const Mutation = struct {
         if (!worlds.transaction_gate.tryLock()) return error.InstanceBusy;
         defer worlds.transaction_gate.unlock(owner.io);
         owner.drainReleasesLocked();
-        if (owner.hasLaunch(id)) return error.InstanceRunning;
-        if (self.pair_active or self.reservation.len != 0 or self.secondary.len != 0 or owner.busy(id, self)) return error.InstanceBusy;
+        if (!self.allow_running and owner.hasLaunch(id)) return error.InstanceRunning;
+        if (self.pair_active or self.reservation.len != 0 or self.secondary.len != 0 or owner.mutationsBusy(id, self, false)) return error.InstanceBusy;
         try self.reservation.reserve(id);
     }
     pub fn recheck(self: *Mutation, id: []const u8) !void {
@@ -173,8 +181,8 @@ pub const Mutation = struct {
     fn recheckLocked(self: *Mutation, id: []const u8) !void {
         const owner = self.owner.?;
         if (self.pair_active or !self.reservation.matches(id) or self.reservation.pending_release.load(.acquire) == self.reservation.epoch.load(.acquire)) return error.LeaseNotHeld;
-        if (owner.hasLaunch(id)) return error.InstanceRunning;
-        if (owner.busy(id, self)) return error.InstanceBusy;
+        if (!self.allow_running and owner.hasLaunch(id)) return error.InstanceRunning;
+        if (owner.mutationsBusy(id, self, false)) return error.InstanceBusy;
     }
     pub fn release(self: *Mutation, id: []const u8) void {
         self.reservation.release(id);
@@ -421,3 +429,20 @@ test "instance lease release admits another mutation on the same ID without a ti
     coordinator.tick();
 }
 
+test "content mutation succeeds while target instance is running and serializes with peers" {
+    var coordinator = Coordinator.init(test_io);
+    const content = coordinator.contentMutation(1);
+    const updater = coordinator.contentMutation(5);
+    const instance_edit = coordinator.mutation(2);
+    try coordinator.reserveLaunch("alpha");
+    try std.testing.expectError(error.InstanceRunning, instance_edit.acquire("alpha"));
+    try content.acquire("alpha");
+    try content.recheck("alpha");
+    try std.testing.expectError(error.InstanceBusy, updater.acquire("alpha"));
+    content.release("alpha");
+    try updater.acquire("alpha");
+    try updater.recheck("alpha");
+    updater.release("alpha");
+    coordinator.releaseLaunch();
+    coordinator.tick();
+}

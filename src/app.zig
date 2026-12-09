@@ -460,7 +460,7 @@ const AppState = struct {
         self.instance_manager.setLoaderCatalogue(instances_manager.productionLoaderCatalogue());
         self.instances_ui = instances_view.Ui.init(main_init.gpa);
         errdefer self.instances_ui.deinit();
-        const content_mutation = self.leases.mutation(1);
+        const content_mutation = self.leases.contentMutation(1);
         const content_options: content_manager.Options = .{
             .lease = .{ .context = content_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback },
             .worker_recheck = instance_leases.Mutation.workerRecheckCallback,
@@ -479,7 +479,7 @@ const AppState = struct {
         self.mods_ui.acquisition.favorites = &self.favorites_store;
         self.favorites_ui = favorites_view.Ui.init(main_init.gpa, main_init.io);
         errdefer self.favorites_ui.deinit();
-        const favorites_mutation = self.leases.mutation(4);
+        const favorites_mutation = self.leases.contentMutation(4);
         self.favorites_batch = try favorites_batch_installer.Controller.init(main_init.gpa, main_init.io, &self.paths, .{
             .lease = .{ .context = favorites_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback },
             .transport_options = .{ .allow_curseforge = true, .download_budget = &self.download_budget, .cache_root = self.paths.cache, .approved_download_hosts = &.{ "cdn.modrinth.com", "edge.forgecdn.net" } },
@@ -487,7 +487,7 @@ const AppState = struct {
             .download_connections = self.configuration.snapshot().settings.download_connections,
         });
         errdefer self.favorites_batch.deinit();
-        const updater_mutation = self.leases.mutation(5);
+        const updater_mutation = self.leases.contentMutation(5);
         self.content_updater = try content_updater.Controller.init(main_init.gpa, main_init.io, &self.paths, .{
             .lease = .{ .context = updater_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback },
             .transport_options = .{ .allow_curseforge = true, .download_budget = &self.download_budget, .cache_root = self.paths.cache, .approved_download_hosts = &.{ "cdn.modrinth.com", "edge.forgecdn.net" } },
