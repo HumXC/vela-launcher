@@ -40,6 +40,7 @@ pub const Server = struct {
     address: []const u8,
     port: u16 = 25565,
     instance_id: ?[]const u8 = null,
+    show_icon: bool = true,
 };
 pub const AccountKind = enum { offline, microsoft };
 pub const Account = struct {
@@ -459,4 +460,3 @@ test "save reload and snapshot alias updates own every string and collection" {
     defer a.free(saved);
     try std.testing.expectEqualStrings(expected, saved);
 }
-

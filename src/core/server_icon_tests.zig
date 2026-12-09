@@ -153,3 +153,16 @@ test "server icon concurrent calls have independent native allocator state" {
     }
     for (&futures) |*future| try std.testing.expect(future.await(std.testing.io));
 }
+
+test "server icon decodes raw cached PNG bytes with identical bounds" {
+    var png = fixture();
+    var result = try icon.decodePng(a, &png);
+    defer result.deinit();
+    try std.testing.expectEqualSlices(u8, &png, result.png);
+    for (result.pixels, 0..) |pixel, i| try std.testing.expectEqualDeep(icon.Pixel{ .r = @intCast(i % 64), .g = @intCast(i / 64), .b = 173, .a = 127 }, pixel);
+    try std.testing.expectError(error.InvalidPng, icon.decodePng(a, ""));
+    const large = try a.alloc(u8, icon.max_png_bytes + 1);
+    defer a.free(large);
+    @memset(large, 0);
+    try std.testing.expectError(error.IconTooLarge, icon.decodePng(a, large));
+}

@@ -3,6 +3,7 @@
 const std = @import("std");
 const config = @import("../core/config.zig");
 const servers = @import("../core/servers.zig");
+const server_icon = @import("../core/server_icon.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -11,10 +12,125 @@ pub const Snapshot = struct {
     /// Borrowed only until next manager mutation; strings are manager-owned.
     server: ?config.Server = null,
     status: ?*const servers.OwnedStatus = null,
+    /// Cached icon owned by the manager; available immediately on startup and while offline.
+    cached_icon: ?*const server_icon.Icon = null,
     failure: ?anyerror = null,
     diagnostics: servers.Diagnostics = .{},
     /// Includes superseded work unwinding even when public state is idle.
     worker_active: bool = false,
+};
+
+const IconCache = struct {
+    cache_dir: ?[]u8 = null,
+    entries: std.StringHashMapUnmanaged(?server_icon.Icon) = .empty,
+
+    fn deinit(self: *IconCache, a: Allocator) void {
+        var it = self.entries.iterator();
+        while (it.next()) |entry| {
+            a.free(entry.key_ptr.*);
+            if (entry.value_ptr.*) |*icon| icon.deinit();
+        }
+        self.entries.deinit(a);
+        if (self.cache_dir) |dir| a.free(dir);
+        self.* = .{};
+    }
+
+    fn setCacheRoot(self: *IconCache, a: Allocator, cache_root: []const u8) !void {
+        const next = try std.fs.path.join(a, &.{ cache_root, "server-icons" });
+        if (self.cache_dir) |old| a.free(old);
+        self.cache_dir = next;
+    }
+
+    fn get(self: *const IconCache, id: []const u8) ?*const server_icon.Icon {
+        const slot = self.entries.getPtr(id) orelse return null;
+        return if (slot.*) |*icon| icon else null;
+    }
+
+    fn ensureLoaded(self: *IconCache, a: Allocator, io: Io, id: []const u8) void {
+        if (self.entries.contains(id) or !config.validId(id)) return;
+        const key = a.dupe(u8, id) catch return;
+        var decoded: ?server_icon.Icon = null;
+        if (self.cache_dir) |dir_path| {
+            decoded = loadFromDisk(a, io, dir_path, id);
+        }
+        self.entries.put(a, key, decoded) catch {
+            a.free(key);
+            if (decoded) |*icon| icon.deinit();
+        };
+    }
+
+    fn record(self: *IconCache, a: Allocator, io: Io, id: []const u8, icon: *const server_icon.Icon) void {
+        if (!config.validId(id)) return;
+        if (self.entries.getPtr(id)) |slot| {
+            if (slot.*) |existing| {
+                if (std.mem.eql(u8, &existing.sha256, &icon.sha256)) return;
+            }
+            const cloned = cloneIcon(a, icon) catch return;
+            if (slot.*) |*old| old.deinit();
+            slot.* = cloned;
+        } else {
+            const key = a.dupe(u8, id) catch return;
+            var cloned = cloneIcon(a, icon) catch {
+                a.free(key);
+                return;
+            };
+            self.entries.put(a, key, cloned) catch {
+                a.free(key);
+                cloned.deinit();
+                return;
+            };
+        }
+        if (self.cache_dir) |dir_path| {
+            saveToDisk(a, io, dir_path, id, icon.png);
+        }
+    }
+
+    fn remove(self: *IconCache, a: Allocator, io: Io, id: []const u8) void {
+        if (self.entries.fetchRemove(id)) |kv| {
+            a.free(kv.key);
+            var val = kv.value;
+            if (val) |*icon| icon.deinit();
+        }
+        if (self.cache_dir) |dir_path| {
+            if (!config.validId(id)) return;
+            var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return;
+            defer dir.close(io);
+            const filename = std.fmt.allocPrint(a, "{s}.png", .{id}) catch return;
+            defer a.free(filename);
+            dir.deleteFile(io, filename) catch {};
+        }
+    }
+
+    fn cloneIcon(a: Allocator, src: *const server_icon.Icon) !server_icon.Icon {
+        const png = try a.dupe(u8, src.png);
+        return .{
+            .allocator = a,
+            .png = png,
+            .pixels = src.pixels,
+            .sha256 = src.sha256,
+        };
+    }
+
+    fn loadFromDisk(a: Allocator, io: Io, dir_path: []const u8, id: []const u8) ?server_icon.Icon {
+        var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return null;
+        defer dir.close(io);
+        const filename = std.fmt.allocPrint(a, "{s}.png", .{id}) catch return null;
+        defer a.free(filename);
+        const bytes = dir.readFileAlloc(io, filename, a, .limited(server_icon.max_png_bytes)) catch return null;
+        defer a.free(bytes);
+        return server_icon.decodePng(a, bytes) catch null;
+    }
+
+    fn saveToDisk(a: Allocator, io: Io, dir_path: []const u8, id: []const u8, png: []const u8) void {
+        var dir = Io.Dir.cwd().createDirPathOpen(io, dir_path, .{}) catch return;
+        defer dir.close(io);
+        const filename = std.fmt.allocPrint(a, "{s}.png", .{id}) catch return;
+        defer a.free(filename);
+        var atomic = dir.createFileAtomic(io, filename, .{ .replace = true }) catch return;
+        defer atomic.deinit(io);
+        atomic.file.writeStreamingAll(io, png) catch return;
+        atomic.replace(io) catch {};
+    }
 };
 
 pub const Query = *const fn (Allocator, Io, config.Server, servers.Options) anyerror!servers.OwnedStatus;
@@ -87,6 +203,7 @@ pub const Manager = struct {
     pending: ?*Job = null,
     published: ?*Job = null,
     picker: ?*Picker = null,
+    icon_cache: IconCache = .{},
     picker_poll_interval_ms: u32 = 10_000,
     selected_poll_interval_ms: u32 = 10_000,
     selected_next_poll_ms: i64 = 0,
@@ -97,6 +214,12 @@ pub const Manager = struct {
     /// Injectable for deterministic fixtures; production uses servers.query.
     pub fn initWithQuery(a: Allocator, io: Io, query: Query) Manager {
         return .{ .allocator = a, .io = io, .query = query };
+    }
+    pub fn setIconCacheRoot(self: *Manager, cache_root: []const u8) !void {
+        try self.icon_cache.setCacheRoot(self.allocator, cache_root);
+    }
+    pub fn removeCachedIcon(self: *Manager, id: []const u8) void {
+        self.icon_cache.remove(self.allocator, self.io, id);
     }
     pub fn deinit(self: *Manager) void {
         if (self.picker) |picker| {
@@ -110,6 +233,7 @@ pub const Manager = struct {
             if (job.future) |*future| future.cancel(self.io);
             job.destroy();
         }
+        self.icon_cache.deinit(self.allocator);
         self.* = undefined;
     }
     /// Queue latest selection. Clone failure leaves prior state untouched.
@@ -166,7 +290,7 @@ pub const Manager = struct {
         if (self.active) |job| job.cancellation.store(true, .release);
     }
     pub fn tick(self: *Manager) void {
-        if (self.picker) |picker| picker.tick(self.allocator);
+        if (self.picker) |picker| picker.tick(self);
         if (self.active) |job| {
             if (!job.done.load(.acquire)) return;
             if (job.future) |*future| future.await(self.io);
@@ -174,6 +298,11 @@ pub const Manager = struct {
             if (self.active_current) {
                 if (self.published) |old| old.destroy();
                 self.published = job;
+                if (job.server.show_icon) {
+                    if (job.status) |*status| if (status.icon) |*icon| {
+                        self.icon_cache.record(self.allocator, self.io, job.server.id, icon);
+                    };
+                }
             } else job.destroy();
             self.active_current = false;
         }
@@ -240,6 +369,19 @@ pub const Manager = struct {
 
     /// Keep the selected launch target fresh independently of page navigation.
     pub fn updateSelected(self: *Manager, document: *const config.Document, enabled: bool) !void {
+        if (document.selected_server) |selected_id| {
+            for (document.servers) |server| {
+                if (std.mem.eql(u8, server.id, selected_id) and server.show_icon) {
+                    self.icon_cache.ensureLoaded(self.allocator, self.io, server.id);
+                    if (self.published) |job| if (std.mem.eql(u8, job.server.id, server.id)) {
+                        if (job.status) |*status| if (status.icon) |*icon| {
+                            self.icon_cache.record(self.allocator, self.io, server.id, icon);
+                        };
+                    };
+                    break;
+                }
+            }
+        }
         if (!enabled) return;
         const id = document.selected_server orelse {
             self.clear();
@@ -277,6 +419,9 @@ pub const Manager = struct {
             if (self.picker) |picker| picker.leave();
             return;
         }
+        for (configured) |server| {
+            if (server.show_icon) self.icon_cache.ensureLoaded(self.allocator, self.io, server.id);
+        }
         if (self.picker == null) {
             const picker = try self.allocator.create(Picker);
             picker.* = .{};
@@ -285,13 +430,21 @@ pub const Manager = struct {
         try self.picker.?.update(self, configured);
     }
     pub fn pickerSnapshot(self: *const Manager, id: []const u8) Snapshot {
+        const cached = self.icon_cache.get(id);
         const selected = self.snapshot();
-        if (selected.server) |server| if (std.mem.eql(u8, server.id, id)) return selected;
-        if (self.picker) |picker| for (picker.entries.items) |entry| {
-            const value = entry.snapshot();
-            if (value.server) |server| if (std.mem.eql(u8, server.id, id)) return value;
+        if (selected.server) |server| if (std.mem.eql(u8, server.id, id)) {
+            var out = selected;
+            if (out.cached_icon == null) out.cached_icon = cached;
+            return out;
         };
-        return .{};
+        if (self.picker) |picker| for (picker.entries.items) |entry| {
+            var value = entry.snapshot();
+            if (value.server) |server| if (std.mem.eql(u8, server.id, id)) {
+                value.cached_icon = cached;
+                return value;
+            };
+        };
+        return .{ .cached_icon = cached };
     }
     pub fn pickerRefreshDelay(self: *const Manager) u32 {
         const picker = self.picker orelse return self.picker_poll_interval_ms;
@@ -305,13 +458,14 @@ pub const Manager = struct {
             .state = if (job.status != null) .online else if (job.failure != null and job.failure.? == error.Canceled) .canceled else .offline,
             .server = job.server,
             .status = if (job.status) |*status| status else null,
+            .cached_icon = self.icon_cache.get(job.server.id),
             .failure = job.failure,
             .diagnostics = job.diagnostics,
             .worker_active = self.active != null or self.pending != null,
         };
-        if (self.pending) |job| return .{ .state = .querying, .server = job.server, .worker_active = true };
+        if (self.pending) |job| return .{ .state = .querying, .server = job.server, .cached_icon = self.icon_cache.get(job.server.id), .worker_active = true };
         if (self.active_current) {
-            if (self.active) |job| return .{ .state = .querying, .server = job.server, .worker_active = true };
+            if (self.active) |job| return .{ .state = .querying, .server = job.server, .cached_icon = self.icon_cache.get(job.server.id), .worker_active = true };
         }
         return .{ .worker_active = self.active != null or self.pending != null };
     }
@@ -406,7 +560,7 @@ const Picker = struct {
             self.open = true;
             self.fingerprint = fingerprint;
             self.schedulePoll(now, owner.picker_poll_interval_ms);
-            self.tick(owner.allocator);
+            self.tick(owner);
             return;
         }
         if (now < self.next_poll_ms) return;
@@ -434,8 +588,18 @@ const Picker = struct {
         self.open = false;
         for (self.entries.items) |entry| entry.clear();
     }
-    fn tick(self: *Picker, a: Allocator) void {
-        for (self.entries.items) |entry| entry.tick();
+    fn tick(self: *Picker, owner: *Manager) void {
+        for (self.entries.items) |entry| {
+            const before = entry.published;
+            entry.tick();
+            if (entry.published != before) {
+                if (entry.published) |job| if (job.server.show_icon) {
+                    if (job.status) |*status| if (status.icon) |*icon| {
+                        owner.icon_cache.record(owner.allocator, owner.io, job.server.id, icon);
+                    };
+                };
+            }
+        }
         var index: usize = 0;
         while (index < self.retired.items.len) {
             const entry = self.retired.items[index];
@@ -443,7 +607,7 @@ const Picker = struct {
             if (entry.isBusy()) {
                 index += 1;
             } else {
-                destroyEntry(a, self.retired.swapRemove(index));
+                destroyEntry(owner.allocator, self.retired.swapRemove(index));
             }
         }
     }
@@ -536,4 +700,88 @@ test "manager allocation failure sweeps and active shutdown join" {
     var manager = Manager.initWithQuery(std.testing.allocator, std.testing.io, fixtureQuery);
     try manager.refreshConfigured(fixtureServer("wait"));
     manager.deinit();
+}
+
+fn iconFixturePng() [8 + 25 + 12 + (64 * (1 + 64 * 4) + 11) + 12]u8 {
+    const raw_len = 64 * (1 + 64 * 4);
+    const zlib_len = raw_len + 11;
+    const png_len = 8 + 25 + 12 + zlib_len + 12;
+    var png: [png_len]u8 = @splat(0);
+    @memcpy(png[0..8], "\x89PNG\r\n\x1a\n");
+    std.mem.writeInt(u32, png[8..12], 13, .big);
+    @memcpy(png[12..16], "IHDR");
+    std.mem.writeInt(u32, png[16..20], 64, .big);
+    std.mem.writeInt(u32, png[20..24], 64, .big);
+    png[24] = 8;
+    png[25] = 6;
+    std.mem.writeInt(u32, png[29..33], std.hash.Crc32.hash(png[12..29]), .big);
+    std.mem.writeInt(u32, png[33..37], zlib_len, .big);
+    @memcpy(png[37..41], "IDAT");
+    const z = png[41..][0..zlib_len];
+    @memcpy(z[0..3], &[_]u8{ 0x78, 0x01, 0x01 });
+    std.mem.writeInt(u16, z[3..5], raw_len, .little);
+    std.mem.writeInt(u16, z[5..7], ~@as(u16, raw_len), .little);
+    const raw = z[7..][0..raw_len];
+    for (0..64) |y| for (0..64) |x| {
+        const at = y * 257 + 1 + x * 4;
+        @memcpy(raw[at..][0..4], &[_]u8{ @intCast(x), @intCast(y), 200, 255 });
+    };
+    var s1: u32 = 1;
+    var s2: u32 = 0;
+    for (raw) |byte| {
+        s1 = (s1 + byte) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    std.mem.writeInt(u32, z[zlib_len - 4 ..][0..4], (s2 << 16) | s1, .big);
+    std.mem.writeInt(u32, png[41 + zlib_len ..][0..4], std.hash.Crc32.hash(png[37 .. 41 + zlib_len]), .big);
+    @memcpy(png[png_len - 8 ..][0..4], "IEND");
+    std.mem.writeInt(u32, png[png_len - 4 ..], std.hash.Crc32.hash(png[png_len - 8 .. png_len - 4]), .big);
+    return png;
+}
+
+fn iconFixtureQuery(a: Allocator, _: Io, server: config.Server, _: servers.Options) anyerror!servers.OwnedStatus {
+    if (std.mem.eql(u8, server.id, "offline-srv")) return error.ConnectionRefused;
+    const png = iconFixturePng();
+    var encoded: [std.base64.standard.Encoder.calcSize(png.len)]u8 = undefined;
+    const b64 = std.base64.standard.Encoder.encode(&encoded, &png);
+    const json = try std.fmt.allocPrint(a, "{{\"version\":{{\"name\":\"1.21\",\"protocol\":767}},\"description\":\"Icon\",\"favicon\":\"{s}{s}\"}}", .{ server_icon.data_uri_prefix, b64 });
+    defer a.free(json);
+    return servers.parseStatus(a, json);
+}
+
+test "manager persists server icons to disk cache reloads when offline and removes on invalidation" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const cache_len = try tmp.dir.realPath(std.testing.io, &path_buf);
+    const cache_root = path_buf[0..cache_len];
+
+    const srv: config.Server = .{ .id = "srv-icon", .name = "Icon Server", .address = "127.0.0.1", .show_icon = true };
+    {
+        var manager = Manager.initWithQuery(a, std.testing.io, iconFixtureQuery);
+        defer manager.deinit();
+        try manager.setIconCacheRoot(cache_root);
+        try manager.refreshConfigured(srv);
+        try awaitSettled(&manager);
+        const snap = manager.snapshot();
+        try std.testing.expect(snap.status.?.icon != null);
+        try std.testing.expect(snap.cached_icon != null);
+        try std.testing.expectEqualSlices(u8, &snap.status.?.icon.?.sha256, &snap.cached_icon.?.sha256);
+    }
+
+    // Fresh manager should load the cached icon from disk even before/without an online response.
+    {
+        var reloaded = Manager.initWithQuery(a, std.testing.io, iconFixtureQuery);
+        defer reloaded.deinit();
+        try reloaded.setIconCacheRoot(cache_root);
+        const doc: config.Document = .{ .servers = &.{srv}, .selected_server = srv.id };
+        try reloaded.updateSelected(&doc, false);
+        const snap = reloaded.pickerSnapshot(srv.id);
+        try std.testing.expect(snap.cached_icon != null);
+        try std.testing.expectEqual(@as(u8, 200), snap.cached_icon.?.pixels[0].b);
+
+        reloaded.removeCachedIcon(srv.id);
+        try std.testing.expect(reloaded.pickerSnapshot(srv.id).cached_icon == null);
+    }
 }

@@ -720,7 +720,7 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
     if (document.selected_server) |id| {
         for (document.servers) |server| {
             if (!std.mem.eql(u8, server.id, id)) continue;
-            const query = if (model.panel == .versions) manager.pickerSnapshot(id) else manager.snapshot();
+            const query = manager.pickerSnapshot(id);
             if (game_selection_view.serverCard(@src(), server, document, query, false, true, width, "sidebar-game-target")) pending.* = game_action;
             return;
         }

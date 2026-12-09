@@ -17,6 +17,7 @@ const Draft = struct {
     name: [201]u8 = @splat(0),
     address: [4097]u8 = @splat(0),
     port: [6]u8 = .{ '2', '5', '5', '6', '5', 0 },
+    show_icon: bool = true,
 
     fn deinit(self: *Draft, a: Allocator) void {
         if (self.id) |id| a.free(id);
@@ -32,6 +33,7 @@ const Draft = struct {
         @memcpy(draft.address[0..server.address.len], server.address);
         @memset(&draft.port, 0);
         _ = try std.fmt.bufPrint(draft.port[0..5], "{d}", .{server.port});
+        draft.show_icon = server.show_icon;
         return draft;
     }
     fn value(self: *const Draft) !config.Server {
@@ -43,7 +45,7 @@ const Draft = struct {
         _ = try servers.validateAddress(address, port);
         const name = std.mem.trim(u8, text(&self.name), " \t\r\n");
         if (name.len == 0) return error.InvalidServerName;
-        return .{ .id = self.id orelse return error.InvalidId, .name = name, .address = address, .port = port, .instance_id = self.instance_id };
+        return .{ .id = self.id orelse return error.InvalidId, .name = name, .address = address, .port = port, .instance_id = self.instance_id, .show_icon = self.show_icon };
     }
 };
 
@@ -239,37 +241,41 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Man
             splitPastedHostPort(&ui.draft);
             changed(ui);
         }
-        const fields = components.formRow(@src());
-        defer fields.deinit();
         {
-            const cell = fields.cell(@src(), 0);
+            const fields = components.formRow(@src());
+            defer fields.deinit();
+            {
+                const cell = fields.cell(@src(), 0);
+                defer cell.deinit();
+                if (components.field(@src(), "端口", &ui.draft.port, .{ .gap_after = 0, .digits_only = true })) changed(ui);
+            }
+            const cell = fields.cell(@src(), 1);
             defer cell.deinit();
-            if (components.field(@src(), "端口", &ui.draft.port, .{ .gap_after = 0, .digits_only = true })) changed(ui);
-        }
-        const cell = fields.cell(@src(), 1);
-        defer cell.deinit();
-        components.fieldLabel(@src(), "绑定实例");
-        const labels = dvui.currentWindow().arena().alloc([]const u8, doc.instances.len + 1) catch {
-            ui.failure = error.OutOfMemory;
-            return;
-        };
-        labels[0] = "未绑定实例";
-        var choice: ?usize = 0;
-        for (doc.instances, 0..) |instance, index| {
-            labels[index + 1] = instance.name;
-            if (sameId(ui.draft.instance_id, instance.id)) choice = index + 1;
-        }
-        if (components.dropdown(@src(), "绑定实例", labels, .{ .choice_nullable = &choice }, .{ .null_selectable = false }, .{ .tag = "server-instance-binding", .margin = R.all(0) })) {
-            if (choice) |index| {
-                const owned = if (index == 0) null else ui.allocator.dupe(u8, doc.instances[index - 1].id) catch |err| {
-                    ui.failure = err;
-                    return;
-                };
-                if (ui.draft.instance_id) |old| ui.allocator.free(old);
-                ui.draft.instance_id = owned;
-                changed(ui);
+            components.fieldLabel(@src(), "绑定实例");
+            const labels = dvui.currentWindow().arena().alloc([]const u8, doc.instances.len + 1) catch {
+                ui.failure = error.OutOfMemory;
+                return;
+            };
+            labels[0] = "未绑定实例";
+            var choice: ?usize = 0;
+            for (doc.instances, 0..) |instance, index| {
+                labels[index + 1] = instance.name;
+                if (sameId(ui.draft.instance_id, instance.id)) choice = index + 1;
+            }
+            if (components.dropdown(@src(), "绑定实例", labels, .{ .choice_nullable = &choice }, .{ .null_selectable = false }, .{ .tag = "server-instance-binding", .margin = R.all(0) })) {
+                if (choice) |index| {
+                    const owned = if (index == 0) null else ui.allocator.dupe(u8, doc.instances[index - 1].id) catch |err| {
+                        ui.failure = err;
+                        return;
+                    };
+                    if (ui.draft.instance_id) |old| ui.allocator.free(old);
+                    ui.draft.instance_id = owned;
+                    changed(ui);
+                }
             }
         }
+        gap(@src(), theme.spacing.field_gap);
+        if (components.toggle(@src(), &ui.draft.show_icon, "显示图标", .{ .gap_after = 0 })) changed(ui);
     }
 }
 
@@ -465,7 +471,12 @@ fn save(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) !void {
     const server = try ui.draft.value();
     var document = store.snapshot().*;
     if (server.instance_id != null) _ = try servers.selectLaunch(server, document.instances);
-    const existing = findServer(&document, server.id) != null;
+    const previous = findServer(&document, server.id);
+    const existing = previous != null;
+    const endpoint_changed = if (previous) |prev|
+        prev.port != server.port or !std.mem.eql(u8, prev.address, server.address)
+    else
+        false;
     const items = try ui.allocator.alloc(config.Server, document.servers.len + @as(usize, if (existing) 0 else 1));
     defer ui.allocator.free(items);
     @memcpy(items[0..document.servers.len], document.servers);
@@ -479,6 +490,7 @@ fn save(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) !void {
     const selected = sameId(document.selected_server, server.id);
     if (selected) document.selected_instance = server.instance_id;
     try store.update(document);
+    if (endpoint_changed) manager.removeCachedIcon(server.id);
     if (selected) manager.clear();
     ui.dirty = false;
     ui.save_timer = null;
@@ -499,6 +511,7 @@ fn delete(ui: *Ui, store: *config.Store, manager: *server_manager.Manager, id: [
     document.servers = items;
     if (sameId(document.selected_server, id)) document.selected_server = null;
     try store.update(document);
+    manager.removeCachedIcon(id);
     if (manager.snapshot().server) |server| if (std.mem.eql(u8, server.id, id)) {
         manager.clear();
     };
@@ -625,6 +638,9 @@ test "server drafts own strings preserve exact bindings and validate numeric por
     const server = try draft.value();
     try std.testing.expectEqualStrings("Instance", server.instance_id.?);
     try std.testing.expectEqualStrings("[::1]", server.address);
+    try std.testing.expect(server.show_icon);
+    draft.show_icon = false;
+    try std.testing.expect(!(try draft.value()).show_icon);
     draft.port = .{ '0', 0, 0, 0, 0, 0 };
     try std.testing.expectError(error.InvalidPort, draft.value());
     draft.port = .{ 'a', 0, 0, 0, 0, 0 };
@@ -709,4 +725,3 @@ test "home choices include every server and instance mode clears only server sel
     try std.testing.expect(persisted.snapshot().selected_server == null);
     try std.testing.expectEqualStrings("Two", persisted.snapshot().selected_instance.?);
 }
-

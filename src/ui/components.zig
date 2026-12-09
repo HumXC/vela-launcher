@@ -42,6 +42,7 @@ pub const CheckboxOptions = controls.CheckboxOptions;
 pub const checkboxOptions = controls.checkboxOptions;
 pub const checkboxStyled = controls.checkboxStyled;
 pub const checkbox = controls.checkbox;
+pub const ToggleOptions = controls.ToggleOptions;
 pub const toggle = controls.toggle;
 pub const scrollArea = controls.scrollArea;
 pub const scrollAreaWithGutter = controls.scrollAreaWithGutter;

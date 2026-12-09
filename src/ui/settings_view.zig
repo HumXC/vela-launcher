@@ -374,7 +374,7 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             const panel = components.formPanel(@src(), .{ .tag = "settings-curseforge" });
             defer panel.deinit();
             const policy_enabled = credential_failure == null and (if (controller) |active| !active.lease() and !content_busy else true);
-            if (components.toggle(@src(), &ui.curseforge_enabled, "CurseForge", policy_enabled)) ui.edited(.cf_enabled, false);
+            if (components.toggle(@src(), &ui.curseforge_enabled, "CurseForge", .{ .enabled = policy_enabled })) ui.edited(.cf_enabled, false);
             if (components.checkbox(@src(), &ui.curseforge_terms_approved, "已确认 CurseForge 接入条款", policy_enabled)) ui.edited(.cf_terms, false);
             if (controller) |active| drawCredentials(ui, active.snapshot(), settings, content_busy);
             if (components.shouldAlert(credential_failure, &ui.alerted_credential_failure)) |err| {

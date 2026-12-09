@@ -426,6 +426,7 @@ const AppState = struct {
         errdefer self.avatars.deinit();
         self.servers = server_manager.Manager.init(main_init.gpa, main_init.io);
         errdefer self.servers.deinit();
+        try self.servers.setIconCacheRoot(self.paths.cache);
         self.servers_ui = servers_view.Ui.init(main_init.gpa);
         errdefer self.servers_ui.deinit();
         if (self.configuration.snapshot().selected_instance) |id| {

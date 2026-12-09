@@ -951,8 +951,14 @@ pub fn checkbox(src: std.builtin.SourceLocation, value: *bool, name: []const u8,
     return drawCheckbox(src, value, name, false, .{});
 }
 
-pub fn toggle(src: std.builtin.SourceLocation, value: *bool, name: []const u8, enabled: bool) bool {
-    const row = dvui.box(src, .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = theme.spacing.field_gap }, .background = false });
+pub const ToggleOptions = struct {
+    enabled: bool = true,
+    gap_after: f32 = style.spacing.field_gap,
+};
+
+pub fn toggle(src: std.builtin.SourceLocation, value: *bool, name: []const u8, options: ToggleOptions) bool {
+    const enabled = options.enabled;
+    const row = dvui.box(src, .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = options.gap_after }, .background = false });
     defer row.deinit();
     dvui.labelNoFmt(@src(), name, .{}, .{ .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .color_text = if (enabled) null else .{ .color = theme.colors.muted } });
     var control: dvui.ButtonWidget = undefined;

@@ -33,6 +33,8 @@ pub const SelectionCardOptions = struct {
     avatar_size: f32 = 48,
     avatar_radius: f32 = 0,
     avatar_tag: ?[]const u8 = null,
+    /// Optional square backdrop image anchored to the left edge and faded toward the right.
+    backdrop_source: ?dvui.ImageSource = null,
     /// Reports clipping visibility so callers can defer offscreen work.
     visible: ?*bool = null,
     status: ?[]const u8 = null,
@@ -85,6 +87,23 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
         theme.surface.buttonBackground(&control);
     } else {
         theme.panelFill(control.data(), control.style());
+    }
+    if (options.backdrop_source) |backdrop| {
+        const bg = control.data().backgroundRectScale();
+        if (bg.r.w > 0 and bg.r.h > 0) {
+            const backdrop_w = @min(bg.r.h, bg.r.w);
+            const border = control.data().options.borderGet();
+            var corners = theme.surface.insetCorners(control.data().options.cornersGet(), border.x, border.y).finalize(null);
+            if (backdrop_w + 0.5 < bg.r.w) {
+                corners.tr = .{};
+                corners.br = .{};
+            }
+            const region: dvui.RectScale = .{
+                .r = .{ .x = bg.r.x, .y = bg.r.y, .w = backdrop_w, .h = bg.r.h },
+                .s = bg.s,
+            };
+            theme.surface.renderImage(backdrop, region, .{ .corners = corners }) catch {};
+        }
     }
     if (options.visible) |visible| visible.* = control.data().visible();
     if (control.data().accesskit_node()) |node| {
@@ -521,7 +540,6 @@ fn signalBars(src: std.builtin.SourceLocation, signal: Signal, enabled: bool) vo
         bar.deinit();
     }
 }
-
 
 pub fn managementCard(src: std.builtin.SourceLocation, name: []const u8, asset: []const u8) bool {
     var card: dvui.ButtonWidget = undefined;

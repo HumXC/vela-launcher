@@ -42,6 +42,19 @@ pub fn decode(a: A, uri: []const u8) Error!Icon {
     // Re-encoding enforces canonical pad bits even if std's decoder changes.
     var canonical: [std.base64.standard.Encoder.calcSize(max_png_bytes)]u8 = undefined;
     if (!std.mem.eql(u8, std.base64.standard.Encoder.encode(&canonical, png), encoded)) return error.InvalidBase64;
+    return decodeOwnedPng(a, png);
+}
+
+/// Decodes raw 64x64 PNG bytes (such as from the local icon cache) with the same
+/// size, chunk, dimension, and RGBA8 guarantees as decode().
+pub fn decodePng(a: A, png_bytes: []const u8) Error!Icon {
+    if (png_bytes.len > max_png_bytes) return error.IconTooLarge;
+    const png = try a.dupe(u8, png_bytes);
+    errdefer a.free(png);
+    return decodeOwnedPng(a, png);
+}
+
+fn decodeOwnedPng(a: A, png: []const u8) Error!Icon {
     var compressed: [max_png_bytes]u8 = undefined;
     const idat = try validatePng(png, &compressed);
     var scratch: Scratch = .{ .arena = .init(a) };
