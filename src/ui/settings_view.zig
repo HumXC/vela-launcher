@@ -360,7 +360,10 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             {
                 const row = fieldRow(@src());
                 defer row.deinit();
-                const entry = dvui.textEntry(@src(), .{ .text = .{ .array_list = .{ .backing = &ui.client_id, .allocator = ui.a, .limit = 4096 } } }, components.entryOptions("Microsoft 客户端 ID", .{ .gap_after = 0 }));
+                var entry: dvui.TextEntryWidget = undefined;
+                entry.init(@src(), .{ .text = .{ .array_list = .{ .backing = &ui.client_id, .allocator = ui.a, .limit = 4096 } } }, components.entryOptions("Microsoft 客户端 ID", .{ .gap_after = 0 }));
+                entry.processEvents();
+                theme.drawEntry(&entry, false);
                 if (entry.text_changed) ui.edited(.client_id, true);
                 entry.deinit();
                 drawFieldReset(ui, .client_id);

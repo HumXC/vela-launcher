@@ -469,7 +469,9 @@ pub fn entryOptions(name: []const u8, options: EntryOptions) dvui.Options {
         .max_size_content = .width(if (options.kind == .number) geometry.content.w else 0),
         .padding = geometry.padding,
         .margin = .{ .h = options.gap_after },
+        .background = false,
         .color_fill = if (options.standalone) .{ .color = theme.panelColor(theme.colors.surface) } else null,
+        .color_border = .{ .color = dvui.Color.transparent },
     });
 }
 
@@ -483,8 +485,7 @@ pub fn entry(src: std.builtin.SourceLocation, name: []const u8, buffer: []u8, op
         control.processEvents();
         if (options.digits_only) control.filterIn("0123456789");
     } else if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetDisabled(node);
-    if (options.standalone) theme.entryBackdrop(control.data());
-    control.draw();
+    theme.drawEntry(&control, options.standalone);
     if (@import("builtin").is_test) {
         if (options.tag) |name_tag| {
             const arena = dvui.currentWindow().arena();

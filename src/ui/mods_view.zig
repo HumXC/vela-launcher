@@ -310,11 +310,12 @@ fn drawSearch(ui: *Ui) void {
         .min_size_content = .height(@max(0, height - 2 * (inset_y + 1))),
         .padding = .{ .x = 16, .w = 16, .y = inset_y, .h = inset_y },
         .margin = .{ .h = style.spacing.row_gap },
+        .background = false,
         .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = dvui.Color.transparent },
     }));
     input.processEvents();
-    theme.entryBackdrop(input.data());
-    input.draw();
+    theme.drawEntry(&input, true);
     const placeholder = components.EntryPlaceholder.capture(&input, false);
     input.deinit();
     placeholder.draw(@src(), "搜索名称 / ID");
@@ -465,7 +466,7 @@ fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
     }
     // Children receive events first so clicking info never also selects/toggles the card.
     card.processEvents();
-    if (card.focused()) card.data().focusBorder();
+    if (card.focused()) theme.surface.outline(card.data(), 2, .{ .color = card.data().options.themeGet().focus });
     if (card.clicked()) ui.selectPath(entry.path) catch |err| {
         ui.failure = err;
     };
@@ -501,7 +502,7 @@ fn infoButton(ui: *Ui, rect: R, path: []const u8) bool {
     button.processEvents();
     dvui.icon(@src(), "查看信息", dvui.entypo.info_with_circle, .{}, .{ .min_size_content = .all(24), .max_size_content = .size(.all(24)), .padding = .all(0), .margin = .all(0), .role = .none, .color_text = .{ .color = theme.colors.accent } });
     if (button.focused()) {
-        button.data().focusBorder();
+        theme.surface.outline(button.data(), 2, .{ .color = button.data().options.themeGet().focus });
         // Keep the pure icon visible when keyboard focus moves from the card.
         if (!samePath(ui.selected_path, path)) ui.selectPath(path) catch |err| {
             ui.failure = err;

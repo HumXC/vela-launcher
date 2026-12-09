@@ -88,19 +88,24 @@ const RingEntry = struct {
     used: bool = false,
     key: RingKey = .{ .radius_x4 = 0, .width_x4 = 0, .color = 0 },
     side: u32 = 0,
-    pixels: [(max_ring_half * 2) * (max_ring_half * 2)]dvui.Color.PMA align(16) = undefined,
+    pixels: [(max_ring_half * 2 + 1) * (max_ring_half * 2 + 1)]dvui.Color.PMA align(16) = undefined,
     last_use: u64 = 0,
+
+    fn source(self: *RingEntry) dvui.ImageSource {
+        const len = @as(usize, self.side) * @as(usize, self.side);
+        return .{ .pixelsPMA = .{ .rgba = self.pixels[0..len], .width = self.side, .height = self.side, .interpolation = .nearest } };
+    }
 };
 
 var ring_cache: [ring_cache_cap]RingEntry = @splat(.{});
 var ring_clock: u64 = 0;
 
-fn ringImageSource(radius_phys: f32, width_phys: f32, color: dvui.Color) ?struct { source: dvui.ImageSource, half: u32 } {
-    const s_float = @ceil(radius_phys);
+fn ringImageSource(radius_phys: f32, width_phys: f32, color: dvui.Color) ?struct { source: dvui.ImageSource, half: u32, side: u32 } {
+    const s_float = @ceil(@max(radius_phys, width_phys));
     if (s_float < 1) return null;
-    const half: u32 = @intFromFloat(s_float);
+    const half: u32 = @intFromFloat(s_float + 1);
     if (half > max_ring_half) return null;
-    const side: u32 = half * 2;
+    const side: u32 = half * 2 + 1;
     const r_q: u16 = @intFromFloat(@min(@as(f32, 65535), @round(radius_phys * 4)));
     const w_q: u16 = @intFromFloat(@min(@as(f32, 65535), @round(width_phys * 4)));
     const c_u32: u32 = (@as(u32, color.r) << 24) | (@as(u32, color.g) << 16) | (@as(u32, color.b) << 8) | @as(u32, color.a);
@@ -112,8 +117,7 @@ fn ringImageSource(radius_phys: f32, width_phys: f32, color: dvui.Color) ?struct
     for (&ring_cache, 0..) |*entry, i| {
         if (entry.used and std.meta.eql(entry.key, key)) {
             entry.last_use = ring_clock;
-            const len = @as(usize, entry.side) * @as(usize, entry.side);
-            return .{ .source = .{ .pixelsPMA = .{ .rgba = entry.pixels[0..len], .width = entry.side, .height = entry.side } }, .half = half };
+            return .{ .source = entry.source(), .half = half, .side = entry.side };
         }
         if (!entry.used) {
             oldest_idx = i;
@@ -127,8 +131,7 @@ fn ringImageSource(radius_phys: f32, width_phys: f32, color: dvui.Color) ?struct
 
     const slot = &ring_cache[oldest_idx];
     if (slot.used) {
-        const old_len = @as(usize, slot.side) * @as(usize, slot.side);
-        dvui.textureInvalidateCache((dvui.ImageSource{ .pixelsPMA = .{ .rgba = slot.pixels[0..old_len], .width = slot.side, .height = slot.side } }).hash());
+        dvui.textureInvalidateCache(slot.source().hash());
     }
 
     slot.used = true;
@@ -141,11 +144,11 @@ fn ringImageSource(radius_phys: f32, width_phys: f32, color: dvui.Color) ?struct
     const base_alpha = @as(f32, @floatFromInt(color.a)) / 255.0;
     var iy: u32 = 0;
     while (iy < side) : (iy += 1) {
-        const ly: f32 = @as(f32, @floatFromInt(if (iy < half) iy else side - 1 - iy)) + 0.5;
+        const ly: f32 = @as(f32, @floatFromInt(if (iy <= half) iy else side - 1 - iy)) + 0.5;
         const dy = @max(0.0, r_outer - ly);
         var ix: u32 = 0;
         while (ix < side) : (ix += 1) {
-            const lx: f32 = @as(f32, @floatFromInt(if (ix < half) ix else side - 1 - ix)) + 0.5;
+            const lx: f32 = @as(f32, @floatFromInt(if (ix <= half) ix else side - 1 - ix)) + 0.5;
             const dx = @max(0.0, r_outer - lx);
             const dist = @sqrt(dx * dx + dy * dy);
             const cov_out = std.math.clamp(r_outer - dist + 0.5, 0.0, 1.0);
@@ -162,43 +165,55 @@ fn ringImageSource(radius_phys: f32, width_phys: f32, color: dvui.Color) ?struct
         }
     }
 
-    const len = @as(usize, side) * @as(usize, side);
-    return .{ .source = .{ .pixelsPMA = .{ .rgba = slot.pixels[0..len], .width = side, .height = side } }, .half = half };
+    return .{ .source = slot.source(), .half = half, .side = side };
 }
 
 fn drawUniformOutlineAA(r: dvui.Rect.Physical, radius_phys: f32, width_phys: f32, color: dvui.Color) bool {
     if (color.a == 0) return true;
-    const clamped_r = @min(@min(radius_phys, r.w / 2), r.h / 2);
+    const rx = @round(r.x);
+    const ry = @round(r.y);
+    const rx2 = @round(r.x + r.w);
+    const ry2 = @round(r.y + r.h);
+    const rw = rx2 - rx;
+    const rh = ry2 - ry;
+    if (rw <= 0 or rh <= 0) return true;
+
+    const clamped_r = @min(@min(radius_phys, rw / 2), rh / 2);
     if (clamped_r <= 0.5) {
         const edge = dvui.ColorOrGradient{ .color = color };
-        const t = @min(width_phys, @min(r.w, r.h) / 2);
+        const t = @min(width_phys, @min(rw, rh) / 2);
         if (t <= 0) return true;
-        (dvui.Rect.Physical{ .x = r.x, .y = r.y, .w = r.w, .h = t }).fill(.{}, .{ .color = edge });
-        (dvui.Rect.Physical{ .x = r.x, .y = r.y + r.h - t, .w = r.w, .h = t }).fill(.{}, .{ .color = edge });
-        if (r.h > 2 * t) {
-            (dvui.Rect.Physical{ .x = r.x, .y = r.y + t, .w = t, .h = r.h - 2 * t }).fill(.{}, .{ .color = edge });
-            (dvui.Rect.Physical{ .x = r.x + r.w - t, .y = r.y + t, .w = t, .h = r.h - 2 * t }).fill(.{}, .{ .color = edge });
+        (dvui.Rect.Physical{ .x = rx, .y = ry, .w = rw, .h = t }).fill(.{}, .{ .color = edge });
+        (dvui.Rect.Physical{ .x = rx, .y = ry2 - t, .w = rw, .h = t }).fill(.{}, .{ .color = edge });
+        if (rh > 2 * t) {
+            (dvui.Rect.Physical{ .x = rx, .y = ry + t, .w = t, .h = rh - 2 * t }).fill(.{}, .{ .color = edge });
+            (dvui.Rect.Physical{ .x = rx2 - t, .y = ry + t, .w = t, .h = rh - 2 * t }).fill(.{}, .{ .color = edge });
         }
         return true;
     }
     const ring = ringImageSource(clamped_r, width_phys, color) orelse return false;
     const half_f: f32 = @floatFromInt(ring.half);
-    if (r.w < 2 * half_f or r.h < 2 * half_f) return false;
+    const side_f: f32 = @floatFromInt(ring.side);
+    const corner_f = @min(half_f - 1.0, @floor(@min(rw, rh) / 2.0));
+    if (corner_f < 1.0) return false;
 
     const scale: f32 = 1;
-    dvui.renderImage(ring.source, .{ .r = .{ .x = r.x, .y = r.y, .w = half_f, .h = half_f }, .s = scale }, .{ .uv = .{ .x = 0, .y = 0, .w = 0.5, .h = 0.5 } }) catch return false;
-    dvui.renderImage(ring.source, .{ .r = .{ .x = r.x + r.w - half_f, .y = r.y, .w = half_f, .h = half_f }, .s = scale }, .{ .uv = .{ .x = 0.5, .y = 0, .w = 0.5, .h = 0.5 } }) catch return false;
-    dvui.renderImage(ring.source, .{ .r = .{ .x = r.x, .y = r.y + r.h - half_f, .w = half_f, .h = half_f }, .s = scale }, .{ .uv = .{ .x = 0, .y = 0.5, .w = 0.5, .h = 0.5 } }) catch return false;
-    dvui.renderImage(ring.source, .{ .r = .{ .x = r.x + r.w - half_f, .y = r.y + r.h - half_f, .w = half_f, .h = half_f }, .s = scale }, .{ .uv = .{ .x = 0.5, .y = 0.5, .w = 0.5, .h = 0.5 } }) catch return false;
+    const cu = corner_f / side_f;
+    const mid = (half_f + 0.5) / side_f;
+    dvui.renderImage(ring.source, .{ .r = .{ .x = rx, .y = ry, .w = corner_f, .h = corner_f }, .s = scale }, .{ .uv = .{ .x = 0, .y = 0, .w = cu, .h = cu } }) catch return false;
+    dvui.renderImage(ring.source, .{ .r = .{ .x = rx2 - corner_f, .y = ry, .w = corner_f, .h = corner_f }, .s = scale }, .{ .uv = .{ .x = 1 - cu, .y = 0, .w = cu, .h = cu } }) catch return false;
+    dvui.renderImage(ring.source, .{ .r = .{ .x = rx, .y = ry2 - corner_f, .w = corner_f, .h = corner_f }, .s = scale }, .{ .uv = .{ .x = 0, .y = 1 - cu, .w = cu, .h = cu } }) catch return false;
+    dvui.renderImage(ring.source, .{ .r = .{ .x = rx2 - corner_f, .y = ry2 - corner_f, .w = corner_f, .h = corner_f }, .s = scale }, .{ .uv = .{ .x = 1 - cu, .y = 1 - cu, .w = cu, .h = cu } }) catch return false;
 
-    const edge = dvui.ColorOrGradient{ .color = color };
-    if (r.w > 2 * half_f) {
-        (dvui.Rect.Physical{ .x = r.x + half_f, .y = r.y, .w = r.w - 2 * half_f, .h = width_phys }).fill(.{}, .{ .color = edge });
-        (dvui.Rect.Physical{ .x = r.x + half_f, .y = r.y + r.h - width_phys, .w = r.w - 2 * half_f, .h = width_phys }).fill(.{}, .{ .color = edge });
+    if (rw > 2 * corner_f) {
+        const edge_w = rw - 2 * corner_f;
+        dvui.renderImage(ring.source, .{ .r = .{ .x = rx + corner_f, .y = ry, .w = edge_w, .h = corner_f }, .s = scale }, .{ .uv = .{ .x = mid, .y = 0, .w = 0, .h = cu } }) catch return false;
+        dvui.renderImage(ring.source, .{ .r = .{ .x = rx + corner_f, .y = ry2 - corner_f, .w = edge_w, .h = corner_f }, .s = scale }, .{ .uv = .{ .x = mid, .y = 1 - cu, .w = 0, .h = cu } }) catch return false;
     }
-    if (r.h > 2 * half_f) {
-        (dvui.Rect.Physical{ .x = r.x, .y = r.y + half_f, .w = width_phys, .h = r.h - 2 * half_f }).fill(.{}, .{ .color = edge });
-        (dvui.Rect.Physical{ .x = r.x + r.w - width_phys, .y = r.y + half_f, .w = width_phys, .h = r.h - 2 * half_f }).fill(.{}, .{ .color = edge });
+    if (rh > 2 * corner_f) {
+        const edge_h = rh - 2 * corner_f;
+        dvui.renderImage(ring.source, .{ .r = .{ .x = rx, .y = ry + corner_f, .w = corner_f, .h = edge_h }, .s = scale }, .{ .uv = .{ .x = 0, .y = mid, .w = cu, .h = 0 } }) catch return false;
+        dvui.renderImage(ring.source, .{ .r = .{ .x = rx2 - corner_f, .y = ry + corner_f, .w = corner_f, .h = edge_h }, .s = scale }, .{ .uv = .{ .x = 1 - cu, .y = mid, .w = cu, .h = 0 } }) catch return false;
     }
     return true;
 }
@@ -251,6 +266,27 @@ pub fn buttonOutline(button: *dvui.ButtonWidget) void {
     const data = button.data();
     const focused = button.init_options.draw_focus and !button.init_options.grayed and button.focused();
     outline(data, if (focused) 2 else data.options.borderGet().x, if (focused) .{ .color = data.options.themeGet().focus } else data.options.color(.border));
+}
+
+/// Paints an anti-aliased TextEntryWidget fill (when not already painted by a
+/// backdrop), clips out DVUI's jagged outset focusBorder during draw(), and
+/// renders the uniform SDF outline strictly inside the widget bounds.
+pub fn textEntryDraw(entry: *dvui.TextEntryWidget, paint_fill: bool) void {
+    const data = entry.data();
+    const border = data.options.borderGet();
+    if (paint_fill and data.visible()) {
+        const fill_color = data.options.color(.fill);
+        if (fill_color.toColor().a > 0) {
+            fill(data.backgroundRectScale(), insetCorners(data.options.cornersGet(), border.x, border.y), fill_color);
+        }
+    }
+    const rs = data.borderRectScale();
+    const inner_clip = data.contentRectScale().r.outsetAll(2 * rs.s);
+    const prev_clip = dvui.clip(inner_clip);
+    entry.draw();
+    dvui.clipSet(prev_clip);
+    const focused = data.id == dvui.focusedWidgetId();
+    outline(data, if (focused) 2 else border.x, if (focused) .{ .color = data.options.themeGet().focus } else .{ .color = data.options.themeGet().border });
 }
 
 /// Native image layout/semantics with the same rounded mask policy as panel textures.

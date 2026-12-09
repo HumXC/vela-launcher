@@ -516,7 +516,7 @@ pub const PasswordEditor = struct {
             lockExports(&entry);
         };
         self.sync(&entry);
-        entry.draw();
+        theme.drawEntry(&entry, false);
         lockExports(&entry);
         if (was_saved_mask and !self.placeholder_saved and self.len == 0) return .cleared;
         if (entry.text_changed or cancelled) return if (!self.placeholder_saved and self.len == 0) .cleared else .edited;

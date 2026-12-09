@@ -101,13 +101,12 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             var input: dvui.TextEntryWidget = undefined;
             const font = theme.bodyFont();
             const geometry = theme.textEntryGeometry(font.textHeight(), 0);
-            input.init(@src(), .{ .text = .{ .buffer = &ui.query } }, theme.controlOptions(font.textHeight()).override(.{ .tag = "resource-query", .label = .{ .text = "搜索资源" }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .color_fill = .{ .color = theme.panelColor(theme.colors.surface) } }));
+            input.init(@src(), .{ .text = .{ .buffer = &ui.query } }, theme.controlOptions(font.textHeight()).override(.{ .tag = "resource-query", .label = .{ .text = "搜索资源" }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .color_border = .{ .color = dvui.Color.transparent } }));
             const was_empty = input.len == 0;
             if (was_empty) _ = input.textLayout.selectionGet(0);
             input.processEvents();
             if (was_empty and input.textLayout.sel_move == .mouse) input.textLayout.sel_move = .none;
-            theme.entryBackdrop(input.data());
-            input.draw();
+            theme.drawEntry(&input, true);
             const placeholder = components.EntryPlaceholder.capture(&input, true);
             input.deinit();
             placeholder.draw(@src(), "搜索名称或关键词");

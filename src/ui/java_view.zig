@@ -574,9 +574,12 @@ fn drawSearch(ui: *Ui, manager: *java.Manager, enabled: bool) void {
         const input_row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
         defer input_row.deinit();
         {
-            var entry = dvui.textEntry(@src(), .{ .text = .{ .buffer = &ui.path_buffer } }, components.entryOptions("搜索路径", .{ .tag = "java-search-path", .gap_after = 0 }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0) }));
+            var entry: dvui.TextEntryWidget = undefined;
+            entry.init(@src(), .{ .text = .{ .buffer = &ui.path_buffer } }, components.entryOptions("搜索路径", .{ .tag = "java-search-path", .gap_after = 0 }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0) }));
+            entry.processEvents();
+            theme.drawEntry(&entry, false);
             if (entry.text_changed and ui.picker_ticket != null) ui.picker_path_changed = true;
-            const placeholder = components.EntryPlaceholder.capture(entry, false);
+            const placeholder = components.EntryPlaceholder.capture(&entry, false);
             entry.deinit();
             placeholder.draw(@src(), "留空自动搜索系统常见路径");
         }

@@ -95,20 +95,26 @@ pub fn controlBackdrop(data: *dvui.WidgetData) void {
     background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
 }
 
-/// Repaints a standalone TextEntryWidget interior with blurred wallpaper + surface
-/// fill after init() (which already painted its fill) and before draw() renders text.
-pub fn entryBackdrop(data: *dvui.WidgetData) void {
-    if (dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return;
-    if (backdrop_image == null or backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100 or backdrop_settings.background_mode != .image or !data.visible()) return;
-    const region = data.backgroundRectScale();
-    const corners = data.options.cornersGet();
-    const color = dvui.ColorOrGradient{ .color = panelColor(colors.surface) };
-    var material = surface.Material.start(region, corners) orelse return;
-    defer material.finish();
-    var settings = backdrop_settings;
-    settings.image_blur = @max(settings.image_blur, settings.panel_blur);
-    background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
-    surface.fill(material.bounds(), .{}, color);
+/// Paints an anti-aliased TextEntryWidget fill (plus blurred wallpaper when
+/// standalone), renders text/caret without DVUI's jagged outset focusBorder,
+/// and draws the uniform SDF outline strictly inside the widget bounds.
+pub fn drawEntry(entry: *dvui.TextEntryWidget, standalone: bool) void {
+    const data = entry.data();
+    var painted_fill = false;
+    if (standalone and data.visible() and dvui.subwindowCurrentId() == dvui.currentWindow().data().id and backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image) {
+        const border = data.options.borderGet();
+        const inner_corners = surface.insetCorners(data.options.cornersGet(), border.x, border.y);
+        if (surface.Material.start(data.backgroundRectScale(), inner_corners)) |material_value| {
+            var material = material_value;
+            defer material.finish();
+            var settings = backdrop_settings;
+            settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+            background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+            surface.fill(material.bounds(), .{}, .{ .color = panelColor(colors.surface) });
+            painted_fill = true;
+        }
+    }
+    surface.textEntryDraw(entry, !painted_fill);
 }
 
 fn popupBlurActive() bool {

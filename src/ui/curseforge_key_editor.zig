@@ -66,7 +66,7 @@ pub const Editor = struct {
             entry.textLayout.selection.* = .{};
         }
         self.sync(&entry);
-        entry.draw();
+        @import("surface.zig").textEntryDraw(&entry, true);
         lockExports(&entry);
         // Replace TextLayout's teardown cursor loop without its passive matching.
         for (dvui.events()) |*event| {
@@ -91,6 +91,8 @@ pub const Editor = struct {
         safe.name = "CurseForgeKeyEditor";
         safe.tag = null;
         safe.label = .{ .text = "CurseForge API key" };
+        safe.background = false;
+        safe.color_border = .{ .color = dvui.Color.transparent };
         entry.init(@src(), .{
             .text = .{ .buffer = self.bytes[0..max_bytes] },
             .password_char = "*",

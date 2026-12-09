@@ -468,8 +468,7 @@ pub const View = struct {
             var input: dvui.TextEntryWidget = undefined;
             input.init(@src(), .{ .text = .{ .buffer = &self.query } }, components.entryOptions("搜索日志", .{ .tag = "logs-search-entry", .gap_after = 0, .standalone = true }));
             input.processEvents();
-            theme.entryBackdrop(input.data());
-            input.draw();
+            theme.drawEntry(&input, true);
             const placeholder = components.EntryPlaceholder.capture(&input, false);
             const changed = input.text_changed;
             const submitted = input.enter_pressed;

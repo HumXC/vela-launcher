@@ -99,7 +99,7 @@ fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, ta
     if (!enabled) if (input.data().accesskit_node()) |node| dvui.AccessKit.nodeSetDisabled(node);
     if (enabled) input.processEvents();
     if (numeric and enabled) input.filterIn("0123456789");
-    input.draw();
+    theme.drawEntry(&input, false);
     if (enabled and dvui.focusedWidgetId() == input.data().id) {
         ui.focus.widget = @backingInt(input.data().id);
         ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
