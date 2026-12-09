@@ -14,6 +14,7 @@ const tooltip = controls.tooltip;
 const bentoPanel = controls.bentoPanel;
 const fixedIcon = controls.fixedIcon;
 const button = controls.button;
+const iconButton = controls.iconButton;
 const textBlock = controls.textBlock;
 
 pub const Signal = enum { unknown, good, fair, poor, offline };
@@ -592,6 +593,10 @@ pub const CatalogCardOptions = struct {
     fetch_icon: bool = true,
     icon_size: f32 = 56,
     max_summary_lines: usize = 2,
+    favorite_button: bool = false,
+    favorited: bool = false,
+    favorite_tag: ?[]const u8 = null,
+    favorite_toggled: ?*bool = null,
 };
 
 /// Unified list card for modpack and resource catalogs with clear hierarchy and 2-line summary clamping.
@@ -631,17 +636,27 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
         defer row.deinit();
 
         if (!options.narrow) {
-            const action_box = dvui.box(@src(), .{}, .{
+            const action_width: f32 = if (options.favorite_button) 116 + theme.sizing.icon_button + theme.sizing.sidebar_action_gap else 116;
+            const action_box = dvui.box(@src(), .{ .dir = .horizontal }, .{
                 .expand = .none,
                 .gravity_x = 1,
                 .gravity_y = 0.5,
-                .min_size_content = .width(116),
-                .max_size_content = .width(116),
+                .min_size_content = .width(action_width),
+                .max_size_content = .width(action_width),
                 .padding = R.all(0),
                 .margin = .{ .x = 16 },
                 .background = false,
             });
             defer action_box.deinit();
+            if (options.favorite_button) {
+                if (iconButton(@src(), if (options.favorited) "取消收藏" else "收藏", if (options.favorited) dvui.entypo.star else dvui.entypo.star_outlined, .{
+                    .enabled = options.enabled,
+                    .selected = options.favorited,
+                    .tag = options.favorite_tag,
+                })) {
+                    if (options.favorite_toggled) |out| out.* = true;
+                }
+            }
             if (button(@src(), options.action_label, .{
                 .enabled = options.enabled,
                 .min_width = 116,
@@ -675,7 +690,7 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
 
         const info_width = info.data().contentRect().w;
         const heading_font = theme.headingFont();
-        const summary_font = theme.captionFont();
+        const summary_font = theme.captionFont().withLineHeight(1.25);
         dvui.labelNoFmt(@src(), ellipsize(options.title, heading_font, info_width), .{}, .{
             .expand = .horizontal,
             .max_size_content = .width(0),
@@ -702,6 +717,23 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
 
     if (options.narrow) {
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(10) });
+        const narrow_actions = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer narrow_actions.deinit();
+        if (options.favorite_button) {
+            if (iconButton(@src(), if (options.favorited) "取消收藏" else "收藏", if (options.favorited) dvui.entypo.star else dvui.entypo.star_outlined, .{
+                .enabled = options.enabled,
+                .selected = options.favorited,
+                .tag = options.favorite_tag,
+            })) {
+                if (options.favorite_toggled) |out| out.* = true;
+            }
+        }
         if (button(@src(), options.action_label, .{
             .enabled = options.enabled,
             .expand = true,

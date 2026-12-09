@@ -6,6 +6,7 @@ const local = @import("../core/local_content.zig");
 const content = @import("../application/content_manager.zig");
 const providers = @import("../core/content_providers.zig");
 const manifest = @import("../core/content_manifest.zig");
+const favorites = @import("../core/favorites.zig");
 const components = @import("components.zig");
 const theme = @import("theme.zig");
 const footer_button_width: f32 = 96;
@@ -53,7 +54,28 @@ fn installedBadge(snapshot: content.Snapshot, entries: []const local.Entry, prov
 fn installedLabel(snapshot: content.Snapshot, entries: []const local.Entry, provider: providers.Provider, project: []const u8) void {
     if (installedBadge(snapshot, entries, provider, project)) |badge| components.text(@src(), badge, theme.colors.accent);
 }
+fn favoriteKind(kind: local.Kind) favorites.Kind {
+    return switch (kind) {
+        .mod => .mod,
+        .resourcepack => .resourcepack,
+        .shader => .shader,
+    };
+}
+fn favoriteItemFromProject(kind: local.Kind, project: providers.Project) favorites.Item {
+    return .{
+        .provider = project.provider,
+        .kind = favoriteKind(kind),
+        .project_id = project.id,
+        .name = project.name,
+        .summary = project.summary,
+        .official_page = project.official_page,
+        .icon_url = project.icon_url,
+    };
+}
 pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, entries: []const local.Entry) void {
+    drawWithFavorites(ui, snapshot, allowed, entries, null);
+}
+pub fn drawWithFavorites(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, entries: []const local.Entry, favs: ?*favorites.Store) void {
     const root = plain(@src(), .vertical, .{ .expand = .both, .tag = "resource-download-page" });
     defer root.deinit();
     const ready = enabled(ui, snapshot, allowed);
@@ -66,9 +88,9 @@ pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, entries: [
     }
     if (ui.instance) |instance| components.hint(@src(), fmt("{s} · Minecraft {s} · {s}", .{ instance.name, instance.minecraft_version, @tagName(instance.loader) }));
     if (ui.route != .catalog) _ = dvui.spacer(@src(), .{ .min_size_content = .height(2 * theme.spacing.card_gap) });
-    if (ui.route == .catalog) drawCatalog(ui, snapshot, ready, entries) else drawDetail(ui, snapshot, ready, entries);
+    if (ui.route == .catalog) drawCatalog(ui, snapshot, ready, entries, favs) else drawDetail(ui, snapshot, ready, entries, favs);
 }
-fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: []const local.Entry) void {
+fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: []const local.Entry, favs: ?*favorites.Store) void {
     const narrow = dvui.parentGet().data().contentRect().w < 680;
     {
         const controls = plain(@src(), if (narrow) .vertical else .horizontal, .{ .margin = .{ .y = 16, .h = 16 } });
@@ -120,7 +142,10 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
     defer scroll.deinit();
     errorHint(ui);
     if (ui.catalog.len == 0 and ui.job == .idle and ui.failure == null) components.emptyState(@src(), if (ui.searched) "没有找到兼容的资源，请尝试其他关键词" else "输入关键词，查找适用于当前实例的资源");
+    const fav_kind = favoriteKind(ui.kind);
     for (ui.catalog, 0..) |project, i| {
+        var fav_toggled = false;
+        const is_fav = if (favs) |store| store.isFavorite(project.provider, fav_kind, project.id) else false;
         if (components.catalogCard(@src(), .{
             .id_extra = i,
             .action_tag = fmt("resource-project-{s}", .{project.id}),
@@ -133,7 +158,16 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             .icon_url = project.icon_url,
             .fetch_icon = true,
             .icon_size = 56,
+            .favorite_button = favs != null,
+            .favorited = is_fav,
+            .favorite_tag = fmt("resource-fav-{s}", .{project.id}),
+            .favorite_toggled = &fav_toggled,
         })) ui.queue(.{ .project = project });
+        if (fav_toggled) if (favs) |store| {
+            _ = store.toggleItem(favoriteItemFromProject(ui.kind, project)) catch |err| {
+                ui.failure = err;
+            };
+        };
     }
 }
 fn fixedText(src: std.builtin.SourceLocation, value: []const u8, font: dvui.Font, rect: dvui.Rect, color: dvui.Color) void {
@@ -158,7 +192,7 @@ fn platformRow(src: std.builtin.SourceLocation, name: []const u8, version: []con
     fixedText(@src(), fmt("当前实例 {s}", .{version}), theme.fontSized(14), .{ .y = 28, .w = left, .h = 24 }, theme.colors.muted);
     fixedText(@src(), if (compatible) "所选发布版支持" else "兼容信息未提供", theme.fontSized(14), .{ .x = left + 24, .y = 28, .w = @max(0, width - left - 24), .h = 24 }, if (compatible) theme.colors.accent else theme.colors.muted);
 }
-fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: []const local.Entry) void {
+fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: []const local.Entry, favs: ?*favorites.Store) void {
     const detail = ui.frame() orelse return;
     {
         const area = footer();
@@ -186,12 +220,27 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
         @import("resource_icons.zig").draw(@src(), bitmap, 64, .{ .w = 64, .h = 64 });
         if (ui.icons) |*cache| if (cache.busy()) dvui.refresh(null, @src(), null);
         const receipt = state.installed(snapshot, detail.project.provider, detail.project.id);
-        fixedText(@src(), detail.project.name, theme.fontSized(24), .{ .x = 88, .w = @max(0, width - 88 - (if (receipt != null and width > 620) @as(f32, 256) else 0)), .h = 36 }, theme.colors.foreground);
-        fixedText(@src(), detail.project.summary, theme.bodyFont(), .{ .x = 88, .y = 40, .w = @max(0, width - 88), .h = 24 }, theme.colors.muted);
+        const fav_reserve: f32 = if (favs != null) theme.sizing.icon_button + 12 else 0;
+        const badge_reserve: f32 = if (receipt != null and width > 620) 256 else 0;
+        fixedText(@src(), detail.project.name, theme.fontSized(24), .{ .x = 88, .w = @max(0, width - 88 - fav_reserve - badge_reserve), .h = 36 }, theme.colors.foreground);
+        fixedText(@src(), detail.project.summary, theme.bodyFont(), .{ .x = 88, .y = 40, .w = @max(0, width - 88 - fav_reserve), .h = 24 }, theme.colors.muted);
         if (receipt) |file| {
             const version = state.installedVersion(snapshot, file, entries);
             const text = fmt("已安装{s}{s}", .{ if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else " · 已禁用" });
-            if (width > 620) fixedText(@src(), text, theme.fontSized(14), .{ .x = width - 240, .w = 240, .h = 24 }, if (file.enabled) theme.colors.accent else theme.colors.warning);
+            if (width > 620) fixedText(@src(), text, theme.fontSized(14), .{ .x = width - fav_reserve - 240, .w = 240, .h = 24 }, if (file.enabled) theme.colors.accent else theme.colors.warning);
+        }
+        if (favs) |store| {
+            const is_fav = store.isFavorite(detail.project.provider, favoriteKind(ui.kind), detail.project.id);
+            if (components.iconButton(@src(), if (is_fav) "取消收藏" else "收藏", if (is_fav) dvui.entypo.star else dvui.entypo.star_outlined, .{
+                .enabled = ready,
+                .selected = is_fav,
+                .tag = "resource-detail-fav",
+                .rect = .{ .x = @max(0, width - theme.sizing.icon_button), .y = 0, .w = theme.sizing.icon_button, .h = theme.sizing.icon_button },
+            })) {
+                _ = store.toggleItem(favoriteItemFromProject(ui.kind, detail.project)) catch |err| {
+                    ui.failure = err;
+                };
+            }
         }
     }
     {

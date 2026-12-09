@@ -11,6 +11,7 @@ const icons = @import("resource_icons.zig");
 const java_manager = @import("../application/java_manager.zig");
 const preview_types = @import("../application/version_preview_types.zig");
 const java_picker = @import("java_creation_picker.zig");
+const favorites = @import("../core/favorites.zig");
 
 pub const Route = enum { catalog, detail, local, confirm };
 pub const Intent = union(enum) { search, refresh, page: u32, project: usize, back, import_file, choose_archive, inspect_archive, prepare, install, cancel, dismiss, retry_publication, view_instance, manual: usize, optional: struct { index: usize, include: bool } };
@@ -31,6 +32,7 @@ pub const Presentation = struct {
     failure: ?anyerror = null,
     java_preview: preview_types.Snapshot = .{},
     registered_java: []const java_manager.Runtime = &.{},
+    favorites: ?*favorites.Store = null,
 };
 pub const Ui = struct {
     allocator: std.mem.Allocator,
@@ -280,6 +282,8 @@ fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
     if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.submitted_provider == 2) "暂无已下载的整合包，在 Modrinth 或 CurseForge 下载后会自动出现在这里。" else if (ui.searched) "没有找到整合包，试试其他关键词或筛选条件。" else "搜索整合包，或从本地文件导入。");
     const narrow = dvui.parentGet().data().contentRect().w < 540;
     for (ui.catalog, 0..) |project, i| {
+        var fav_toggled = false;
+        const is_fav = if (state.favorites) |store| store.isFavorite(project.provider, .modpack, project.id) else false;
         if (components.catalogCard(@src(), .{
             .id_extra = i,
             .row_tag = fmt("pack-project-row-{d}", .{i}),
@@ -292,7 +296,24 @@ fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
             .icon_url = project.icon_url,
             .fetch_icon = ready,
             .icon_size = 56,
+            .favorite_button = state.favorites != null,
+            .favorited = is_fav,
+            .favorite_tag = fmt("pack-fav-{d}", .{i}),
+            .favorite_toggled = &fav_toggled,
         })) ui.queue(.{ .project = i });
+        if (fav_toggled) if (state.favorites) |store| {
+            _ = store.toggleItem(.{
+                .provider = project.provider,
+                .kind = .modpack,
+                .project_id = project.id,
+                .name = project.name,
+                .summary = project.summary,
+                .official_page = project.official_page,
+                .icon_url = project.icon_url,
+            }) catch |err| {
+                ui.failure = err;
+            };
+        };
     }
 }
 fn projectBitmap(ui: *Ui, url: ?[]const u8, request: bool) ?*const icons.Bitmap {
@@ -309,6 +330,28 @@ fn detail(ui: *Ui, state: Presentation, ready: bool) void {
             defer card.deinit();
             const row = plain(@src(), .horizontal, .{});
             defer row.deinit();
+            if (state.favorites) |store| {
+                const fav_box = plain(@src(), .horizontal, .{ .expand = .none, .gravity_x = 1, .gravity_y = 0.5, .margin = .{ .x = 12 } });
+                defer fav_box.deinit();
+                const is_fav = store.isFavorite(project.provider, .modpack, project.id);
+                if (components.iconButton(@src(), if (is_fav) "取消收藏" else "收藏", if (is_fav) dvui.entypo.star else dvui.entypo.star_outlined, .{
+                    .enabled = ready,
+                    .selected = is_fav,
+                    .tag = "pack-detail-fav",
+                })) {
+                    _ = store.toggleItem(.{
+                        .provider = project.provider,
+                        .kind = .modpack,
+                        .project_id = project.id,
+                        .name = project.name,
+                        .summary = project.summary,
+                        .official_page = project.official_page,
+                        .icon_url = project.icon_url,
+                    }) catch |err| {
+                        ui.failure = err;
+                    };
+                }
+            }
             {
                 const image = plain(@src(), .vertical, .{ .expand = .none, .min_size_content = .width(80), .max_size_content = .width(80), .tag = "pack-detail-icon" });
                 defer image.deinit();

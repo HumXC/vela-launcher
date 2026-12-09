@@ -38,6 +38,8 @@ const instance_creation_controller = @import("application/instance_creation_cont
 const cf_credentials_controller = @import("application/curseforge_credentials_controller.zig");
 const worlds_manager = @import("application/worlds_manager.zig");
 const worlds_view = @import("ui/worlds_view.zig");
+const favorites = @import("core/favorites.zig");
+const favorites_view = @import("ui/favorites_view.zig");
 pub const dvui_app: dvui.App = .{
     .config = .{ .startFn = start },
     .initFn = init,
@@ -100,6 +102,8 @@ const AppState = struct {
     content: content_manager.Manager = undefined,
     mods: mods_controller.Controller = undefined,
     mods_ui: mods_view.Ui = undefined,
+    favorites_store: favorites.Store = undefined,
+    favorites_ui: favorites_view.Ui = .{},
     ordinary_creation: instance_creation_controller.Controller = undefined,
     packs: @import("ui/pack_page.zig").Page = undefined,
     fatal_frame_error: ?anyerror = null,
@@ -165,6 +169,8 @@ const AppState = struct {
             .content = &self.content,
             .mods = &self.mods,
             .mods_ui = &self.mods_ui,
+            .favorites = &self.favorites_store,
+            .favorites_ui = &self.favorites_ui,
         };
     }
 
@@ -179,6 +185,7 @@ const AppState = struct {
     fn activeBackgroundCount(self: *AppState) usize {
         var count = self.runtime().activeCount();
         if (self.packs.presentationBusy()) count += 1;
+        if (self.favorites_ui.presentationBusy()) count += 1;
         if (self.avatars.isBusy()) count += 1;
         if (self.picker.isBusy()) count += 1;
         return count;
@@ -215,6 +222,7 @@ const AppState = struct {
             self.picker.beginShutdown();
             self.runtime().beginShutdown();
             self.packs.cancelPresentation();
+            self.favorites_ui.cancelPresentation();
             self.avatars.cancel();
         }
         if (actions.quit) {
@@ -398,6 +406,10 @@ const AppState = struct {
         self.mods_ui = try mods_view.Ui.init(main_init.gpa);
         errdefer self.mods_ui.deinit();
         self.mods_ui.acquisition.picker = &self.picker;
+        self.favorites_store = try favorites.Store.init(main_init.gpa, main_init.io, self.paths.root);
+        errdefer self.favorites_store.deinit();
+        self.favorites_ui = favorites_view.Ui.init(main_init.gpa, main_init.io);
+        errdefer self.favorites_ui.deinit();
         self.ordinary_creation = try instance_creation_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .task_registry = &self.tasks });
         errdefer self.ordinary_creation.deinit(self.creationServices());
         self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.ordinary_creation, &self.download_budget);
@@ -417,6 +429,8 @@ const AppState = struct {
         self.window.deinit();
         self.launcher.deinit();
         self.mods.deinit();
+        self.favorites_ui.deinit();
+        self.favorites_store.deinit();
         self.mods_ui.deinit();
         self.content.deinit();
         self.instances_ui.deinit();
@@ -460,6 +474,7 @@ const AppState = struct {
             return .ok;
         }
         if (self.policy.shutdown == .none) self.packs.syncActive(self.model.panel == .instances and self.instances_ui.mode == .packs, self.creationServices());
+        if (self.policy.shutdown == .none) self.favorites_ui.syncActive(self.model.panel == .favorites);
         const main_init = dvui.App.main_init orelse return error.MissingAppInit;
         self.runtime().tick(self.policy.shutdown != .canceling);
         try @import("core/proxy_policy.zig").setDefault(main_init.io, self.configuration.snapshot().settings.proxy, main_init.environ_map);
@@ -468,6 +483,7 @@ const AppState = struct {
             self.finishSettingsForExit();
             self.runtime().finishShutdown();
             self.packs.tickPresentation(self.creationServices(), false);
+            self.favorites_ui.tickPresentation(.{ .cache_root = self.paths.cache }, false);
             if (self.shutdown_waiting_picker) {
                 if (self.picker.isDrained()) {
                     self.shutdown_waiting_picker = false;
@@ -498,6 +514,7 @@ const AppState = struct {
             } else self.library.cancelPreview();
         }
         self.packs.tickPresentation(self.creationServices(), self.policy.shutdown == .none);
+        self.favorites_ui.tickPresentation(.{ .cache_root = self.paths.cache }, self.policy.shutdown == .none);
         const fingerprint = instanceFingerprint(self.configuration.snapshot());
         const library_phase = self.library.snapshot().phase;
         if (self.policy.shutdown == .none and fingerprint != self.observed_instances and library_phase != .loading) {

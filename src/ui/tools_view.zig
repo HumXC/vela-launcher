@@ -44,6 +44,7 @@ pub fn moreContent(model: *const state.Model, pending: *?state.Msg) void {
                 .{ "存档管理", dvui.entypo.folder, state.Msg.open_worlds },
                 .{ "Java 管理", dvui.entypo.cog, state.Msg.open_java },
                 .{ "服务器", dvui.entypo.network, state.Msg.open_servers },
+                .{ "收藏", dvui.entypo.star, state.Msg.open_favorites },
             };
             var cards = card_grid.init(@src(), entries.len, .{ .min_width = 240, .row_height = theme.style.cards.management_height, .tag = "game-tool-cards" });
             defer cards.deinit();

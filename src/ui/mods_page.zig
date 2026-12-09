@@ -123,6 +123,9 @@ fn drawNoInstanceState(pending: *?model_module.Msg, allow_navigation: bool) void
 }
 
 pub fn draw(model: *const model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool) !void {
+    try drawWithFavorites(model, pending, doc, controller, ui, backend, allow_mutations, null);
+}
+pub fn drawWithFavorites(model: *const model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool, favs: ?*@import("../core/favorites.zig").Store) !void {
     ui.list = doc.settings.resource_list_view;
     if (selected(model, doc) == null) {
         ui.acquisition.cancelPageLoads(backend);
@@ -136,7 +139,7 @@ pub fn draw(model: *const model_module.Model, pending: *?model_module.Msg, doc: 
         ui.acquisition.changed = false;
         controller.refresh();
     }
-    if (ui.acquisition.route == .local) presentation.draw(ui, snapshot) else download_view.draw(&ui.acquisition, backend.snapshot(), allow_mutations, if (controller.published) |published| published.entries else &.{});
+    if (ui.acquisition.route == .local) presentation.draw(ui, snapshot) else download_view.drawWithFavorites(&ui.acquisition, backend.snapshot(), allow_mutations, if (controller.published) |published| published.entries else &.{}, favs);
 }
 pub fn dialogs(model: *const model_module.Model, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool) !void {
     if (selected(model, doc) == null) return;

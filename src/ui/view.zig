@@ -34,6 +34,8 @@ const instance_creation_controller = @import("../application/instance_creation_c
 const mods_controller = @import("../application/mods_controller.zig");
 const mods_view = @import("mods_view.zig");
 const mods_page = @import("mods_page.zig");
+const favorites = @import("../core/favorites.zig");
+const favorites_view = @import("favorites_view.zig");
 
 pub fn boundedSidebarWidth(requested: f32, available: f32) f32 {
     const upper = @max(1, @min(500, available - 280));
@@ -191,6 +193,8 @@ pub const Services = struct {
     content: ?*content_manager.Manager = null,
     mods: ?*mods_controller.Controller = null,
     mods_ui: ?*mods_view.Ui = null,
+    favorites: ?*favorites.Store = null,
+    favorites_ui: ?*favorites_view.Ui = null,
     ordinary_creation: ?*instance_creation_controller.Controller = null,
     allow_mutations: bool = true,
 };
@@ -320,6 +324,12 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                     tools.utilityMenuFooter(model, &pending);
                     worlds_view.drawSidebar(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds);
                 },
+                .favorites => {
+                    const side = tools.beginUtilityMenu("收藏");
+                    defer side.deinit();
+                    tools.utilityMenuFooter(model, &pending);
+                    if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawSidebar(ui, store, services.allow_mutations);
+                },
                 else => sidebar(model, &pending, services.configuration.snapshot(), services.servers, services.avatars),
             }
         }
@@ -355,6 +365,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         }
     } else discardJavaIntents(java_ui, services.java_download_ui);
     if (!gates.worlds) try worlds_view.drawModal(services.worlds_ui, services.configuration.snapshot(), services.worlds);
+    if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawModal(ui, store, services.allow_mutations);
     if (services.instances_ui) |ui| guardInstanceLeave(model, ui, &pending);
     appearance_view.guardNavigation(services.appearance, &pending, services.configuration);
     try appearance_view.dialogs(services.appearance, services.configuration);
@@ -710,7 +721,10 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         .java => if (!gates.java) java_view.drawPage(java_ui, manager, services.java_download_ui, services.java_download) else components.hint(@src(), "游戏或实例创建任务进行中，Java 配置暂不可更改"),
         .servers => if (!gates.instances) servers_view.draw(services.servers_ui, services.configuration, services.servers) else components.hint(@src(), "实例任务进行中，服务器配置暂不可更改"),
         .mods => if (services.mods) |controller| {
-            if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.draw(model, pending, services.configuration.snapshot(), controller, ui, backend, !gates.content);
+            if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.drawWithFavorites(model, pending, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.favorites);
+        },
+        .favorites => if (services.favorites) |store| {
+            if (services.favorites_ui) |ui| favorites_view.drawPage(ui, store, services.allow_mutations);
         },
         .worlds => try worlds_view.drawWithEnabled(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds),
         .logs => try services.logs.draw(launcher),
@@ -721,6 +735,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
                     var pack_presentation = try packs.presentation(dvui.currentWindow().arena());
                     pack_presentation.java_preview = ui.java_preview;
                     pack_presentation.registered_java = manager.entries();
+                    pack_presentation.favorites = services.favorites;
                     @import("pack_view.zig").draw(&packs.ui, pack_presentation, services.allow_mutations and !(if (services.ordinary_creation) |controller| controller.ownership().pinned else false));
                 } else instances_view.drawWithEnabled(ui, services.configuration, manager_, snapshot, manager.entries(), !gates.instances);
             }
