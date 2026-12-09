@@ -132,9 +132,9 @@ pub const Policy = struct {
         var secret: ?credentials.Secret = null;
         defer if (secret) |*value| value.deinit();
         if (source == .manual and proxy.len != 0 and self.password_override == null) if (self.settings.credential_ref) |reference| {
-            var native = credentials.Native.init() catch return error.ProxyCredentialsUnavailable;
-            defer native.deinit();
-            secret = native.store().get(a, reference) catch return error.ProxyCredentialsUnavailable;
+            var vault = credentials.Vault.openDefault(self.io) catch return error.ProxyCredentialsUnavailable;
+            defer vault.deinit();
+            secret = vault.store().get(a, reference) catch return error.ProxyCredentialsUnavailable;
         };
         const password = try a.dupeSentinel(u8, if (source == .manual and proxy.len != 0 and self.password_override != null) self.password_override.?.bytes else if (secret) |value| value.bytes else "", 0);
         return .{ .allocator = a, .proxy = proxy, .bypass = bypass, .username = username, .password = password, .source = source };

@@ -97,9 +97,10 @@ pub fn prepareConfig(manager: *Manager, store: *config.Store) !DurableConfig {
 
 pub const Manager = struct {
     allocator: Allocator,
+    io: std.Io,
     root: []u8,
     injected: ?credentials.Store,
-    native: ?credentials.Native = null,
+    vault: ?credentials.Vault = null,
     address: ?usize = null,
     prepared_config: ?DurableConfig = null,
     phase: enum { ready, awaiting_publication, recovery } = .ready,
@@ -109,14 +110,13 @@ pub const Manager = struct {
     sequence: u64 = 0,
 
     pub fn init(a: Allocator, io: std.Io, root: []const u8, injected: ?credentials.Store) !Manager {
-        _ = io;
         const canonical = try std.fs.path.resolve(a, &.{root});
-        return .{ .allocator = a, .root = canonical, .injected = injected };
+        return .{ .allocator = a, .io = io, .root = canonical, .injected = injected };
     }
 
     pub fn deinit(self: *Manager) void {
         self.pin();
-        if (self.native) |*native| native.deinit();
+        if (self.vault) |*vault| vault.deinit();
         self.allocator.free(self.root);
         self.* = undefined;
     }
@@ -144,8 +144,8 @@ pub const Manager = struct {
 
     fn store(self: *Manager) !credentials.Store {
         if (self.injected) |injected| return injected;
-        if (self.native == null) self.native = try credentials.Native.init();
-        return self.native.?.store();
+        if (self.vault == null) self.vault = try credentials.Vault.init(self.io, self.root);
+        return self.vault.?.store();
     }
 
     fn takePreparedConfig(self: *Manager, prior: DurableConfig) !?Reference {

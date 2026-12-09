@@ -39,7 +39,7 @@ fn copy(comptime T: type, a: A, value: T) anyerror!T {
 }
 const Metadata = struct {
     allocator: A = undefined,
-    native: ?credentials.Native = null,
+    vault: ?credentials.Vault = null,
     secret: ?credentials.Secret = null,
     adapter: ?transport.Adapter = null,
     fn open(self: *Metadata, a: A, io: std.Io, options: Options, cancel: ?*const Cancel) !void {
@@ -50,8 +50,8 @@ const Metadata = struct {
         if (!options.policy.enabled or !options.policy.terms_approved or !options.transport_options.allow_curseforge) return error.ProviderDisabled;
         if (!credentials.validateReference(&ref)) return error.InvalidReference;
         const store = options.fixture_credential_store orelse blk: {
-            self.native = try credentials.Native.init();
-            break :blk self.native.?.store();
+            self.vault = try credentials.Vault.openDefault(io);
+            break :blk self.vault.?.store();
         };
         try fs.cancelled(io, cancel, null);
         self.secret = try store.get(a, &ref);
@@ -61,10 +61,10 @@ const Metadata = struct {
     fn deinit(self: *Metadata) void {
         if (self.secret) |*secret| secret.deinit();
         if (self.adapter) |*adapter| adapter.deinit();
-        if (self.native) |*native| native.deinit();
+        if (self.vault) |*vault| vault.deinit();
         self.secret = null;
         self.adapter = null;
-        self.native = null;
+        self.vault = null;
     }
     fn client(self: *Metadata) providers.CurseForgeClient {
         return .{ .allocator = self.allocator, .transport = self.adapter.?.providerTransport(), .user_agent = transport.user_agent, .options = .{ .enabled = true, .terms_approved = true, .api_key = self.secret.?.bytes } };

@@ -34,7 +34,7 @@ pub fn remotePolicy(job: *const Job) providers.RemotePolicy {
 // Construct at a stable address; keyed metadata never shares the CDN adapter.
 const CfMetadata = struct {
     job: *Job = undefined,
-    native: ?credentials.Native = null,
+    vault: ?credentials.Vault = null,
     secret: ?credentials.Secret = null,
     adapter: ?transport.Adapter = null,
     fn open(self: *CfMetadata, job: *Job) !void {
@@ -46,9 +46,9 @@ const CfMetadata = struct {
         if (!credentials.validateReference(&reference)) return error.InvalidReference;
         try job.check();
         const store = job.options.fixture_credential_store orelse blk: {
-            self.native = try credentials.Native.init();
+            self.vault = try credentials.Vault.openDefault(job.io);
             try job.check();
-            break :blk self.native.?.store();
+            break :blk self.vault.?.store();
         };
         try job.check();
         self.secret = try store.get(std.heap.page_allocator, &reference);
@@ -60,8 +60,8 @@ const CfMetadata = struct {
         self.secret = null;
         if (self.adapter) |*adapter| adapter.deinit();
         self.adapter = null;
-        if (self.native) |*native| native.deinit();
-        self.native = null;
+        if (self.vault) |*vault| vault.deinit();
+        self.vault = null;
     }
     fn client(self: *CfMetadata) providers.CurseForgeClient {
         return .{ .allocator = std.heap.page_allocator, .transport = self.adapter.?.providerTransport(), .user_agent = transport.user_agent, .options = .{ .enabled = true, .terms_approved = true, .api_key = self.secret.?.bytes }, .request_observer = .{ .context = self.job, .before_request = beforeMetadata } };
@@ -537,7 +537,6 @@ pub fn resolvePackReferences(job: *Job, adapter: *transport.Adapter, request: Re
         if (job.result.proposal.?.blocker == null or job.result.proposal.?.blocker.? == error.MissingPackDependency) job.result.proposal.?.blocker = err;
     }
 }
-
 
 test "CF modpack candidate compatibility defers only tagless confirmed archives" {
     const instance: config.Instance = .{ .id = "stable", .name = "Instance", .minecraft_version = "1.20.1" };

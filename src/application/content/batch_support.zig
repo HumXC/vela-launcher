@@ -70,7 +70,7 @@ pub fn primaryFile(version: providers.Version) !providers.File {
 }
 
 pub const CfSession = struct {
-    native: ?credentials.Native = null,
+    vault: ?credentials.Vault = null,
     secret: ?credentials.Secret = null,
     adapter: ?transport.Adapter = null,
 
@@ -80,8 +80,8 @@ pub const CfSession = struct {
         if (!curseforgeAvailable(cfg)) return error.ProviderDisabled;
         if (cancel.load(.acquire)) return error.Canceled;
         const store = cfg.fixture_credential_store orelse blk: {
-            self.native = try credentials.Native.init();
-            break :blk self.native.?.store();
+            self.vault = try credentials.Vault.openDefault(io);
+            break :blk self.vault.?.store();
         };
         if (cancel.load(.acquire)) return error.Canceled;
         self.secret = try store.get(std.heap.page_allocator, &ref);
@@ -104,13 +104,13 @@ pub const CfSession = struct {
     pub fn deinit(self: *CfSession) void {
         if (self.adapter) |*adapter| adapter.deinit();
         if (self.secret) |*secret| secret.deinit();
-        if (self.native) |*native| native.deinit();
+        if (self.vault) |*vault| vault.deinit();
         self.* = .{};
     }
 };
 
 pub const DownloadTransport = struct {
-    native: ?credentials.Native = null,
+    vault: ?credentials.Vault = null,
     secret: ?credentials.Secret = null,
     adapter: ?transport.Adapter = null,
 
@@ -120,8 +120,8 @@ pub const DownloadTransport = struct {
         if (needs_curseforge and curseforgeAvailable(cfg)) {
             if (cfg.curseforge.credential_ref) |ref| {
                 const store = cfg.fixture_credential_store orelse blk: {
-                    self.native = credentials.Native.init() catch null;
-                    break :blk if (self.native) |*n| n.store() else null;
+                    self.vault = credentials.Vault.openDefault(io) catch null;
+                    break :blk if (self.vault) |*v| v.store() else null;
                 };
                 if (store) |s| {
                     self.secret = s.get(std.heap.page_allocator, &ref) catch null;
@@ -136,7 +136,7 @@ pub const DownloadTransport = struct {
     pub fn deinit(self: *DownloadTransport) void {
         if (self.adapter) |*adapter| adapter.deinit();
         if (self.secret) |*secret| secret.deinit();
-        if (self.native) |*native| native.deinit();
+        if (self.vault) |*vault| vault.deinit();
         self.* = .{};
     }
 };

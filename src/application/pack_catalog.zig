@@ -229,15 +229,15 @@ const Job = struct {
             .search => |s| s.provider,
             .versions => |v| v.project.provider,
         };
-        var native: ?credentials.Native = null;
-        defer if (native) |*n| n.deinit();
+        var vault: ?credentials.Vault = null;
+        defer if (vault) |*v| v.deinit();
         var secret: ?credentials.Secret = null;
         defer if (secret) |*s| s.deinit();
         if (provider == .curseforge) {
             try validateProvider(provider, self.options);
             const store = self.options.fixture_credential_store orelse blk: {
-                native = try credentials.Native.init();
-                break :blk native.?.store();
+                vault = try credentials.Vault.openDefault(self.io);
+                break :blk vault.?.store();
             };
             try self.check();
             secret = try store.get(std.heap.page_allocator, &self.options.curseforge.credential_ref.?);

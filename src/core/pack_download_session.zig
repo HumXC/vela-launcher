@@ -14,11 +14,11 @@ pub fn open(a: std.mem.Allocator, io: std.Io, cancel: ?*const transport.CancelTo
     const reference = options.policy.credential_ref orelse return error.ProviderDisabled;
     if (!credentials.validateReference(&reference)) return error.InvalidReference;
     try fs.cancelled(io, cancel, null);
-    var native: ?credentials.Native = null;
-    defer if (native) |*value| value.deinit();
+    var vault: ?credentials.Vault = null;
+    defer if (vault) |*value| value.deinit();
     const store = options.fixture_credential_store orelse blk: {
-        native = try credentials.Native.init();
-        break :blk native.?.store();
+        vault = try credentials.Vault.openDefault(io);
+        break :blk vault.?.store();
     };
     var secret = try store.get(a, &reference);
     defer secret.deinit();

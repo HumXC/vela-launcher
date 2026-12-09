@@ -295,11 +295,11 @@ const Job = struct {
             },
             .put, .cleanup => {
                 self.stage = .credentials;
-                var native: ?credentials.Native = null;
-                defer if (native) |*value| value.deinit();
+                var default_vault: ?credentials.Vault = null;
+                defer if (default_vault) |*value| value.deinit();
                 const vault = if (self.options.injected_store) |injected| injected else blk: {
-                    native = try credentials.Native.init();
-                    break :blk native.?.store();
+                    default_vault = try credentials.Vault.openDefault(self.io);
+                    break :blk default_vault.?.store();
                 };
                 try self.checkCancelled();
                 if (self.action == .put) {

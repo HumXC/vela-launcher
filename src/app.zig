@@ -36,6 +36,7 @@ const content_manager = @import("application/content_manager.zig");
 const mods_controller = @import("application/mods_controller.zig");
 const mods_view = @import("ui/mods_view.zig");
 const instance_creation_controller = @import("application/instance_creation_controller.zig");
+const credentials = @import("core/credentials.zig");
 const cf_credentials_controller = @import("application/curseforge_credentials_controller.zig");
 const worlds_manager = @import("application/worlds_manager.zig");
 const worlds_view = @import("ui/worlds_view.zig");
@@ -384,6 +385,8 @@ const AppState = struct {
         defer main_init.gpa.free(base);
         self.paths = try instance_paths.Paths.init(main_init.gpa, main_init.io, base);
         errdefer self.paths.deinit();
+        try credentials.setDefaultRoot(self.paths.root);
+        errdefer credentials.clearDefaultRoot();
         self.configuration = prepareRootStore(main_init.gpa, main_init.io, self.paths.root) catch |err| {
             if (err == error.LauncherRootInUse) std.log.err("此启动器目录正被另一进程使用", .{});
             return err;
@@ -573,6 +576,7 @@ const AppState = struct {
         diagnostic_log.write(.info, .launcher, "shutdown workers_joined=true", .{});
         diagnostic_log.stop();
         self.configuration.deinit();
+        credentials.clearDefaultRoot();
         self.paths.deinit();
     }
 

@@ -5,7 +5,6 @@ const config = @import("../core/config.zig");
 const auth = @import("../core/auth.zig");
 const credentials = @import("../core/credentials.zig");
 const cleanup = @import("../core/auth_cleanup.zig");
-const token_store = @import("../core/microsoft_token_store.zig");
 const A = std.mem.Allocator;
 const Io = std.Io;
 const wa = std.heap.page_allocator;
@@ -738,10 +737,9 @@ const Worker = struct {
     proxy: ?[]u8,
     ca: ?[]u8,
     fixture: ?Fixture,
-    native: ?credentials.Native = null,
+    vault: ?credentials.Vault = null,
     adapter: ?RuntimeAdapter = null,
     journal: ?cleanup.Journal = null,
-    device_keys: ?credentials.Store = null,
     active_cancel: ?*const std.atomic.Value(bool) = null,
     transport: ?auth.Transport = null,
     client: ?auth.Client = null,
@@ -766,7 +764,7 @@ const Worker = struct {
     fn destroy(w: *Worker) void {
         if (w.client) |*c| c.deinit();
         if (w.adapter) |*adapter| adapter.deinit();
-        if (w.native) |*native| native.deinit();
+        if (w.vault) |*vault| vault.deinit();
         if (w.journal) |*j| j.deinit();
         wa.free(w.client_id);
         wa.free(w.root);
@@ -844,30 +842,23 @@ const Worker = struct {
         }
     }
     fn ensureBackend(w: *Worker) !void {
-        if (w.device_keys != null) return;
+        if (w.vault != null) return;
         if (w.fixture) |f| {
-            w.device_keys = f.store;
+            w.vault = credentials.Vault.initWithKeyStore(w.io, w.root, f.store);
             return;
         }
         if (builtin.is_test) return error.FixtureRequired else {
-            w.native = credentials.Native.initDeviceKeys() catch |err| switch (err) {
+            w.vault = credentials.Vault.init(w.io, w.root) catch |err| switch (err) {
                 error.Unavailable, error.Denied => return error.CredentialStoreUnavailable,
                 else => return err,
             };
-            w.device_keys = w.native.?.store();
         }
     }
     fn checkDeviceKeys(w: *Worker) !void {
-        var random: [16]u8 = undefined;
-        const e = if (w.fixture) |f| f.entropy else auth.Entropy{ .ctx = w, .fill = entropy };
-        try e.fill(e.ctx, &random);
-        const ref = std.fmt.bytesToHex(random, .lower);
-        var secret = w.device_keys.?.get(wa, &ref) catch |err| switch (err) {
-            error.NotFound => return,
+        w.vault.?.checkKeyring() catch |err| switch (err) {
             error.Unavailable, error.Denied => return error.CredentialStoreUnavailable,
             else => return err,
         };
-        secret.deinit();
     }
     fn ensureClient(w: *Worker, id: []const u8) !void {
         try w.ensureTransport();
@@ -881,45 +872,45 @@ const Worker = struct {
         w.client = try auth.Client.init(wa, .{ .enabled = true, .client_id = copy, .allow_production = true, .persist_refresh = true }, .{ .ctx = w, .kind = w.transport.?.kind, .supports_post = w.transport.?.supports_post, .request = guardedRequest }, .{ .ctx = w, .vtable = &store_vtable }, if (w.fixture) |f| f.entropy else .{ .ctx = w, .fill = entropy });
         w.client_id = copy;
     }
-    fn tokens(w: *Worker) token_store.Store {
-        return .{ .allocator = wa, .io = w.io, .root = w.root, .keys = w.device_keys.? };
-    }
     const store_vtable = credentials.Store.VTable{ .put = put, .get = get, .delete = delete };
-    fn put(ctx: *anyopaque, ref: []const u8, secret: []const u8) credentials.Error!void {
-        const w: *Worker = @ptrCast(@alignCast(ctx));
-        if (w.client.?.pending_cleanup_ref) |pending| if (std.mem.eql(u8, &pending, ref)) {
-            // A generated candidate is not cleanup debt until we own the ciphertext
-            // and its journal record. A collision must never authorize deletion.
-            w.client.?.pending_cleanup_ref = null;
-            w.tokens().put(ref, secret, .{ .ctx = w, .run = stageCiphertext }, w.active_cancel) catch |err| return w.credentialError(err);
-            return;
-        };
-        w.tokens().rotate(ref, secret, w.active_cancel) catch |err| return w.credentialError(err);
-    }
-    fn stageCiphertext(ctx: *anyopaque, ref: credentials.Reference) token_store.Error!void {
-        const w: *Worker = @ptrCast(@alignCast(ctx));
-        w.stage(ref) catch |err| {
-            w.stage_failure = err;
+    fn checkCancel(w: *Worker) credentials.Error!void {
+        if (w.active_cancel) |c| if (c.load(.acquire)) {
+            w.stage_failure = error.Cancelled;
             return error.StorageFailure;
         };
-        w.client.?.pending_cleanup_ref = ref;
-    }
-    fn credentialError(w: *Worker, err: token_store.Error) credentials.Error {
-        return switch (err) {
-            error.Cancelled, error.ReferenceInUse => blk: {
-                w.stage_failure = err;
-                break :blk error.StorageFailure;
-            },
-            else => |store_error| store_error,
+        w.io.checkCancel() catch {
+            w.stage_failure = error.Cancelled;
+            return error.StorageFailure;
         };
+    }
+    fn put(ctx: *anyopaque, ref: []const u8, secret: []const u8) credentials.Error!void {
+        const w: *Worker = @ptrCast(@alignCast(ctx));
+        try w.checkCancel();
+        if (w.client.?.pending_cleanup_ref) |pending| if (std.mem.eql(u8, &pending, ref)) {
+            w.stage(pending) catch |err| {
+                w.stage_failure = err;
+                return error.StorageFailure;
+            };
+        };
+        try w.vault.?.put(ref, secret);
     }
     fn get(ctx: *anyopaque, a: A, ref: []const u8) credentials.Error!credentials.Secret {
         const w: *Worker = @ptrCast(@alignCast(ctx));
-        return w.tokens().get(a, ref, w.active_cancel) catch |err| return w.credentialError(err);
+        try w.checkCancel();
+        return w.vault.?.get(a, ref);
     }
     fn delete(ctx: *anyopaque, ref: []const u8) credentials.Error!void {
         const w: *Worker = @ptrCast(@alignCast(ctx));
-        w.tokens().delete(ref, w.active_cancel) catch |err| return w.credentialError(err);
+        try w.checkCancel();
+        return w.vault.?.delete(ref);
+    }
+    fn deleteSecret(w: *Worker, ref: []const u8) !void {
+        if (w.active_cancel) |c| if (c.load(.acquire)) return error.Cancelled;
+        try w.io.checkCancel();
+        w.vault.?.delete(ref) catch |err| switch (err) {
+            error.NotFound => {},
+            else => return err,
+        };
     }
     fn capture(w: *Worker, job: *Job) !void {
         const c = &w.client.?;
@@ -996,7 +987,7 @@ const Worker = struct {
                 if (job.reference) |ref| {
                     if (job.referenceUses(ref) == 1) {
                         try w.ensureBackend();
-                        try w.tokens().delete(&ref, w.active_cancel);
+                        try w.deleteSecret(&ref);
                     }
                     job.output.deleted = true;
                     try w.remove(ref);
@@ -1014,7 +1005,7 @@ const Worker = struct {
                 defer wa.free(refs);
                 for (refs) |ref| {
                     if (job.cancel.cancelled()) return error.Cancelled;
-                    if (job.referenceUses(ref) == 0) try w.tokens().delete(&ref, w.active_cancel);
+                    if (job.referenceUses(ref) == 0) try w.deleteSecret(&ref);
                     try w.remove(ref);
                     if (w.client) |*c| if (c.pending_cleanup_ref) |pending| if (std.mem.eql(u8, &pending, &ref)) {
                         c.pending_cleanup_ref = null;
@@ -1028,7 +1019,7 @@ const Worker = struct {
                 if (publication.committed) |ref| try w.remove(ref);
                 if (publication.retired) |ref| {
                     try w.ensureBackend();
-                    try w.tokens().delete(&ref, w.active_cancel);
+                    try w.deleteSecret(&ref);
                     try w.remove(ref);
                 }
                 job.output.phase = if (job.action == .ack_reset) .cancelled else .authenticated;

@@ -3,7 +3,6 @@ const accounts = @import("../application/accounts_manager.zig");
 const config = @import("../core/config.zig");
 const auth = @import("../core/auth.zig");
 const credentials = @import("../core/credentials.zig");
-const token_store = @import("../core/microsoft_token_store.zig");
 const t = std.testing;
 const a = t.allocator;
 const io = t.io;
@@ -81,23 +80,21 @@ pub const Fake = struct {
         self.requests = 0;
         self.expect_refresh_request = true;
     }
-    fn tokens(self: *Fake, root: []const u8) token_store.Store {
-        return .{ .allocator = a, .io = io, .root = root, .keys = self.fixture().store };
-    }
     fn preload(self: *Fake, root: []const u8) !void {
         // Seed persisted state independently of the worker's operation counters and failure hooks.
         var seed: Fake = .{};
-        try seed.tokens(root).put(&saved_ref, "fixture-refresh-secret", .{ .ctx = &seed, .run = stageSeed }, null);
+        var vault = credentials.Vault.initWithKeyStore(io, root, seed.fixture().store);
+        defer vault.deinit();
+        try vault.put(&saved_ref, "fixture-refresh-secret");
         self.secret = seed.secret;
         self.secret_len = seed.secret_len;
         self.ref = seed.ref;
     }
-    fn stageSeed(ctx: *anyopaque, ref: credentials.Reference) token_store.Error!void {
-        stage(ctx, ref) catch return error.StorageFailure;
-    }
     fn expectRefresh(self: *const Fake, root: []const u8, ref: []const u8, expected: []const u8) !void {
         var observer: Fake = .{ .ref = self.ref, .secret = self.secret, .secret_len = self.secret_len };
-        var token = try observer.tokens(root).get(a, ref, null);
+        var vault = credentials.Vault.initWithKeyStore(io, root, observer.fixture().store);
+        defer vault.deinit();
+        var token = try vault.get(a, ref);
         defer token.deinit();
         try t.expectEqualStrings(expected, token.bytes);
     }
@@ -245,7 +242,7 @@ fn expectNoPlaintext(tmp: *t.TmpDir) !void {
         if (entry.kind != .file) continue;
         const bytes = try dir.readFileAlloc(io, entry.name, a, .limited(1024 * 1024));
         defer a.free(bytes);
-        for ([_][]const u8{ "fixture-minecraft-secret", "fixture-refresh-secret", "fixture-msa-secret", "fixture-device-secret", "fixture-xbl-secret", "fixture-xsts-secret", "access_token", "refresh_token", "vela:microsoft-refresh-key:" }) |secret|
+        for ([_][]const u8{ "fixture-minecraft-secret", "fixture-refresh-secret", "fixture-msa-secret", "fixture-device-secret", "fixture-xbl-secret", "fixture-xsts-secret", "access_token", "refresh_token", "vela:master-key:" }) |secret|
             try t.expect(std.mem.indexOf(u8, bytes, secret) == null);
     }
 }
@@ -335,4 +332,3 @@ test "accounts offline CRUD persists, owns launch selection, and rejects UUID co
     try t.expectError(error.AccountNotFound, manager.removeOffline(&store, "missing"));
     try expectNoPlaintext(&tmp);
 }
-

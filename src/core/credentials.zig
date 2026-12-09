@@ -4,6 +4,24 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
+pub const Vault = @import("secret_vault.zig").Vault;
+
+var default_root_buf: [std.fs.max_path_bytes]u8 = undefined;
+var default_root_len: usize = 0;
+
+pub fn setDefaultRoot(root: []const u8) error{NameTooLong}!void {
+    if (root.len > default_root_buf.len) return error.NameTooLong;
+    @memcpy(default_root_buf[0..root.len], root);
+    default_root_len = root.len;
+}
+
+pub fn clearDefaultRoot() void {
+    default_root_len = 0;
+}
+
+pub fn defaultRoot() ?[]const u8 {
+    return if (default_root_len == 0) null else default_root_buf[0..default_root_len];
+}
 
 pub const Error = error{ Unavailable, Denied, NotFound, InvalidReference, InvalidSecret, TooLarge, StorageFailure, OutOfMemory };
 pub const Reference = [32]u8;
@@ -83,12 +101,6 @@ pub const Native = struct {
 
     pub fn init() Error!Native {
         return .{ .backend = try Backend.init() };
-    }
-
-    /// Device keys stay with the local user even on platforms supporting keychain migration.
-    pub fn initDeviceKeys() Error!Native {
-        if (builtin.os.tag == .macos) return .{ .backend = .{ .device_keys = true } };
-        return init();
     }
 
     pub fn deinit(self: *Native) void {
@@ -207,8 +219,6 @@ const Windows = struct {
 };
 
 const MacOS = struct {
-    device_keys: bool = false,
-
     const Ref = *const anyopaque;
     const KeyCallbacks = extern struct { version: isize, retain: ?Ref, release: ?Ref, copy_description: ?Ref, equal: ?Ref, hash: ?Ref };
     const ValueCallbacks = extern struct { version: isize, retain: ?Ref, release: ?Ref, copy_description: ?Ref, equal: ?Ref };
@@ -277,20 +287,19 @@ const MacOS = struct {
         @memcpy(values[5..][0..extra_values.len], extra_values);
         return dictionary(keys[0 .. 5 + extra_keys.len], values[0 .. 5 + extra_values.len]);
     }
-    fn put(self: *MacOS, reference: []const u8, bytes: []const u8) Error!void {
+    fn put(_: *MacOS, reference: []const u8, bytes: []const u8) Error!void {
         // No-copy CFData borrows only for these synchronous operations.
         const data = CFDataCreateWithBytesNoCopy(null, bytes.ptr, @intCast(bytes.len), kCFAllocatorNull) orelse return error.OutOfMemory;
         defer CFRelease(data);
         const keys = [_]Ref{ kSecValueData, kSecAttrAccessible };
         const values = [_]Ref{ data, kSecAttrAccessibleWhenUnlockedThisDeviceOnly };
-        const count: usize = if (self.device_keys) 2 else 1;
-        const attributes = try dictionary(keys[0..count], values[0..count]);
+        const attributes = try dictionary(&keys, &values);
         defer CFRelease(attributes);
         const match = try query(reference, &.{}, &.{});
         defer CFRelease(match);
         const updated = SecItemUpdate(match, attributes);
         if (updated != -25300) return status(updated);
-        const add = try query(reference, keys[0..count], values[0..count]);
+        const add = try query(reference, &keys, &values);
         defer CFRelease(add);
         const added = SecItemAdd(add, null);
         // A writer may have inserted the same reference since our update.
@@ -642,4 +651,8 @@ test "Linux async timeout drains callback before freeing native operation resour
             if (kind == .get) for (Fake.password) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
         }
     }
+}
+
+test {
+    _ = @import("secret_vault.zig");
 }
