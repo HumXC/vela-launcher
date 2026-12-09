@@ -13,6 +13,7 @@ const loader = @import("../core/loaders/install.zig");
 const loaders = @import("../core/loaders/root.zig");
 const http = @import("../core/http_transport.zig");
 const tasks = @import("../core/tasks.zig");
+const task_persistence = @import("../core/task_persistence.zig");
 const java_manager = @import("java_manager.zig");
 const downloads = @import("java_download_controller.zig");
 const java_backend = @import("../core/java_download.zig");
@@ -73,6 +74,7 @@ pub const Runner = struct {
 };
 pub const Options = struct {
     task_registry: ?*tasks.Registry = null,
+    task_store: ?*task_persistence.Store = null,
     runner: Runner = .{},
     http_options: http.Options = .{},
     /// One absolute budget for metadata preparation.
@@ -625,7 +627,38 @@ pub const Controller = struct {
         errdefer job.destroy();
         const task_title = try std.fmt.allocPrint(job.arena.allocator(), "创建实例 · {s}", .{row.name});
         const task = try core.registry().createPrimary(.game_install, task_title);
-        core.registry().setCapabilities(task, .{ .pausable = true, .cancelable = true, .persistent = true });
+        const can_persist = request.precommit == null;
+        core.registry().setCapabilities(task, .{ .pausable = can_persist, .cancelable = true, .persistent = can_persist });
+        if (can_persist) {
+            const owned_row = job.request.instance;
+            core.registry().setPersistenceKey(task, owned_row.id) catch {};
+            if (core.options.task_store) |store| {
+                store.upsert(.{
+                    .recipe_id = owned_row.id,
+                    .title = task_title,
+                    .instance = .{
+                        .id = owned_row.id,
+                        .name = owned_row.name,
+                        .minecraft_version = owned_row.minecraft_version,
+                        .loader = owned_row.loader,
+                        .loader_version = owned_row.loader_version,
+                        .java_path = owned_row.java_path,
+                        .java_policy = switch (request.java_policy) {
+                            .auto => .auto,
+                            .download => .download,
+                            .skip => .skip,
+                        },
+                        .java_download_major = switch (request.java_policy) {
+                            .download => |dl_major| dl_major,
+                            else => null,
+                        },
+                        .min_memory_mb = owned_row.min_memory_mb,
+                        .max_memory_mb = owned_row.max_memory_mb,
+                        .debug_launch = owned_row.debug_launch,
+                    },
+                }) catch {};
+            }
+        }
         job.task = task;
         job.task_id = task.id;
         errdefer {
@@ -747,11 +780,17 @@ pub const Controller = struct {
         if (!allow_mutations and !core.cancel_requested) return;
         if (core.phase == .cleaning) {
             const succeeded = job.actual_row != null and !core.cancel_requested and core.failure == null;
+            const target_id = (job.actual_row orelse job.request.instance).id;
+            const task_ptr = job.task;
             if (succeeded) {
-                if (job.task) |task| core.registry().setAction(task, .open_instance, (job.actual_row orelse job.request.instance).id) catch {};
+                if (task_ptr) |task| core.registry().setAction(task, .open_instance, target_id) catch {};
             }
             core.phase = if (succeeded) .complete else if (core.failure != null) .failed else .canceled;
             core.finish(if (succeeded) .succeeded else if (core.failure) |err| .{ .failed = err } else .canceled);
+            const paused = if (task_ptr) |task| task.state == .paused else false;
+            if (!paused) {
+                if (core.options.task_store) |store| store.remove(target_id);
+            }
             return;
         }
         if (core.discovery_owned) {

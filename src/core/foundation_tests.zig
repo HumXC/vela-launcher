@@ -8,4 +8,5 @@ test {
     std.testing.refAllDecls(@import("logs.zig"));
     std.testing.refAllDecls(@import("lifecycle.zig"));
     std.testing.refAllDecls(@import("favorites.zig"));
+    std.testing.refAllDecls(@import("task_persistence.zig"));
 }

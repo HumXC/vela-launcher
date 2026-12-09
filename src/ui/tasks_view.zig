@@ -29,6 +29,8 @@ fn animLerp(id: dvui.Id, name: []const u8, from: f32, to: f32) f32 {
 pub const DrawerAction = union(enum) {
     open_instance: []const u8,
     open_logs,
+    resume_task: struct { task_id: u64, persistence_key: []const u8 },
+    abandon_task: struct { task_id: u64, persistence_key: ?[]const u8 },
 };
 
 fn active(state: tasks.State) bool {
@@ -210,7 +212,7 @@ const DrawerCardItem = struct {
     failure_name: ?[]const u8,
 };
 
-const CardClick = enum { none, close, open_action };
+const CardClick = enum { none, close, pause, resume_task, open_action };
 
 fn drawSubtleIconButton(src: std.builtin.SourceLocation, tip: []const u8, tag: []const u8, icon: []const u8, side: f32, icon_size: f32) bool {
     var btn: dvui.ButtonWidget = undefined;
@@ -222,7 +224,7 @@ fn drawSubtleIconButton(src: std.builtin.SourceLocation, tip: []const u8, tag: [
         .min_size_content = dvui.Size.all(side),
         .max_size_content = .size(dvui.Size.all(side)),
         .padding = R.all(0),
-        .margin = .{ .x = 8 },
+        .margin = .{ .x = 4 },
         .border = R.all(0),
         .corners = .all(side / 2),
         .background = true,
@@ -264,6 +266,8 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
 
     const status_text = if (item.state == .failed)
         components.fmt("失败：{s}", .{item.failure_name orelse "未知错误"})
+    else if (item.state == .paused)
+        "已暂停 · 可随时继续"
     else if (is_active)
         if (item.progress.total) |total|
             components.fmt("{s} · {s} ({d}/{d})", .{ stateName(item.state), stageName(item.progress.stage), item.progress.completed, total })
@@ -287,7 +291,16 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
             .background = false,
         });
         if (item.capabilities.cancelable and (item.state == .queued or item.state == .running or item.state == .paused)) {
-            if (drawSubtleIconButton(@src(), "取消任务", components.fmt("task-drawer-cancel-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
+            const close_tip = if (item.state == .paused) "放弃任务" else "取消任务";
+            if (drawSubtleIconButton(@src(), close_tip, components.fmt("task-drawer-cancel-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
+        }
+        if (item.capabilities.pausable) {
+            if (item.state == .paused) {
+                if (drawSubtleIconButton(@src(), "继续任务", components.fmt("task-drawer-resume-{d}", .{item.id}), dvui.entypo.controller_play, 24, 13)) result = .resume_task;
+            } else if (item.state == .running or item.state == .queued) {
+                const pause_icon = if (@hasDecl(dvui.entypo, "controller_pause")) dvui.entypo.controller_pause else dvui.entypo.controller_stop;
+                if (drawSubtleIconButton(@src(), "暂停任务", components.fmt("task-drawer-pause-{d}", .{item.id}), pause_icon, 24, 13)) result = .pause;
+            }
         }
         dvui.labelNoFmt(@src(), item.title, .{ .ellipsize = true, .align_y = 0.5 }, .{
             .font = theme.bodyFont(),
@@ -333,10 +346,10 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
         });
         meta_row.deinit();
 
-        if (!item.capabilities.indeterminate) {
+        if (!item.capabilities.indeterminate and item.state != .paused) {
             dvui.progress(@src(), .{
                 .percent = fraction(item.progress),
-                .color = if (item.state == .paused) theme.colors.muted else theme.colors.accent,
+                .color = theme.colors.accent,
             }, .{
                 .expand = .horizontal,
                 .min_size_content = .height(6),
@@ -558,7 +571,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
         return null;
     }
 
-    const Action = union(enum) { cancel: u64, dismiss: u64, clear_finished };
+    const Action = union(enum) { cancel: u64, pause: u64, dismiss: u64, clear_finished };
     var pending_action: ?Action = null;
     var nav_action: ?DrawerAction = null;
 
@@ -676,7 +689,19 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                         .action_target = entry.action_target,
                         .failure_name = if (entry.failure) |f| @errorName(f) else null,
                     }, @truncate(entry.id))) {
-                        .close => pending_action = .{ .cancel = entry.id },
+                        .close => {
+                            if (entry.state == .paused) {
+                                nav_action = .{ .abandon_task = .{ .task_id = entry.id, .persistence_key = entry.persistence_key } };
+                            } else {
+                                pending_action = .{ .cancel = entry.id };
+                            }
+                        },
+                        .pause => pending_action = .{ .pause = entry.id },
+                        .resume_task => {
+                            if (entry.persistence_key) |key| {
+                                nav_action = .{ .resume_task = .{ .task_id = entry.id, .persistence_key = key } };
+                            }
+                        },
                         .open_action => {
                             if (entry.action_kind == .open_logs) {
                                 nav_action = .open_logs;
@@ -712,6 +737,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                         .failure_name = if (entry.failure) |f| @errorName(f) else null,
                     }, @truncate(entry.id))) {
                         .close => pending_action = .{ .dismiss = entry.id },
+                        .pause, .resume_task => {},
                         .open_action => {
                             switch (entry.action_kind) {
                                 .open_instance => if (entry.action_target) |target| {
@@ -735,6 +761,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
     if (pending_action) |act| {
         switch (act) {
             .cancel => |id| _ = registry.cancel(id),
+            .pause => |id| _ = registry.pause(id),
             .dismiss => |id| _ = registry.dismiss(id),
             .clear_finished => registry.pruneFinished(0),
         }

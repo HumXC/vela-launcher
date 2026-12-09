@@ -149,9 +149,11 @@ pub const Task = struct {
     capabilities: Capabilities = .{},
     action_kind: ActionKind = .none,
     action_target: ?[]u8 = null,
+    persistence_key: ?[]u8 = null,
     state: State = .queued,
     failure: ?anyerror = null,
     cancellation: std.atomic.Value(bool) = .init(false),
+    pause_requested: std.atomic.Value(bool) = .init(false),
 
     progress_lock: std.atomic.Mutex = .unlocked,
     reported: Details = .{},
@@ -252,6 +254,28 @@ pub const Registry = struct {
         }
     }
 
+    pub fn isBackground(self: *const Registry, id: u64) bool {
+        for (self.entries.items) |task| {
+            if (task.id == id) return task.mode == .background;
+        }
+        return false;
+    }
+
+    pub fn hasPausableActive(self: *const Registry) bool {
+        for (self.entries.items) |task| {
+            if (task.capabilities.pausable and (task.state == .queued or task.state == .running)) return true;
+        }
+        return false;
+    }
+
+    pub fn pauseAllPausable(self: *Registry) void {
+        for (self.entries.items) |task| {
+            if (task.capabilities.pausable and (task.state == .queued or task.state == .running)) {
+                _ = self.pause(task.id);
+            }
+        }
+    }
+
     pub fn setCapabilities(self: *Registry, task: *Task, capabilities: Capabilities) void {
         if (!self.contains(task)) return;
         task.capabilities = capabilities;
@@ -263,6 +287,56 @@ pub const Registry = struct {
         if (task.action_target) |previous| self.allocator.free(previous);
         task.action_kind = kind;
         task.action_target = owned;
+    }
+
+    pub fn setPersistenceKey(self: *Registry, task: *Task, key: ?[]const u8) !void {
+        if (!self.contains(task)) return error.UnknownTask;
+        const owned = if (key) |value| try self.allocator.dupe(u8, value) else null;
+        if (task.persistence_key) |previous| self.allocator.free(previous);
+        task.persistence_key = owned;
+    }
+
+    pub fn createPaused(self: *Registry, kind: Kind, title: []const u8, persistence_key: []const u8, capabilities: Capabilities) !*Task {
+        const task = try self.createPrimary(kind, title);
+        task.state = .paused;
+        task.mode = .background;
+        task.capabilities = capabilities;
+        try self.setPersistenceKey(task, persistence_key);
+        return task;
+    }
+
+    /// Requests a resumable pause on a running/queued pausable task.
+    pub fn pause(self: *Registry, id: u64) bool {
+        for (self.entries.items) |task| {
+            if (task.id != id) continue;
+            if (!task.capabilities.pausable) return false;
+            switch (task.state) {
+                .queued => {
+                    task.state = .paused;
+                    return true;
+                },
+                .running => {
+                    task.pause_requested.store(true, .release);
+                    task.state = .canceling;
+                    _ = task.cancellation.swap(true, .release);
+                    diagnostic_log.write(.info, .task, "pause_requested id={d} kind={s}", .{ task.id, @tagName(task.kind) });
+                    return true;
+                },
+                else => return false,
+            }
+        }
+        return false;
+    }
+
+    pub fn removePaused(self: *Registry, id: u64) bool {
+        for (self.entries.items, 0..) |task, index| {
+            if (task.id != id) continue;
+            if (task.state != .paused) return false;
+            _ = self.entries.orderedRemove(index);
+            self.destroy(task);
+            return true;
+        }
+        return false;
     }
 
     pub fn start(self: *Registry, task: *Task) !void {
@@ -294,9 +368,17 @@ pub const Registry = struct {
     pub fn finish(self: *Registry, task: *Task, outcome: Outcome) void {
         std.debug.assert(self.contains(task));
         if (terminal(task.state)) return;
+        const was_paused = task.pause_requested.swap(false, .acquire);
         switch (outcome) {
             .succeeded => task.state = .succeeded,
-            .canceled => task.state = .canceled,
+            .canceled => {
+                if (was_paused) {
+                    task.state = .paused;
+                    task.cancellation.store(false, .release);
+                } else {
+                    task.state = .canceled;
+                }
+            },
             .failed => |failure| {
                 task.state = .failed;
                 task.failure = failure;
@@ -331,7 +413,7 @@ pub const Registry = struct {
 
     pub fn hasActive(self: *const Registry) bool {
         for (self.entries.items) |task| {
-            if (!terminal(task.state)) return true;
+            if (!terminal(task.state) and task.state != .paused) return true;
         }
         return false;
     }
@@ -379,6 +461,7 @@ pub const Registry = struct {
     }
 
     fn destroy(self: *Registry, task: *Task) void {
+        if (task.persistence_key) |key| self.allocator.free(key);
         if (task.action_target) |target| self.allocator.free(target);
         self.allocator.free(task.title);
         self.allocator.destroy(task);

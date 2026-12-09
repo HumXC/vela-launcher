@@ -12,12 +12,12 @@ pub const Ownership = struct {
     instances_publication: bool = false,
 
     pub fn gates(self: Ownership, allow_mutations: bool) Gates {
-        const blocked = self.pinned or !allow_mutations;
+        const shutdown = !allow_mutations;
         return .{
-            .java = blocked or self.java_discovery or self.java_download,
-            .instances = blocked or self.instances_publication,
-            .content = blocked,
-            .worlds = blocked,
+            .java = shutdown or self.java_discovery or self.java_download,
+            .instances = shutdown or self.pinned or self.instances_publication,
+            .content = shutdown,
+            .worlds = shutdown,
         };
     }
 

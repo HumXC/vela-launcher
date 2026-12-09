@@ -7,11 +7,12 @@ const components = @import("components.zig");
 const R = dvui.Rect;
 
 /// Call only while Policy.shutdown == .prompt; the caller applies the choice.
-pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
+pub fn draw(summary: shutdown.Summary, can_pause: bool) ?lifecycle.CloseChoice {
     var open = true;
     var choice: ?lifecycle.CloseChoice = null;
     {
-        const modal = components.modalWithClose(@src(), "确认退出启动器", theme.style.dialogs.shutdown_height, &open);
+        const dialog_height = if (can_pause) theme.style.dialogs.shutdown_height + 52 else theme.style.dialogs.shutdown_height;
+        const modal = components.modalWithClose(@src(), "确认退出启动器", dialog_height, &open);
         defer modal.deinit();
         const previous_clip = dvui.clip(modal.data().rectScale().r);
         defer dvui.clipSet(previous_clip);
@@ -29,6 +30,10 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
             if (components.button(@src(), "不退出", .{ .tag = "shutdown-keep-open", .expand = true, .primary = true, .placement = .footer })) choice = .keep_open;
             if (dvui.firstFrame(modal.data().id)) {
                 if (dvui.tagGet("shutdown-keep-open")) |button| dvui.focusWidget(button.id, null, null);
+            }
+            if (can_pause) {
+                _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
+                if (components.button(@src(), "暂停任务并退出", .{ .tag = "shutdown-pause-and-quit", .expand = true, .placement = .footer })) choice = .pause_and_quit;
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
             if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .destructive = true, .placement = .footer })) choice = .cancel_and_quit;
@@ -83,7 +88,10 @@ pub fn draw(summary: shutdown.Summary) ?lifecycle.CloseChoice {
                         }
                     }
                 }
-                status.addText("退出将取消上述操作。", .{ .color_text = .{ .color = theme.colors.muted } });
+                status.addText(
+                    if (can_pause) "暂停退出将保留可恢复任务的进度，下次启动时可继续；取消退出将中止上述操作。" else "退出将取消上述操作。",
+                    .{ .color_text = .{ .color = theme.colors.muted } },
+                );
             }
         }
         for (dvui.events()) |*event| {

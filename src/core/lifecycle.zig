@@ -20,7 +20,7 @@ pub const EndReason = union(enum) {
         };
     }
 };
-pub const CloseChoice = enum { cancel_and_quit, keep_open };
+pub const CloseChoice = enum { cancel_and_quit, pause_and_quit, keep_open };
 pub const Shutdown = enum { none, prompt, canceling };
 pub const Actions = struct {
     hide: bool = false,
@@ -28,6 +28,7 @@ pub const Actions = struct {
     show_logs: bool = false,
     show_home: bool = false,
     prompt_background: bool = false,
+    pause_background: bool = false,
     cancel_background: bool = false,
     quit: bool = false,
 };
@@ -119,6 +120,10 @@ pub const Policy = struct {
             .cancel_and_quit => {
                 self.shutdown = .canceling;
                 return .{ .hide = true, .cancel_background = true };
+            },
+            .pause_and_quit => {
+                self.shutdown = .canceling;
+                return .{ .hide = true, .pause_background = true, .cancel_background = true };
             },
         }
     }
@@ -251,7 +256,7 @@ test "shutdown important operations prompt without restoring visible window" {
 }
 
 test "shutdown game autoexit uses the same classified confirmation" {
-    for ([_]CloseChoice{ .cancel_and_quit, .keep_open }) |choice| {
+    for ([_]CloseChoice{ .cancel_and_quit, .pause_and_quit, .keep_open }) |choice| {
         var policy: Policy = .{ .confirm_operations = true };
         _ = policy.launchStarted(.{ .after_game = .exit_launcher });
         try std.testing.expectEqual(Actions{ .prompt_background = true }, policy.gameEnded(.{ .exited = 0 }, 1));
@@ -259,6 +264,10 @@ test "shutdown game autoexit uses the same classified confirmation" {
         switch (choice) {
             .cancel_and_quit => {
                 try std.testing.expectEqual(Actions{ .hide = true, .cancel_background = true }, action);
+                try std.testing.expectEqual(Actions{ .quit = true }, policy.backgroundJoined());
+            },
+            .pause_and_quit => {
+                try std.testing.expectEqual(Actions{ .hide = true, .pause_background = true, .cancel_background = true }, action);
                 try std.testing.expectEqual(Actions{ .quit = true }, policy.backgroundJoined());
             },
             .keep_open => try std.testing.expectEqual(Actions{}, action),

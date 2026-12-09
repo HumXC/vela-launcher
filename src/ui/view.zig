@@ -13,6 +13,7 @@ const launch_instance = @import("../application/launch_instance.zig");
 const config = @import("../core/config.zig");
 const instances = @import("../core/instances.zig");
 const task_registry = @import("../core/tasks.zig");
+const task_persistence = @import("../core/task_persistence.zig");
 const settings_view = @import("settings_view.zig");
 const appearance_view = @import("appearance_view.zig");
 const cf_credentials_controller = @import("../application/curseforge_credentials_controller.zig");
@@ -177,6 +178,7 @@ test "instances back defers dirty instance exit until navigation acknowledges th
 pub const Services = struct {
     configuration: *config.Store,
     tasks: *task_registry.Registry,
+    task_store: ?*task_persistence.Store = null,
     settings: *settings_view.Ui,
     appearance: *appearance_view.Ui,
     cf_credentials: ?*cf_credentials_controller.Controller = null,
@@ -356,6 +358,49 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             model.panel = .instances;
         },
         .open_logs => model.panel = .logs,
+        .abandon_task => |req| {
+            if (req.persistence_key) |key| {
+                if (services.task_store) |store| store.remove(key);
+            }
+            _ = services.tasks.removePaused(req.task_id);
+        },
+        .resume_task => |req| {
+            if (services.allow_mutations) {
+                if (services.task_store) |store| {
+                    if (store.find(req.persistence_key)) |entry| {
+                        if (services.ordinary_creation) |controller| {
+                            if (creationServices(services, manager)) |bound| {
+                                const row: config.Instance = .{
+                                    .id = entry.instance.id,
+                                    .name = entry.instance.name,
+                                    .minecraft_version = entry.instance.minecraft_version,
+                                    .loader = entry.instance.loader,
+                                    .loader_version = entry.instance.loader_version,
+                                    .java_path = entry.instance.java_path,
+                                    .min_memory_mb = entry.instance.min_memory_mb,
+                                    .max_memory_mb = entry.instance.max_memory_mb,
+                                    .debug_launch = entry.instance.debug_launch,
+                                };
+                                const java_policy: instance_creation_controller.JavaPolicy = switch (entry.instance.java_policy) {
+                                    .auto => .auto,
+                                    .download => .{ .download = entry.instance.java_download_major orelse 21 },
+                                    .skip => .skip,
+                                };
+                                if (controller.startOrdinary(row, java_policy, bound)) |_| {
+                                    if (controller.creationSnapshot().task_id) |new_task_id| {
+                                        services.tasks.setMode(new_task_id, .background);
+                                    }
+                                    _ = services.tasks.removePaused(req.task_id);
+                                    dvui.refresh(null, @src(), null);
+                                } else |err| {
+                                    components.alert(@src(), "无法继续任务", @errorName(err));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
     };
     if (services.packs) |packs| @import("pack_view.zig").dialogs(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations);
     if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogsWithUpdater(model, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.content_updater);
@@ -369,7 +414,13 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.instances_ui) |ui| {
         if (services.instances) |manager_| {
             ui.creation_presented = if (services.ordinary_creation) |controller| controller.presentsCreation(manager_) else false;
-            if (!(if (services.packs) |packs| packs.installer.presentsCreation(manager_) else false)) instances_view.syncTaskSnapshot(ui, if (ui.creation_presented) services.ordinary_creation.?.creationSnapshot() else manager_.snapshot());
+            if (!(if (services.packs) |packs| packs.installer.presentsCreation(manager_) else false)) {
+                const task_snap = if (ui.creation_presented) services.ordinary_creation.?.creationSnapshot() else manager_.snapshot();
+                instances_view.syncTaskSnapshot(ui, task_snap);
+                if (task_snap.task_id) |tid| {
+                    if (services.tasks.isBackground(tid)) ui.task.visible = false;
+                }
+            }
         }
         instances_view.drawModal(ui, !gates.instances);
     }

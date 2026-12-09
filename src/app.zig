@@ -14,6 +14,7 @@ const game_launch = @import("application/game_launch.zig");
 const config = @import("core/config.zig");
 const instance_paths = @import("core/instances.zig");
 const task_registry = @import("core/tasks.zig");
+const task_persistence = @import("core/task_persistence.zig");
 const window_control = @import("ui/window_control.zig");
 const lifecycle = @import("core/lifecycle.zig");
 const shutdown_view = @import("ui/shutdown_view.zig");
@@ -114,6 +115,7 @@ const AppState = struct {
     cf_credentials: ?cf_credentials_controller.Controller = null,
     cf_credentials_failure: ?anyerror = null,
     tasks: task_registry.Registry = undefined,
+    task_store: task_persistence.Store = undefined,
     window: window_control.Control = .{},
     policy: lifecycle.Policy = .{},
     shutdown_summary: @import("core/shutdown.zig").Summary = .{},
@@ -156,6 +158,7 @@ const AppState = struct {
             .allow_mutations = self.policy.shutdown == .none,
             .configuration = &self.configuration,
             .tasks = &self.tasks,
+            .task_store = &self.task_store,
             .settings = &self.settings_ui,
             .appearance = &self.appearance_ui,
             .cf_credentials = if (self.cf_credentials) |*controller| controller else null,
@@ -226,6 +229,7 @@ const AppState = struct {
             std.log.warn("Cannot show shutdown confirmation: {s}", .{@errorName(err)});
         };
         if (actions.cancel_background) {
+            if (actions.pause_background) self.tasks.pauseAllPausable();
             java_view.discardPicker(&self.java_ui);
             self.picker.beginShutdown();
             self.runtime().beginShutdown();
@@ -265,6 +269,29 @@ const AppState = struct {
         }
         if (snapshot.phase == .running) return self.applyWindowActions(self.policy.gameRunning());
         return false;
+    }
+
+    fn restorePersistedTasks(self: *AppState) void {
+        const snapshot = self.configuration.snapshot();
+        var stale: std.ArrayList([]u8) = .empty;
+        defer {
+            for (stale.items) |key| self.task_store.allocator.free(key);
+            stale.deinit(self.task_store.allocator);
+        }
+        for (self.task_store.entries()) |entry| {
+            if (instance_paths.findById(snapshot, entry.instance.id) != null) {
+                if (self.task_store.allocator.dupe(u8, entry.recipe_id)) |copy| {
+                    stale.append(self.task_store.allocator, copy) catch self.task_store.allocator.free(copy);
+                } else |_| {}
+                continue;
+            }
+            _ = self.tasks.createPaused(.game_install, entry.title, entry.recipe_id, .{
+                .pausable = true,
+                .cancelable = true,
+                .persistent = true,
+            }) catch {};
+        }
+        for (stale.items) |recipe_id| self.task_store.remove(recipe_id);
     }
 
     fn fromContext(raw: ?*anyopaque) *AppState {
@@ -341,6 +368,9 @@ const AppState = struct {
         self.appearance_ui.picker = &self.picker;
         self.tasks = task_registry.Registry.init(main_init.gpa);
         errdefer self.tasks.deinit();
+        self.task_store = try task_persistence.Store.init(main_init.gpa, main_init.io, self.paths.root);
+        errdefer self.task_store.deinit();
+        self.restorePersistedTasks();
         if (cf_credentials_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .registry = &self.tasks })) |controller| {
             self.cf_credentials = controller;
         } else |err| {
@@ -434,7 +464,7 @@ const AppState = struct {
             .download_connections = self.configuration.snapshot().settings.download_connections,
         });
         errdefer self.content_updater.deinit();
-        self.ordinary_creation = try instance_creation_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .task_registry = &self.tasks });
+        self.ordinary_creation = try instance_creation_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .task_registry = &self.tasks, .task_store = &self.task_store });
         errdefer self.ordinary_creation.deinit(self.creationServices());
         self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.ordinary_creation, &self.download_budget);
         errdefer self.packs.deinit(self.creationServices());
@@ -481,6 +511,7 @@ const AppState = struct {
         self.java.deinit();
         self.library.deinit();
         self.download_budget.deinit();
+        self.task_store.deinit();
         self.tasks.deinit();
         @import("core/proxy_policy.zig").clearDefault((dvui.App.main_init orelse unreachable).io);
         diagnostic_log.write(.info, .launcher, "shutdown workers_joined=true", .{});
@@ -617,7 +648,7 @@ const AppState = struct {
             }
         }
         if (self.policy.shutdown == .prompt) {
-            if (shutdown_view.draw(self.shutdown_summary)) |choice| {
+            if (shutdown_view.draw(self.shutdown_summary, self.tasks.hasPausableActive())) |choice| {
                 if (try self.applyWindowActions(self.policy.chooseClose(choice, active))) {
                     try self.window.checkNativeDisplay();
                     return .close;
