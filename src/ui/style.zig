@@ -18,6 +18,7 @@ pub const Palette = struct {
     accent_border: dvui.Color,
     on_accent: dvui.Color,
     selected_text: dvui.Color,
+    success: dvui.Color,
     danger: dvui.Color,
     warning: dvui.Color,
     transparent: dvui.Color,
@@ -72,7 +73,7 @@ test "panel opacity keeps foregrounds solid and nested surfaces light" {
         const full_opacity = Palette.fromSettings(.{ .preset = preset });
         for ([_]u8{ 10, 60, 80, 100 }) |percent| {
             const actual = Palette.fromSettings(.{ .preset = preset, .panel_opacity = percent });
-            inline for (.{ "background", "foreground", "muted", "accent", "accent_border", "on_accent", "selected_text", "outline", "control_outline", "danger", "warning" }) |name| {
+            inline for (.{ "background", "foreground", "muted", "accent", "accent_border", "on_accent", "selected_text", "outline", "control_outline", "success", "danger", "warning" }) |name| {
                 try std.testing.expectEqual(@field(full_opacity, name), @field(actual, name));
             }
             inline for (.{ "surface", "inset", "sidebar", "selected_surface", "pressed_surface", "log_match" }) |name| {

@@ -267,6 +267,12 @@ pub const Controller = struct {
         }
         return false;
     }
+    pub fn isInstanceRunning(self: *const Controller, instance_id: ?[]const u8, instance_name: []const u8) bool {
+        for (self.sessions.items) |session| {
+            if (session.phase == .running and session.matchesInstance(instance_id, instance_name)) return true;
+        }
+        return false;
+    }
     pub fn snapshotForInstance(self: *const Controller, instance_id: ?[]const u8, instance_name: []const u8) Snapshot {
         var i = self.sessions.items.len;
         while (i > 0) {

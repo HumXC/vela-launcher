@@ -71,6 +71,7 @@ pub const ItemOptions = sidebar.ItemOptions;
 pub const InstanceItemOptions = sidebar.InstanceItemOptions;
 pub const loaderDisplayName = sidebar.loaderDisplayName;
 pub const sidebarItem = sidebar.sidebarItem;
+pub const setRunningLauncher = sidebar.setRunningLauncher;
 pub const sidebarInstanceItem = sidebar.sidebarInstanceItem;
 pub const sidebarAction = sidebar.sidebarAction;
 pub const sidebarPanel = sidebar.sidebarPanel;

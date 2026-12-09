@@ -288,6 +288,8 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     gates.java = gates.java or launcher.activeCount() > 0 or if (services.instances) |instance_manager| instance_manager.isBusy() else false;
     java_view.setDownloadController(java_ui, services.java_download);
     java_download_view.beginFrame(services.java_download_ui);
+    components.setRunningLauncher(launcher);
+    defer components.setRunningLauncher(null);
     if (gates.java) discardJavaIntents(java_ui, services.java_download_ui);
     var pending: ?state.Msg = null;
     var command: ?tools.Command = null;

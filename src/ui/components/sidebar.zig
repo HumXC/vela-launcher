@@ -2,6 +2,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
+const launch = @import("../../application/game_launch.zig");
 const theme = @import("../theme.zig");
 const style = @import("../style.zig");
 const controls = @import("controls.zig");
@@ -171,9 +172,16 @@ pub fn navigationFooter(src: std.builtin.SourceLocation, parent_label: []const u
     return if (clicked) (if (with_back) .back else .home) else .none;
 }
 
+var active_launcher: ?*const launch.Controller = null;
+
+pub fn setRunningLauncher(launcher: ?*const launch.Controller) void {
+    active_launcher = launcher;
+}
+
 pub const InstanceItemOptions = struct {
     selected: bool = false,
     enabled: bool = true,
+    running: ?bool = null,
     tag: ?[]const u8 = null,
     gap_after: f32 = theme.spacing.sidebar_action_gap,
 };
@@ -232,10 +240,42 @@ pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Ins
     buttonState(&control, options.enabled, false);
 
     const content_width = control.data().contentRect().w;
+    const running = options.running orelse if (active_launcher) |launcher| launcher.isInstanceRunning(instance.id, instance.name) else false;
+    var title_width = content_width;
+    if (running) {
+        const status_text = "运行中";
+        const status_color = if (!options.enabled) theme.colors.muted else theme.colors.success;
+        const dot_size: f32 = 6;
+        const dot_gap: f32 = 4;
+        const status_w = @min(content_width * 0.48, dot_size + dot_gap + badge_font.textSize(status_text).w);
+        const status_x = @max(0, content_width - status_w);
+        const dot = dvui.box(@src(), .{}, .{
+            .rect = .{ .x = status_x, .y = (title_height - dot_size) / 2, .w = dot_size, .h = dot_size },
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(dot_size / 2),
+            .background = true,
+            .color_fill = .{ .color = status_color },
+            .role = .none,
+        });
+        dot.deinit();
+        dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, .{
+            .font = badge_font,
+            .rect = .{ .x = status_x + dot_size + dot_gap, .y = 0, .w = @max(0, status_w - dot_size - dot_gap), .h = title_height },
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .color_text = .{ .color = status_color },
+            .role = .none,
+            .tab_index = 0,
+        });
+        title_width = @max(0, status_x - theme.spacing.row_gap);
+    }
     const title_color = if (!options.enabled) theme.colors.muted else if (options.selected) theme.colors.selected_text else theme.colors.foreground;
     dvui.labelNoFmt(@src(), instance.name, .{ .ellipsize = true, .align_x = 0, .align_y = 0.5 }, control.style().override(.{
         .font = title_font,
-        .rect = .{ .x = 0, .y = 0, .w = content_width, .h = title_height },
+        .rect = .{ .x = 0, .y = 0, .w = title_width, .h = title_height },
         .padding = R.all(0),
         .margin = R.all(0),
         .background = false,
@@ -288,10 +328,11 @@ pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Ins
     }));
 
     const arena = dvui.currentWindow().arena();
+    const running_suffix = if (running) " · 运行中" else "";
     const tooltip_text = if (loaderBadge(instance.loader)) |badge_label|
-        std.fmt.allocPrint(arena, "{s}\nMinecraft {s} · {s}", .{ instance.name, instance.minecraft_version, badge_label }) catch instance.name
+        std.fmt.allocPrint(arena, "{s}\nMinecraft {s} · {s}{s}", .{ instance.name, instance.minecraft_version, badge_label, running_suffix }) catch instance.name
     else
-        std.fmt.allocPrint(arena, "{s}\nMinecraft {s}", .{ instance.name, instance.minecraft_version }) catch instance.name;
+        std.fmt.allocPrint(arena, "{s}\nMinecraft {s}{s}", .{ instance.name, instance.minecraft_version, running_suffix }) catch instance.name;
     tooltip(src, control.data().id, control.data().borderRectScale().r, tooltip_text);
     return options.enabled and control.clicked();
 }
