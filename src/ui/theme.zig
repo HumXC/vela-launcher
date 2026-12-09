@@ -23,16 +23,21 @@ pub fn setPanelBackdrop(image: ?*background.Image, settings: appearance.Settings
 /// Queue before modal paint; execution captures every already composited lower layer.
 fn canCaptureBackdrop(region: dvui.RectScale) bool {
     if (backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100) return false;
-    if (region.r.w < 1 or region.r.h < 1) return false;
-    const radius: f32 = @floatFromInt(backdrop_settings.panel_blur);
-    const pad = @ceil(radius * region.s);
-    const win_r = dvui.windowRectScale().r;
-    if (region.r.x < win_r.x + pad or region.r.y < win_r.y + pad) return false;
-    if (region.r.x + region.r.w > win_r.x + win_r.w - pad or region.r.y + region.r.h > win_r.y + win_r.h - pad) return false;
-    return true;
+    const visible = region.r.intersect(dvui.windowRectScale().r);
+    return visible.w >= 1 and visible.h >= 1;
 }
 
+pub const BackdropCache = struct {
+    id: dvui.Id,
+    generation: u32,
+    capture_region: dvui.Rect.Physical,
+};
+
 pub fn modalBackdrop(region: dvui.RectScale, corners: dvui.CornerRect) void {
+    modalBackdropCached(region, corners, null);
+}
+
+pub fn modalBackdropCached(region: dvui.RectScale, corners: dvui.CornerRect, cache: ?BackdropCache) void {
     // The testing backend intentionally has no pixel capture capability.
     if (comptime dvui.Backend.support_read_pixels) {
         if (!canCaptureBackdrop(region)) return;
@@ -40,6 +45,11 @@ pub fn modalBackdrop(region: dvui.RectScale, corners: dvui.CornerRect) void {
             .region = region,
             .corners = corners,
             .radius = @floatFromInt(backdrop_settings.panel_blur),
+            .cache = if (cache) |c| .{
+                .id = c.id,
+                .generation = c.generation,
+                .capture_region = c.capture_region,
+            } else null,
         } }, false);
     }
 }
@@ -139,23 +149,30 @@ pub fn popupBackground(data: *dvui.WidgetData) void {
 }
 
 /// Paints a floating glass panel matching the main sidebar material, with custom
-/// corner radius and outline color. Uses live backdrop capture only when allowed
-/// and safely inside window bounds, falling back to the blurred wallpaper surface
-/// so edge-docked or sliding panels never trigger out-of-bounds readPixels errors.
+/// corner radius and outline color. DeferredBackdrop clamps readback to the
+/// render target, so edge-docked and sliding panels can sample live blur directly.
 pub fn floatingPanelBackground(data: *dvui.WidgetData, corners: dvui.CornerRect, border_color: dvui.Color, allow_live_blur: bool) void {
+    floatingPanelBackgroundInternal(data, corners, border_color, allow_live_blur, null);
+}
+
+pub fn floatingPanelBackgroundCached(data: *dvui.WidgetData, corners: dvui.CornerRect, border_color: dvui.Color, cache: BackdropCache) void {
+    floatingPanelBackgroundInternal(data, corners, border_color, true, cache);
+}
+
+fn floatingPanelBackgroundInternal(data: *dvui.WidgetData, corners: dvui.CornerRect, border_color: dvui.Color, allow_live_blur: bool, cache: ?BackdropCache) void {
     const region = data.borderRectScale();
+    const inner_region = dvui.RectScale{ .r = region.r.insetAll(region.s), .s = region.s };
+    const inner_corners = surface.insetCorners(corners, 1, 1);
     const color = dvui.ColorOrGradient{ .color = panelColor(colors.surface) };
-    if (allow_live_blur and popupBlurActive() and canCaptureBackdrop(region)) {
+    if (allow_live_blur and popupBlurActive() and canCaptureBackdrop(inner_region)) {
         const previous_clip = dvui.clipGet();
         dvui.clipSet(region.r.intersect(dvui.windowRectScale().r));
         defer dvui.clipSet(previous_clip);
-        modalBackdrop(region, corners);
-        surface.fill(region, corners, color);
+        modalBackdropCached(inner_region, inner_corners, cache);
+        surface.fill(inner_region, inner_corners, color);
         surface.outlineRect(region, corners, 1, .{ .color = border_color });
         return;
     }
-    const inner_region = dvui.RectScale{ .r = region.r.insetAll(region.s), .s = region.s };
-    const inner_corners = surface.insetCorners(corners, 1, 1);
     if (backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image and data.visible()) {
         if (surface.Material.start(inner_region, inner_corners)) |m| {
             var material = m;

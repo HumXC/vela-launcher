@@ -2,10 +2,26 @@
 //! Read the composed lower layers, never replay widgets or cache stale backgrounds.
 const std = @import("std");
 const dvui = @import("dvui.zig");
+
+pub const CacheOptions = struct {
+    id: dvui.Id,
+    generation: u32,
+    capture_region: dvui.Rect.Physical,
+};
+
 pub const Options = struct {
     region: dvui.RectScale,
     corners: dvui.CornerRect,
     radius: f32,
+    cache: ?CacheOptions = null,
+};
+
+const CachedEntry = struct {
+    id: dvui.Id = .zero,
+    generation: u32 = 0,
+    capture: dvui.Rect.Physical = .{},
+    radius: usize = 0,
+    texture: ?dvui.TextureTarget = null,
 };
 
 /// Owned by Window, never by a global pointer cache. Slots follow final z replay
@@ -15,6 +31,7 @@ pub const State = struct {
     pixels: std.ArrayList(u8) = .empty,
     scratch: std.ArrayList(u8) = .empty,
     textures: std.ArrayList(?dvui.TextureTarget) = .empty,
+    cached: std.ArrayList(CachedEntry) = .empty,
     used: usize = 0,
     read_pixels: usize = 0,
     blur_pixels: usize = 0,
@@ -30,12 +47,26 @@ pub const State = struct {
     pub fn deinit(self: *State, allocator: std.mem.Allocator, backend: dvui.Backend) void {
         for (self.textures.items) |texture| if (texture) |t| backend.textureDestroyTarget(t);
         self.textures.deinit(allocator);
+        for (self.cached.items) |entry| if (entry.texture) |t| backend.textureDestroyTarget(t);
+        self.cached.deinit(allocator);
         self.capture.deinit(allocator);
         self.pixels.deinit(allocator);
         self.scratch.deinit(allocator);
         self.* = .{};
     }
 };
+
+fn findOrAddCache(state: *State, allocator: std.mem.Allocator, id: dvui.Id) !*CachedEntry {
+    for (state.cached.items) |*entry| {
+        if (entry.id == id) return entry;
+    }
+    try state.cached.append(allocator, .{ .id = id });
+    return &state.cached.items[state.cached.items.len - 1];
+}
+
+fn rectEquals(a: dvui.Rect.Physical, b: dvui.Rect.Physical) bool {
+    return a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h;
+}
 
 pub fn draw(options: Options) !void {
     if (comptime !dvui.Backend.support_read_pixels) return;
@@ -53,21 +84,64 @@ pub fn draw(options: Options) !void {
         .{ .x = offset.x, .y = offset.y, .w = @floatFromInt(target.width), .h = @floatFromInt(target.height) }
     else
         dvui.windowRectPixels();
-    const x = @max(bounds.x, @floor(visible.x - pad));
-    const y = @max(bounds.y, @floor(visible.y - pad));
-    const right = @min(bounds.x + bounds.w, @ceil(visible.x + visible.w + pad));
-    const bottom = @min(bounds.y + bounds.h, @ceil(visible.y + visible.h + pad));
+    const sample_rect = if (options.cache) |c| c.capture_region else visible;
+    const x = @max(bounds.x, @floor(sample_rect.x - pad));
+    const y = @max(bounds.y, @floor(sample_rect.y - pad));
+    const right = @min(bounds.x + bounds.w, @ceil(sample_rect.x + sample_rect.w + pad));
+    const bottom = @min(bounds.y + bounds.h, @ceil(sample_rect.y + sample_rect.h + pad));
     if (right <= x or bottom <= y) return;
     const capture: dvui.Rect.Physical = .{ .x = x, .y = y, .w = right - x, .h = bottom - y };
+    const state = &win.deferred_backdrop;
+
+    const resolved = options.corners.finalize(null);
+    const fade: f32 = if (resolved.tl.radius() > 0 or resolved.tr.radius() > 0 or resolved.bl.radius() > 0 or resolved.br.radius() > 0) 1 else 0;
+
+    if (options.cache) |cache_opts| {
+        const entry = try findOrAddCache(state, win.gpa, cache_opts.id);
+        if (entry.texture) |cached_tex| {
+            if (entry.generation == cache_opts.generation and entry.radius == radius and rectEquals(entry.capture, capture)) {
+                const previous_snap = dvui.snapToPixelsSet(false);
+                defer _ = dvui.snapToPixelsSet(previous_snap);
+                try dvui.renderTexture(dvui.Texture.cast(cached_tex), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = entry.capture });
+                return;
+            }
+        }
+        try captureAndBlur(win, state, options.region.s, capture, radius, offset, &entry.texture);
+        entry.generation = cache_opts.generation;
+        entry.radius = radius;
+        entry.capture = capture;
+        const previous_snap = dvui.snapToPixelsSet(false);
+        defer _ = dvui.snapToPixelsSet(previous_snap);
+        try dvui.renderTexture(dvui.Texture.cast(entry.texture.?), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = capture });
+        return;
+    }
+
+    if (state.used == state.textures.items.len) try state.textures.append(win.gpa, null);
+    const slot = &state.textures.items[state.used];
+    state.used += 1;
+    try captureAndBlur(win, state, options.region.s, capture, radius, offset, slot);
+    const previous_snap = dvui.snapToPixelsSet(false);
+    defer _ = dvui.snapToPixelsSet(previous_snap);
+    try dvui.renderTexture(dvui.Texture.cast(slot.*.?), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = capture });
+}
+
+fn captureAndBlur(
+    win: *dvui.Window,
+    state: *State,
+    scale: f32,
+    capture: dvui.Rect.Physical,
+    radius: usize,
+    offset: dvui.Point.Physical,
+    slot: *?dvui.TextureTarget,
+) !void {
     const source_width: usize = @intFromFloat(capture.w);
     const source_height: usize = @intFromFloat(capture.h);
     // About two logical pixels per texel, with a hard bound independent of DPI
     // and window size. Readback remains native resolution (backend contract),
     // but the six filter passes and texture upload never exceed 512 * 512.
-    const factor = @max(@max(1, options.region.s * 2), @max(capture.w, capture.h) / 512);
+    const factor = @max(@max(1, scale * 2), @max(capture.w, capture.h) / 512);
     const width: usize = @max(1, @min(512, @as(usize, @intFromFloat(@ceil(capture.w / factor)))));
     const height: usize = @max(1, @min(512, @as(usize, @intFromFloat(@ceil(capture.h / factor)))));
-    const state = &win.deferred_backdrop;
     try state.capture.resize(win.gpa, source_width * source_height * 4);
     try state.pixels.resize(win.gpa, width * height * 4);
     try state.scratch.resize(win.gpa, width * height * 4);
@@ -85,9 +159,6 @@ pub fn draw(options: Options) !void {
         boxPass(pixels, scratch, width, height, rx, false);
         boxPass(scratch, pixels, width, height, ry, true);
     }
-    if (state.used == state.textures.items.len) try state.textures.append(win.gpa, null);
-    const slot = &state.textures.items[state.used];
-    state.used += 1;
     if (slot.*) |texture| {
         if (texture.width != width or texture.height != height) {
             texture.destroyLater();
@@ -101,11 +172,6 @@ pub fn draw(options: Options) !void {
         state.texture_creates += 1;
     }
     try win.backend.textureUpdate(dvui.Texture.cast(slot.*.?), pixels.ptr);
-    const resolved = options.corners.finalize(null);
-    const fade: f32 = if (resolved.tl.radius() > 0 or resolved.tr.radius() > 0 or resolved.bl.radius() > 0 or resolved.br.radius() > 0) 1 else 0;
-    const previous_snap = dvui.snapToPixelsSet(false);
-    defer _ = dvui.snapToPixelsSet(previous_snap);
-    try dvui.renderTexture(dvui.Texture.cast(slot.*.?), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = capture });
 }
 
 fn downsample(src: []const u8, dst: []u8, sw: usize, sh: usize, dw: usize, dh: usize) void {

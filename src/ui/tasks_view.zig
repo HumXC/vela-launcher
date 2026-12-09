@@ -18,6 +18,7 @@ const DrawerState = struct {
     slide_from: f32 = 0,
     slide_to: f32 = 0,
     right_inset: f32 = 0,
+    blur_gen: u32 = 0,
     drawer_rect: ?dvui.Rect.Physical = null,
     tab_rect: ?dvui.Rect.Physical = null,
 };
@@ -475,6 +476,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
 
     const current_t = animLerp(drawer_id, "task-drawer-slide", state.slide_from, state.slide_to);
     if (state.open != state.target_open) {
+        if (state.open and current_t <= 0.01) state.blur_gen +%= 1;
         state.target_open = state.open;
         state.slide_from = current_t;
         state.slide_to = if (state.open) 1.0 else 0.0;
@@ -485,111 +487,19 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
     const drawer_margin: f32 = theme.spacing.page_margin;
     const drawer_w: f32 = @min(@as(f32, 344), @max(240, screen.w - 48));
     const drawer_h: f32 = @max(180, screen.h - 2 * drawer_margin);
-    const drawer_x: f32 = screen.x + screen.w - (drawer_w + drawer_margin) * slide_t;
+    const drawer_x: f32 = @round(screen.x + screen.w - (drawer_w + drawer_margin) * slide_t);
     const drawer_y: f32 = screen.y + drawer_margin;
     state.right_inset = if (slide_t > 0.01) (drawer_w + drawer_margin) * slide_t else 0;
-
-    // 1. Edge-docked pull-tab handle
-    const tab_w: f32 = 24;
-    const tab_h: f32 = 54;
-    const tab_edge_inset: f32 = 4;
-    const tab_gap: f32 = 6 * slide_t;
-    const tab_x: f32 = @max(screen.x + 4, @min(screen.x + screen.w - tab_w - tab_edge_inset, drawer_x - tab_w - tab_gap));
-    const tab_y: f32 = screen.y + (screen.h - tab_h) / 2;
-
-    {
-        const tab_radius: f32 = tab_w / 2;
-        const tab_border = if (active_count > 0) theme.colors.accent else if (failed_count > 0) theme.colors.danger else theme.colors.outline;
-        var tab_float: dvui.FloatingWidget = undefined;
-        tab_float.init(@src(), .{}, .{
-            .rect = .{ .x = tab_x, .y = tab_y, .w = tab_w, .h = tab_h },
-            .tag = "task-drawer-handle",
-            .border = R.all(1),
-            .corners = .all(tab_radius),
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
-            .color_border = .{ .color = tab_border },
-        });
-        defer tab_float.deinit();
-        theme.floatingPanelBackground(tab_float.data(), dvui.CornerRect.all(tab_radius), tab_border, false);
-        state.tab_rect = tab_float.data().borderRectScale().r;
-
-        const tip = if (active_count > 0)
-            components.fmt("后台任务（{d} 项进行中）", .{active_count})
-        else if (failed_count > 0)
-            components.fmt("后台任务（{d} 项失败）", .{failed_count})
-        else
-            "后台任务";
-
-        var handle_btn: dvui.ButtonWidget = undefined;
-        handle_btn.init(@src(), .{ .draw_focus = false }, .{
-            .tag = "task-drawer-toggle",
-            .label = .{ .text = tip },
-            .expand = .both,
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .border = R.all(0),
-            .corners = .all(tab_radius - 1),
-            .background = true,
-            .color_fill = .{ .color = theme.style.colors.transparent },
-            .color_fill_hover = .{ .color = theme.colors.selected_surface },
-            .color_fill_press = .{ .color = theme.colors.pressed_surface },
-        });
-        handle_btn.processEvents();
-        theme.surface.buttonBackground(&handle_btn);
-
-        const icon_color = if (active_count > 0)
-            theme.colors.accent
-        else if (failed_count > 0)
-            theme.colors.danger
-        else
-            theme.colors.foreground;
-
-        if (state.open) {
-            components.fixedIcon(@src(), "收起后台任务抽屉", dvui.entypo.chevron_right, 15, .{
-                .gravity_x = 0.5,
-                .gravity_y = 0.5,
-                .color_text = .{ .color = icon_color },
-            });
-        } else if (active_count > 0) {
-            dvui.labelNoFmt(@src(), components.fmt("{d}", .{active_count}), .{ .align_x = 0.5, .align_y = 0.5 }, .{
-                .font = theme.bodyFont(),
-                .gravity_x = 0.5,
-                .gravity_y = 0.5,
-                .color_text = .{ .color = theme.colors.accent },
-                .background = false,
-                .padding = R.all(0),
-                .margin = R.all(0),
-            });
-        } else {
-            components.fixedIcon(@src(), "展开后台任务抽屉", dvui.entypo.chevron_left, 15, .{
-                .gravity_x = 0.5,
-                .gravity_y = 0.5,
-                .color_text = .{ .color = icon_color },
-            });
-        }
-
-        const btn_id = handle_btn.data().id;
-        const btn_rect = handle_btn.data().borderRectScale().r;
-        const toggled = handle_btn.clicked();
-        handle_btn.deinit();
-        components.tooltip(@src(), btn_id, btn_rect, tip);
-        if (toggled) state.open = !state.open;
-    }
-
-    // 2. Slide-out glass drawer panel
-    if (slide_t <= 0.01) {
-        state.drawer_rect = null;
-        return null;
-    }
 
     const Action = union(enum) { cancel: u64, pause: u64, dismiss: u64, clear_finished };
     var pending_action: ?Action = null;
     var nav_action: ?DrawerAction = null;
 
-    {
+    // 1. Slide-out glass drawer panel (drawn before the pull-tab so the handle
+    //    is never captured into the single-shot cached backdrop texture).
+    if (slide_t <= 0.01) {
+        state.drawer_rect = null;
+    } else {
         const drawer_radius = theme.sidebarRadius();
         var drawer_float: dvui.FloatingWidget = undefined;
         drawer_float.init(@src(), .{}, .{
@@ -604,7 +514,19 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
             .color_border = .{ .color = theme.colors.outline },
         });
         defer drawer_float.deinit();
-        theme.floatingPanelBackground(drawer_float.data(), dvui.CornerRect.all(drawer_radius), theme.colors.outline, slide_t >= 0.99);
+        const win_rs = dvui.windowRectScale();
+        const final_x: f32 = @round(screen.x + screen.w - (drawer_w + drawer_margin));
+        const capture_region = win_rs.rectToRectScale(.{
+            .x = final_x,
+            .y = drawer_y,
+            .w = @max(drawer_w, screen.x + screen.w - final_x),
+            .h = drawer_h,
+        }).r;
+        theme.floatingPanelBackgroundCached(drawer_float.data(), dvui.CornerRect.all(drawer_radius), theme.colors.outline, .{
+            .id = drawer_id,
+            .generation = state.blur_gen,
+            .capture_region = capture_region,
+        });
         state.drawer_rect = drawer_float.data().borderRectScale().r;
 
         // Header row
@@ -770,6 +692,96 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                 }
             }
         }
+    }
+
+    // 2. Edge-docked pull-tab handle
+    const tab_w: f32 = 24;
+    const tab_h: f32 = 54;
+    const tab_edge_inset: f32 = 4;
+    const tab_gap: f32 = 6 * slide_t;
+    const tab_x: f32 = @round(@max(screen.x + 4, @min(screen.x + screen.w - tab_w - tab_edge_inset, drawer_x - tab_w - tab_gap)));
+    const tab_y: f32 = screen.y + (screen.h - tab_h) / 2;
+
+    {
+        const tab_radius: f32 = tab_w / 2;
+        const tab_border = if (active_count > 0) theme.colors.accent else if (failed_count > 0) theme.colors.danger else theme.colors.outline;
+        var tab_float: dvui.FloatingWidget = undefined;
+        tab_float.init(@src(), .{}, .{
+            .rect = .{ .x = tab_x, .y = tab_y, .w = tab_w, .h = tab_h },
+            .tag = "task-drawer-handle",
+            .border = R.all(1),
+            .corners = .all(tab_radius),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = tab_border },
+        });
+        defer tab_float.deinit();
+        theme.floatingPanelBackground(tab_float.data(), dvui.CornerRect.all(tab_radius), tab_border, false);
+        state.tab_rect = tab_float.data().borderRectScale().r;
+
+        const tip = if (active_count > 0)
+            components.fmt("后台任务（{d} 项进行中）", .{active_count})
+        else if (failed_count > 0)
+            components.fmt("后台任务（{d} 项失败）", .{failed_count})
+        else
+            "后台任务";
+
+        var handle_btn: dvui.ButtonWidget = undefined;
+        handle_btn.init(@src(), .{ .draw_focus = false }, .{
+            .tag = "task-drawer-toggle",
+            .label = .{ .text = tip },
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(tab_radius - 1),
+            .background = true,
+            .color_fill = .{ .color = theme.style.colors.transparent },
+            .color_fill_hover = .{ .color = theme.colors.selected_surface },
+            .color_fill_press = .{ .color = theme.colors.pressed_surface },
+        });
+        handle_btn.processEvents();
+        theme.surface.buttonBackground(&handle_btn);
+
+        const icon_color = if (active_count > 0)
+            theme.colors.accent
+        else if (failed_count > 0)
+            theme.colors.danger
+        else
+            theme.colors.foreground;
+
+        if (state.open) {
+            components.fixedIcon(@src(), "收起后台任务抽屉", dvui.entypo.chevron_right, 15, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = icon_color },
+            });
+        } else if (active_count > 0) {
+            dvui.labelNoFmt(@src(), components.fmt("{d}", .{active_count}), .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                .font = theme.bodyFont(),
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = theme.colors.accent },
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+            });
+        } else {
+            components.fixedIcon(@src(), "展开后台任务抽屉", dvui.entypo.chevron_left, 15, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = icon_color },
+            });
+        }
+
+        const btn_id = handle_btn.data().id;
+        const btn_rect = handle_btn.data().borderRectScale().r;
+        const toggled = handle_btn.clicked();
+        handle_btn.deinit();
+        components.tooltip(@src(), btn_id, btn_rect, tip);
+        if (toggled) state.open = !state.open;
     }
 
     if (pending_action) |act| {
