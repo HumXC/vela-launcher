@@ -91,7 +91,7 @@ pub fn drawSidebar(ui: *Ui, doc: *const config.Document, manager: *worlds_manage
 fn drawHeader(ui: *Ui, doc: *const config.Document, snapshot: worlds_manager.Snapshot, enabled: bool) void {
     const header = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = if (dvui.windowRect().h < theme.style.layout.compact_height) theme.spacing.row_gap else theme.spacing.page_title_gap }, .background = false });
     defer header.deinit();
-    const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
+    const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = theme.sizing.control_height }, .padding = R.all(0), .margin = R.all(0), .background = false });
     {
         const heading = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .background = false });
         components.title(@src(), "存档");
@@ -104,13 +104,20 @@ fn drawHeader(ui: *Ui, doc: *const config.Document, snapshot: worlds_manager.Sna
         }
         heading.deinit();
     }
-    actions.deinit();
     if (snapshot.worker_active) {
-        const task = components.toolbar(@src());
+        const task = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .x = theme.spacing.row_gap }, .background = false });
         defer task.deinit();
-        components.text(@src(), if (snapshot.loading) "正在读取存档…" else "正在处理存档…", theme.colors.muted);
+        dvui.labelNoFmt(@src(), if (snapshot.loading) "正在读取存档…" else "正在处理存档…", .{ .align_y = 0.5 }, .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = .{ .w = theme.spacing.row_gap },
+            .background = false,
+        });
         if (components.iconButton(@src(), "取消当前任务", dvui.entypo.cross, .{ .standalone = true, .tag = "world-cancel", .enabled = enabled })) ui.cancel_queued = true;
     }
+    actions.deinit();
 }
 
 

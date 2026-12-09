@@ -691,12 +691,68 @@ fn accountInitial(account: ?config.Account) []const u8 {
     return name[0..@min(length, name.len)];
 }
 
+fn contentTransitionKey(model: *const state.Model, manager: *const java.Manager, java_ui: *const java_view.Ui, services: Services) u64 {
+    var h = std.hash.Wyhash.init(0);
+    h.update(&.{@backingInt(model.panel)});
+    switch (model.panel) {
+        .more => h.update(&.{@backingInt(model.category)}),
+        .instances => if (services.instances_ui) |ui| {
+            const mode = if (ui.mode == .delete_confirm) instances_view.Mode.options else ui.mode;
+            h.update(&.{@backingInt(mode)});
+            if (mode == .options) {
+                if (ui.draft.id) |id| h.update(id);
+            }
+        },
+        .java => {
+            const acquiring = java_ui.acquisition_open or manager.entries().len == 0;
+            h.update(&.{@intFromBool(acquiring)});
+            if (acquiring) {
+                h.update(&.{@backingInt(java_ui.acquisition_mode)});
+            } else if (java_ui.selected_path) |path| {
+                h.update(path);
+            }
+        },
+        .servers => {
+            h.update(&.{@intFromBool(services.servers_ui.editor_open)});
+            if (services.servers_ui.editor_open) {
+                h.update(&.{@intFromBool(services.servers_ui.adding)});
+                if (services.servers_ui.draft.id) |id| h.update(id);
+            } else if (services.configuration.snapshot().selected_server) |id| {
+                h.update(id);
+            }
+        },
+        .mods => if (services.mods_ui) |ui| {
+            h.update(&.{ @backingInt(ui.acquisition.route), @backingInt(ui.kind) });
+            if (model.mods_instance.len > 0) {
+                h.update(model.mods_instance.get());
+            } else if (services.configuration.snapshot().selected_instance) |id| {
+                h.update(id);
+            }
+        },
+        .favorites => if (services.favorites_ui) |ui| {
+            h.update(&.{@backingInt(ui.filter_mode)});
+            if (ui.filter_mode == .kind) h.update(&.{@backingInt(ui.filter_kind)});
+            if (ui.filter_mode == .group) h.update(std.mem.sliceTo(&ui.filter_group_id, 0));
+        },
+        .worlds => {
+            const doc = services.configuration.snapshot();
+            const snap = services.worlds.snapshot();
+            if (doc.selected_instance) |desired_id| {
+                const ready = if (snap.instance) |src| std.mem.eql(u8, src.id, desired_id) else false;
+                h.update(&.{@intFromBool(ready)});
+                if (ready) h.update(desired_id);
+            }
+        },
+        else => {},
+    }
+    return h.final();
+}
+
 fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, manager: *java.Manager, java_ui: *java_view.Ui, launcher: *launch.Controller, services: Services) !void {
     var gates = serviceGates(services);
     gates.java = gates.java or launchPinsJava(launcher.snapshot().phase);
     const parent_id = dvui.parentGet().data().id;
-    var key: u64 = @backingInt(model.panel);
-    key = key * 16 + @backingInt(model.category);
+    const key = contentTransitionKey(model, manager, java_ui, services);
 
     const previous = dvui.dataGet(null, parent_id, "content_panel", u64);
     if (previous == null or previous.? != key) {
