@@ -116,12 +116,22 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             defer source.deinit();
             const source_row = plain(@src(), .horizontal, .{});
             defer source_row.deinit();
-            var choice: usize = if (ui.provider == .modrinth) 0 else 1;
+            var choice: usize = switch (ui.source) {
+                .modrinth => 0,
+                .curseforge => 1,
+                .downloaded => 2,
+                .favorites => 3,
+            };
             const previous = choice;
-            _ = components.standaloneDropdown(@src(), "资源来源", &.{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else "CurseForge（未配置）" }, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
+            _ = components.standaloneDropdown(@src(), "资源来源", &.{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载", "已收藏" }, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
             if (components.button(@src(), if (ui.job == .search) "搜索中…" else "搜索", .{ .standalone = true, .enabled = ready, .primary = true, .placement = .footer, .min_width = 96, .tag = "resource-search" })) ui.queue(.search);
             if (choice != previous and ready) {
-                if (choice == 1 and !snapshot.curseforge_available) ui.failure = error.ProviderDisabled else ui.queue(.{ .provider = if (choice == 0) .modrinth else .curseforge });
+                if (choice == 1 and !snapshot.curseforge_available) ui.failure = error.ProviderDisabled else ui.queue(.{ .source = switch (choice) {
+                    0 => .modrinth,
+                    1 => .curseforge,
+                    2 => .downloaded,
+                    else => .favorites,
+                } });
             }
         }
     }
@@ -140,7 +150,11 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
     const scroll = rememberedScroll(@src(), &ui.catalog_scroll);
     defer scroll.deinit();
     errorHint(ui);
-    if (ui.catalog.len == 0 and ui.job == .idle and ui.failure == null) components.emptyState(@src(), if (ui.searched) "没有找到兼容的资源，请尝试其他关键词" else "输入关键词，查找适用于当前实例的资源");
+    if (ui.catalog.len == 0 and ui.job == .idle and ui.failure == null) components.emptyState(@src(), switch (ui.source) {
+        .downloaded => fmt("暂无已下载的{s}，在 Modrinth 或 CurseForge 安装后会自动出现在这里。", .{kindName(ui)}),
+        .favorites => fmt("暂无已收藏的{s}，在 Modrinth 或 CurseForge 点击星标收藏后会出现在这里。", .{kindName(ui)}),
+        .modrinth, .curseforge => if (ui.searched) "没有找到兼容的资源，请尝试其他关键词" else "输入关键词，查找适用于当前实例的资源",
+    });
     const fav_kind = favoriteKind(ui.kind);
     for (ui.catalog, 0..) |project, i| {
         var fav_toggled = false;
@@ -166,6 +180,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             _ = store.toggleItem(favoriteItemFromProject(ui.kind, project)) catch |err| {
                 ui.failure = err;
             };
+            if (ui.source == .favorites and ready) ui.queue(.search);
         };
     }
 }
@@ -261,7 +276,10 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
         ui.failure = error.OutOfMemory;
         return;
     };
-    for (detail.versions, names) |version, *name| name.* = version.name;
+    for (detail.versions, names, 0..) |version, *name, idx| {
+        const is_cached = idx < detail.version_cached.len and detail.version_cached[idx];
+        name.* = if (is_cached) fmt("{s}（已下载）", .{version.name}) else version.name;
+    }
     var choice = detail.selected;
     _ = components.dropdown(@src(), "安装版本", names, .{ .choice = &choice }, .{}, .{ .tag = "resource-version", .expand = .horizontal, .max_size_content = .width(0), .margin = .all(0) });
     if (choice != detail.selected and ready) ui.queue(.{ .version = choice });
@@ -429,8 +447,9 @@ fn backButtonAt(ui: *state.Ui, rect: ?dvui.Rect) void {
     if (components.button(@src(), "返回", .{ .standalone = true, .enabled = !ui.confirm_open and ui.task_state == .none and ui.job != .install and ui.job != .recover, .min_width = footer_button_width, .placement = if (rect != null) .footer else .inline_action, .rect = rect, .tag = "resource-download-back" })) ui.queue(.back);
 }
 fn pagination(ui: *state.Ui, ready: bool) void {
-    if (components.button(@src(), "上一页", .{ .standalone = true, .enabled = ready and ui.offset >= 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-previous" })) ui.queue(.{ .page = ui.offset - 40 });
-    if (components.button(@src(), "下一页", .{ .standalone = true, .enabled = ready and ui.catalog.len == 40 and ui.offset < std.math.maxInt(u32) - 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = 2 * footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-next" })) ui.queue(.{ .page = ui.offset + 40 });
+    const paginated = ui.source == .modrinth or ui.source == .curseforge;
+    if (components.button(@src(), "上一页", .{ .standalone = true, .enabled = ready and paginated and ui.offset >= 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-previous" })) ui.queue(.{ .page = ui.offset - 40 });
+    if (components.button(@src(), "下一页", .{ .standalone = true, .enabled = ready and paginated and ui.catalog.len == 40 and ui.offset < std.math.maxInt(u32) - 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = 2 * footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-next" })) ui.queue(.{ .page = ui.offset + 40 });
 }
 fn proposalBelongs(ui: *state.Ui, proposal: *const content.Proposal) bool {
     return ui.currentProposal(.{ .proposal = proposal });

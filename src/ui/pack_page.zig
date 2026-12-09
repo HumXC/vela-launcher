@@ -9,6 +9,7 @@ const config = @import("../core/config.zig");
 const paths_mod = @import("../core/instances.zig");
 const providers = @import("../core/content_providers.zig");
 const pack_cache = @import("../core/pack_cache_index.zig");
+const favorites_mod = @import("../core/favorites.zig");
 const content = @import("../core/content_install.zig");
 const manifest = @import("../core/content_manifest.zig");
 const creation = @import("../application/instance_creation_controller.zig");
@@ -32,6 +33,7 @@ pub const Page = struct {
     pending_offset: u32 = 0,
     download_connections: u16 = 8,
     download_budget: *@import("../core/downloader.zig").Budget,
+    favorites: ?*favorites_mod.Store = null,
     favorites_batch: ?*@import("../application/favorites_batch_installer.zig").Controller = null,
     pub fn init(a: A, io: std.Io, paths: *const paths_mod.Paths, coordinator: *creation.Controller, download_budget: *@import("../core/downloader.zig").Budget) !Page {
         var browser = try catalog.Controller.init(a, io, .{ .transport_options = .{ .allow_curseforge = true, .download_budget = download_budget, .cache_root = paths.cache } });
@@ -273,6 +275,44 @@ pub const Page = struct {
         self.ui.offset = 0;
         self.ui.catalog_scroll = .{};
     }
+    fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+        if (needle.len == 0) return true;
+        if (haystack.len < needle.len) return false;
+        for (0..haystack.len - needle.len + 1) |i| {
+            if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
+        }
+        return false;
+    }
+    fn loadFavoritesCatalog(self: *Page, query: [513]u8, minecraft: [65]u8, selected_loader: usize) !void {
+        self.browser.cancel();
+        self.lookup = .none;
+        const trimmed = std.mem.trim(u8, view.text(&query), " \t\r\n");
+        var projects: std.ArrayList(providers.Project) = .empty;
+        defer projects.deinit(self.allocator);
+        if (self.favorites) |store| {
+            for (store.snapshot().items) |item| {
+                if (item.kind != .modpack) continue;
+                if (trimmed.len > 0 and !containsIgnoreCase(item.name, trimmed) and !containsIgnoreCase(item.summary, trimmed) and !containsIgnoreCase(item.project_id, trimmed)) continue;
+                try projects.append(self.allocator, .{
+                    .provider = item.provider,
+                    .id = item.project_id,
+                    .name = item.name,
+                    .summary = item.summary,
+                    .official_page = item.official_page,
+                    .distribution_allowed = true,
+                    .icon_url = item.icon_url,
+                });
+            }
+        }
+        try self.ui.acceptCatalog(projects.items, projects.items.len);
+        if (self.ui.icon_cache) |*icons| icons.resetRequests();
+        self.ui.submitted_query = query;
+        self.ui.submitted_minecraft = minecraft;
+        self.ui.submitted_loader = selected_loader;
+        self.ui.submitted_provider = 3;
+        self.ui.offset = 0;
+        self.ui.catalog_scroll = .{};
+    }
     fn loadCachedVersions(self: *Page, project: providers.Project) !void {
         const root = self.browser.options.transport_options.cache_root orelse return;
         var loaded = try pack_cache.load(self.allocator, self.io, root);
@@ -297,6 +337,10 @@ pub const Page = struct {
         const provider = if (fresh) self.ui.provider_choice else self.ui.submitted_provider;
         if (provider == 2) {
             try self.loadCachedCatalog(query, minecraft, selected_loader);
+            return;
+        }
+        if (provider == 3) {
+            try self.loadFavoritesCatalog(query, minecraft, selected_loader);
             return;
         }
         const game = std.mem.trim(u8, view.text(&minecraft), " ");

@@ -6,6 +6,8 @@ const providers = @import("../core/content_providers.zig");
 const manifest = @import("../core/content_manifest.zig");
 const install = @import("../core/content_install.zig");
 const local = @import("../core/local_content.zig");
+const favorites_mod = @import("../core/favorites.zig");
+const resource_cache = @import("../core/resource_cache_index.zig");
 const content = @import("../application/content_manager.zig");
 const logicalPath = @import("../application/mods_logical_path.zig").logicalPath;
 const picker_module = @import("file_picker.zig");
@@ -35,6 +37,7 @@ fn owned(comptime T: type, a: A, value: T) anyerror!T {
     }
 }
 pub const Route = enum { local, catalog, detail };
+pub const Source = enum { modrinth, curseforge, downloaded, favorites };
 pub const Job = enum { idle, search, versions, prepare, resolve, install, recover };
 pub const TaskState = enum { none, running, succeeded, failed, canceled };
 pub const Choice = struct { dependency_index: usize, version_id: ?[]const u8, include: bool };
@@ -43,6 +46,7 @@ pub const Intent = union(enum) {
     retry,
     page: u32,
     provider: providers.Provider,
+    source: Source,
     project: providers.Project,
     back,
     version: usize,
@@ -63,6 +67,8 @@ pub const Detail = struct {
     results: std.heap.ArenaAllocator,
     project: providers.Project,
     versions: []const providers.Version = &.{},
+    version_cached: []const bool = &.{},
+    prefer_cached_version: bool = false,
     selected: usize = 0,
     parent_dependency_index: ?usize = null,
     version_changed: bool = false,
@@ -184,6 +190,8 @@ pub const Ui = struct {
     route: Route = .local,
     frames: std.ArrayList(*Detail) = .empty,
     provider: providers.Provider = .modrinth,
+    source: Source = .modrinth,
+    favorites: ?*favorites_mod.Store = null,
     query: [513]u8 = @splat(0),
     submitted_query: [513]u8 = @splat(0),
     offset: u32 = 0,
@@ -230,11 +238,13 @@ pub const Ui = struct {
         const allocator = self.allocator;
         const picker = self.picker;
         const icons = self.icons;
+        const favs = self.favorites;
         self.icons = null;
         self.deinit();
         self.* = init(allocator);
         self.picker = picker;
         self.icons = icons;
+        self.favorites = favs;
     }
     pub fn bind(self: *Ui, instance: config.Instance, kind: local.Kind) !void {
         if (self.instance) |current| if (kind == self.kind and std.mem.eql(u8, current.id, instance.id) and std.mem.eql(u8, current.name, instance.name) and std.mem.eql(u8, current.minecraft_version, instance.minecraft_version) and current.loader == instance.loader) return;
@@ -341,6 +351,12 @@ pub const Ui = struct {
         const completed = self.job;
         self.job = .idle;
         if (snapshot.failure) |err| {
+            // When viewing a downloaded resource offline, keep its locally loaded cached versions.
+            if (completed == .versions) if (self.frame()) |detail| if (detail.prefer_cached_version and detail.versions.len > 0) {
+                self.followup = .prepare;
+                if (allowed) try self.startFollowup(backend);
+                return;
+            };
             self.failure = err;
             if (completed == .install or completed == .recover) {
                 if (self.task_backgrounded and !snapshot.recovery_required) {
@@ -364,7 +380,14 @@ pub const Ui = struct {
             .versions => {
                 const detail = self.frame() orelse return error.NoVersion;
                 detail.versions = try owned([]const providers.Version, detail.arena.allocator(), snapshot.versions);
-                detail.selected = 0;
+                const cached = try detail.arena.allocator().alloc(bool, detail.versions.len);
+                var first_cached: ?usize = null;
+                for (detail.versions, cached, 0..) |version, *slot, i| {
+                    slot.* = resource_cache.isVersionCached(self.allocator, backend.io, backend.paths.cache, version);
+                    if (slot.* and first_cached == null) first_cached = i;
+                }
+                detail.version_cached = cached;
+                detail.selected = if (detail.prefer_cached_version and first_cached != null) first_cached.? else 0;
                 if (detail.versions.len > 0) self.followup = .prepare;
             },
             .prepare, .resolve => {
@@ -382,6 +405,11 @@ pub const Ui = struct {
                     self.task_backgrounded = false;
                     self.task_state = .failed;
                 } else if (snapshot.report != null and (snapshot.report.?.committed or snapshot.report.?.recovered)) {
+                    if (completed == .install and snapshot.report.?.committed) {
+                        if (self.frame()) |detail| if (detail.version()) |version| {
+                            resource_cache.record(self.allocator, backend.io, backend.paths.cache, self.kind, detail.project, version) catch {};
+                        };
+                    }
                     self.changed = true;
                     if (self.task_backgrounded) {
                         self.task_state = .none;
@@ -413,6 +441,90 @@ pub const Ui = struct {
             .prepare => try self.prepare(backend),
             .resolve => try self.resolve(backend),
         }
+    }
+    fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+        if (needle.len == 0) return true;
+        if (haystack.len < needle.len) return false;
+        for (0..haystack.len - needle.len + 1) |i| {
+            if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
+        }
+        return false;
+    }
+    fn favoriteKind(kind: local.Kind) favorites_mod.Kind {
+        return switch (kind) {
+            .mod => .mod,
+            .resourcepack => .resourcepack,
+            .shader => .shader,
+        };
+    }
+    fn loadCachedCatalog(self: *Ui, backend: *content.Manager) !void {
+        const query = std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n");
+        var loaded = try resource_cache.load(self.allocator, backend.io, backend.paths.cache);
+        defer loaded.deinit();
+        var projects: std.ArrayList(providers.Project) = .empty;
+        defer projects.deinit(self.allocator);
+        for (loaded.entries) |entry| {
+            if (!resource_cache.matchesFilter(entry, self.kind, query)) continue;
+            var duplicate = false;
+            for (projects.items) |existing| {
+                if (existing.provider == entry.provider and std.mem.eql(u8, existing.id, entry.project_id)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) try projects.append(self.allocator, resource_cache.toProject(entry));
+        }
+        _ = self.catalog_arena.reset(.free_all);
+        self.catalog = &.{};
+        self.catalog = try owned([]const providers.Project, self.catalog_arena.allocator(), projects.items);
+        if (self.icons) |*icons| icons.resetRequests();
+        self.searched = true;
+        self.offset = 0;
+    }
+    fn loadFavoritesCatalog(self: *Ui) !void {
+        const query = std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n");
+        const fav_kind = favoriteKind(self.kind);
+        var projects: std.ArrayList(providers.Project) = .empty;
+        defer projects.deinit(self.allocator);
+        if (self.favorites) |store| {
+            for (store.snapshot().items) |item| {
+                if (item.kind != fav_kind) continue;
+                if (query.len > 0 and !containsIgnoreCase(item.name, query) and !containsIgnoreCase(item.summary, query) and !containsIgnoreCase(item.project_id, query)) continue;
+                try projects.append(self.allocator, .{
+                    .provider = item.provider,
+                    .id = item.project_id,
+                    .name = item.name,
+                    .summary = item.summary,
+                    .official_page = item.official_page,
+                    .distribution_allowed = true,
+                    .icon_url = item.icon_url,
+                });
+            }
+        }
+        _ = self.catalog_arena.reset(.free_all);
+        self.catalog = &.{};
+        self.catalog = try owned([]const providers.Project, self.catalog_arena.allocator(), projects.items);
+        if (self.icons) |*icons| icons.resetRequests();
+        self.searched = true;
+        self.offset = 0;
+    }
+    fn loadCachedVersions(self: *Ui, backend: *content.Manager, detail: *Detail) !void {
+        var loaded = try resource_cache.load(self.allocator, backend.io, backend.paths.cache);
+        defer loaded.deinit();
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const aa = arena.allocator();
+        var versions: std.ArrayList(providers.Version) = .empty;
+        for (loaded.entries) |entry| {
+            if (entry.kind != self.kind or entry.provider != detail.project.provider or !std.mem.eql(u8, entry.project_id, detail.project.id)) continue;
+            try versions.append(aa, try resource_cache.toVersion(aa, entry));
+        }
+        if (versions.items.len == 0) return;
+        detail.versions = try owned([]const providers.Version, detail.arena.allocator(), versions.items);
+        const flags = try detail.arena.allocator().alloc(bool, detail.versions.len);
+        @memset(flags, true);
+        detail.version_cached = flags;
+        detail.selected = 0;
     }
     pub fn finish(self: *Ui, backend: *content.Manager, allowed: bool, active: bool) void {
         const intent = self.pending orelse return;
@@ -493,12 +605,38 @@ pub const Ui = struct {
                     self.offset = 0;
                     self.submitted_query = self.query;
                 } else self.offset = intent.page;
+                if (self.source == .downloaded) {
+                    try self.loadCachedCatalog(backend);
+                    return;
+                }
+                if (self.source == .favorites) {
+                    try self.loadFavoritesCatalog();
+                    return;
+                }
+                const target_provider: providers.Provider = if (self.source == .modrinth) .modrinth else .curseforge;
+                if (backend.snapshot().provider != target_provider) {
+                    try backend.selectProvider(target_provider);
+                    self.provider = target_provider;
+                }
                 try backend.search(std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n"), self.contentKind(), self.offset);
                 self.job = .search;
             },
             .provider => |provider| {
                 try backend.selectProvider(provider);
                 self.provider = provider;
+                self.source = if (provider == .modrinth) .modrinth else .curseforge;
+                self.catalog = &.{};
+                self.searched = false;
+                self.offset = 0;
+                self.pending = .search;
+            },
+            .source => |next_source| {
+                if (next_source == .modrinth or next_source == .curseforge) {
+                    const provider: providers.Provider = if (next_source == .modrinth) .modrinth else .curseforge;
+                    try backend.selectProvider(provider);
+                    self.provider = provider;
+                }
+                self.source = next_source;
                 self.catalog = &.{};
                 self.searched = false;
                 self.offset = 0;
@@ -511,6 +649,10 @@ pub const Ui = struct {
                 if (retrying_task) self.confirm_open = true;
                 const detail = self.frame() orelse return error.NoVersion;
                 if (detail.versions.len == 0) {
+                    if (backend.snapshot().provider != detail.project.provider) {
+                        try backend.selectProvider(detail.project.provider);
+                        self.provider = detail.project.provider;
+                    }
                     try backend.loadVersions(detail.project, self.contentKind());
                     self.job = .versions;
                 } else try self.prepare(backend);
@@ -521,7 +663,27 @@ pub const Ui = struct {
                 errdefer detail.destroy(self.allocator);
                 try self.frames.append(self.allocator, detail);
                 errdefer _ = self.frames.pop();
-                try backend.loadVersions(detail.project, self.contentKind());
+                detail.prefer_cached_version = self.source == .downloaded;
+                if (detail.prefer_cached_version) try self.loadCachedVersions(backend, detail);
+                if (backend.snapshot().provider != detail.project.provider) {
+                    backend.selectProvider(detail.project.provider) catch |err| {
+                        if (detail.versions.len > 0) {
+                            self.route = .detail;
+                            self.followup = .prepare;
+                            return;
+                        }
+                        return err;
+                    };
+                    self.provider = detail.project.provider;
+                }
+                backend.loadVersions(detail.project, self.contentKind()) catch |err| {
+                    if (detail.versions.len > 0) {
+                        self.route = .detail;
+                        self.followup = .prepare;
+                        return;
+                    }
+                    return err;
+                };
                 self.route = .detail;
                 self.job = .versions;
             },

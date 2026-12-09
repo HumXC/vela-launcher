@@ -476,6 +476,7 @@ const AppState = struct {
         self.mods_ui.acquisition.picker = &self.picker;
         self.favorites_store = try favorites.Store.init(main_init.gpa, main_init.io, self.paths.root);
         errdefer self.favorites_store.deinit();
+        self.mods_ui.acquisition.favorites = &self.favorites_store;
         self.favorites_ui = favorites_view.Ui.init(main_init.gpa, main_init.io);
         errdefer self.favorites_ui.deinit();
         const favorites_mutation = self.leases.mutation(4);
@@ -499,6 +500,7 @@ const AppState = struct {
         self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.ordinary_creation, &self.download_budget);
         errdefer self.packs.deinit(self.creationServices());
         self.packs.ui.picker_service = &self.picker;
+        self.packs.favorites = &self.favorites_store;
         self.packs.favorites_batch = &self.favorites_batch;
         try self.window.init(win);
         errdefer self.window.deinit();

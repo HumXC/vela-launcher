@@ -85,6 +85,9 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
     }
     try ui.acquisition.bind(instance, ui.kind);
     ui.acquisition.provider = backend.snapshot().provider;
+    if (ui.acquisition.source == .modrinth or ui.acquisition.source == .curseforge) {
+        ui.acquisition.source = if (ui.acquisition.provider == .modrinth) .modrinth else .curseforge;
+    }
     var snapshot = try controller.viewSnapshot(backend, allow_mutations);
     snapshot.title = switch (ui.kind) {
         .mod => instance.name,
@@ -142,6 +145,7 @@ pub fn drawWithFavorites(model: *const model_module.Model, pending: *?model_modu
 }
 pub fn drawWithServices(model: *const model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool, favs: ?*@import("../core/favorites.zig").Store, updater: ?*content_updater.Controller) !void {
     ui.list = doc.settings.resource_list_view;
+    if (favs != null) ui.acquisition.favorites = favs;
     const current_instance = selected(model, doc) orelse {
         ui.acquisition.cancelPageLoads(backend);
         if (!ui.acquisition.locked()) ui.acquisition.reset();

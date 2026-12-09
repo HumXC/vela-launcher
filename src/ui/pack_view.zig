@@ -267,7 +267,7 @@ fn searchControls(ui: *Ui, state: Presentation, ready: bool) void {
         }
         const source = plain(@src(), .horizontal, .{ .expand = if (narrow) .horizontal else .none, .min_size_content = .width(if (narrow) 0 else 324), .max_size_content = .width(if (narrow) 0 else 324), .margin = .{ .y = if (narrow) 8 else 0 } });
         defer source.deinit();
-        if (components.standaloneDropdown(@src(), "整合包来源", &.{ "Modrinth", if (state.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载" }, .{ .choice = &ui.provider_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .w = 8 }, .tag = "pack-source" }) and ready and ui.provider_choice == 2) ui.queue(.search);
+        if (components.standaloneDropdown(@src(), "整合包来源", &.{ "Modrinth", if (state.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载", "已收藏" }, .{ .choice = &ui.provider_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .w = 8 }, .tag = "pack-source" }) and ready and (ui.provider_choice == 2 or ui.provider_choice == 3)) ui.queue(.search);
         if (components.button(@src(), if (state.busy) "搜索中…" else "搜索", .{ .enabled = ready, .primary = true, .min_width = 96, .placement = .footer, .tag = "pack-search" })) ui.queue(.search);
     }
     const filters = plain(@src(), .horizontal, .{ .margin = .{ .h = 16 } });
@@ -284,7 +284,7 @@ fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
         components.hint(@src(), "正在搜索整合包…");
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
     }
-    if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.submitted_provider == 2) "暂无已下载的整合包，在 Modrinth 或 CurseForge 下载后会自动出现在这里。" else if (ui.searched) "没有找到整合包，试试其他关键词或筛选条件。" else "搜索整合包，或从本地文件导入。");
+    if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.submitted_provider == 2) "暂无已下载的整合包，在 Modrinth 或 CurseForge 下载后会自动出现在这里。" else if (ui.submitted_provider == 3) "暂无已收藏的整合包，在 Modrinth 或 CurseForge 点击星标收藏后会出现在这里。" else if (ui.searched) "没有找到整合包，试试其他关键词或筛选条件。" else "搜索整合包，或从本地文件导入。");
     const narrow = dvui.parentGet().data().contentRect().w < 540;
     for (ui.catalog, 0..) |project, i| {
         var fav_toggled = false;
@@ -318,6 +318,7 @@ fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
             }) catch |err| {
                 ui.failure = err;
             };
+            if (ui.submitted_provider == 3 and ready) ui.queue(.search);
         };
     }
 }
