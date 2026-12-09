@@ -253,38 +253,73 @@ pub fn draw(
     const selection = computeSelection(state, req, registered, auto_local, rec);
 
     if (enabled) {
-        var picker: dvui.DropdownWidget = undefined;
-        picker.init(@src(), .{ .selected_index = selection.index, .label = selection.label }, control_options.override(.{
+        const ChoiceAction = union(enum) {
+            auto,
+            local: []const u8,
+            download: u8,
+            skip,
+        };
+        const arena = dvui.currentWindow().arena();
+        const max_entries = registered.len + java_download.majors.len + 2;
+        var labels_slice: []const []const u8 = &.{};
+        var actions_slice: []const ChoiceAction = &.{};
+        if (arena.alloc([]const u8, max_entries)) |labels_buf| {
+            if (arena.alloc(ChoiceAction, max_entries)) |actions_buf| {
+                var count: usize = 0;
+                if (auto_local) |local| {
+                    labels_buf[count] = fmt("自动选择（Java {d} · 已安装）", .{local.major});
+                    actions_buf[count] = .auto;
+                    count += 1;
+                    for (registered) |runtime| {
+                        if (!isCompatibleLocal(runtime, req)) continue;
+                        labels_buf[count] = localLabel(runtime);
+                        actions_buf[count] = .{ .local = runtime.path };
+                        count += 1;
+                    }
+                    for (java_download.majors) |major| {
+                        if (major < req) continue;
+                        labels_buf[count] = downloadLabel(major, rec);
+                        actions_buf[count] = .{ .download = major };
+                        count += 1;
+                    }
+                } else {
+                    for (java_download.majors) |major| {
+                        if (major < req) continue;
+                        labels_buf[count] = downloadLabel(major, rec);
+                        actions_buf[count] = .{ .download = major };
+                        count += 1;
+                    }
+                    for (registered) |runtime| {
+                        if (!isCompatibleLocal(runtime, req)) continue;
+                        labels_buf[count] = localLabel(runtime);
+                        actions_buf[count] = .{ .local = runtime.path };
+                        count += 1;
+                    }
+                    labels_buf[count] = "不安装";
+                    actions_buf[count] = .skip;
+                    count += 1;
+                }
+                labels_slice = labels_buf[0..count];
+                actions_slice = actions_buf[0..count];
+            } else |_| {}
+        } else |_| {}
+        var selected: ?usize = selection.index;
+        if (components.dropdown(@src(), "Java 运行时", labels_slice, .{ .choice_nullable = &selected }, .{ .placeholder = selection.label }, control_options.override(.{
             .tag = fmt("{s}-java-picker", .{tag_prefix}),
             .label = .{ .text = "Java 运行时" },
             .expand = .horizontal,
-            .min_size_content = .{ .h = theme.sizing.control_height },
             .max_size_content = .width(0),
             .margin = R.all(0),
-        }));
-        defer picker.deinit();
-        if (picker.dropped()) {
-            theme.popupBackdrop(dvui.parentGet().data());
-            if (auto_local) |local| {
-                if (picker.addChoiceLabel(fmt("自动选择（Java {d} · 已安装）", .{local.major}))) state.selectAuto();
-                for (registered) |runtime| {
-                    if (!isCompatibleLocal(runtime, req)) continue;
-                    if (picker.addChoiceLabel(localLabel(runtime))) state.selectLocal(runtime.path);
+        }))) {
+            if (selected) |idx| {
+                if (idx < actions_slice.len) {
+                    switch (actions_slice[idx]) {
+                        .auto => state.selectAuto(),
+                        .local => |path| state.selectLocal(path),
+                        .download => |major| state.selectDownload(major),
+                        .skip => state.selectSkip(),
+                    }
                 }
-                for (java_download.majors) |major| {
-                    if (major < req) continue;
-                    if (picker.addChoiceLabel(downloadLabel(major, rec))) state.selectDownload(major);
-                }
-            } else {
-                for (java_download.majors) |major| {
-                    if (major < req) continue;
-                    if (picker.addChoiceLabel(downloadLabel(major, rec))) state.selectDownload(major);
-                }
-                for (registered) |runtime| {
-                    if (!isCompatibleLocal(runtime, req)) continue;
-                    if (picker.addChoiceLabel(localLabel(runtime))) state.selectLocal(runtime.path);
-                }
-                if (picker.addChoiceLabel("不安装")) state.selectSkip();
             }
         }
     } else {

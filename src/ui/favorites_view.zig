@@ -44,6 +44,7 @@ pub const Ui = struct {
     context_project_id: [129]u8 = @splat(0),
     context_menu_rect: dvui.Rect.Physical = .{},
     context_opened_frame: bool = false,
+    context_scroll: dvui.ScrollInfo = .{},
 
     pub fn init(a: std.mem.Allocator, io: std.Io) Ui {
         return .{
@@ -82,6 +83,7 @@ pub const Ui = struct {
         self.context_kind = item.kind;
         copyZ(&self.context_project_id, item.project_id);
         self.context_opened_frame = true;
+        self.context_scroll.viewport.y = 0;
     }
 
     pub fn closeContextMenu(self: *Ui) void {
@@ -180,7 +182,7 @@ fn countKind(doc: *const favorites.Document, kind: favorites.Kind) usize {
 
 fn countUngrouped(doc: *const favorites.Document) usize {
     var total: usize = 0;
-    for (doc.items) |item| if (item.kind.supportsGrouping() and item.group_id == null) {
+    for (doc.items) |item| if (item.kind.supportsGrouping() and item.isUngrouped()) {
         total += 1;
     };
     return total;
@@ -189,9 +191,9 @@ fn countUngrouped(doc: *const favorites.Document) usize {
 fn countGroup(doc: *const favorites.Document, group_id: []const u8) usize {
     var total: usize = 0;
     for (doc.items) |item| {
-        if (item.group_id) |gid| if (std.mem.eql(u8, gid, group_id)) {
+        if (item.hasGroup(group_id)) {
             total += 1;
-        };
+        }
     }
     return total;
 }
@@ -218,14 +220,18 @@ fn matchesFilter(ui: *const Ui, item: favorites.Item) bool {
     return switch (ui.filter_mode) {
         .all => true,
         .kind => item.kind == ui.filter_kind,
-        .ungrouped => item.kind.supportsGrouping() and item.group_id == null,
-        .group => if (item.group_id) |gid| std.mem.eql(u8, gid, ui.selectedGroupId()) else false,
+        .ungrouped => item.kind.supportsGrouping() and item.isUngrouped(),
+        .group => item.hasGroup(ui.selectedGroupId()),
     };
 }
 
 pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
     const doc = store.snapshot();
+    const ungrouped_count = countUngrouped(doc);
     if (ui.filter_mode == .group and store.findGroup(ui.selectedGroupId()) == null) {
+        ui.filter_mode = .all;
+    }
+    if (ui.filter_mode == .ungrouped and ungrouped_count == 0) {
         ui.filter_mode = .all;
     }
 
@@ -276,13 +282,15 @@ pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
         ui.openCreateGroup();
     }
 
-    if (components.sidebarItem(@src(), "fav-ungrouped", fmt("未分组 ({d})", .{countUngrouped(doc)}), .{
-        .icon = dvui.entypo.folder,
-        .selected = ui.filter_mode == .ungrouped,
-        .enabled = enabled,
-    })) {
-        ui.filter_mode = .ungrouped;
-        ui.scroll = .{};
+    if (ungrouped_count > 0) {
+        if (components.sidebarItem(@src(), "fav-ungrouped", fmt("未分组 ({d})", .{ungrouped_count}), .{
+            .icon = dvui.entypo.folder,
+            .selected = ui.filter_mode == .ungrouped,
+            .enabled = enabled,
+        })) {
+            ui.filter_mode = .ungrouped;
+            ui.scroll = .{};
+        }
     }
 
     for (doc.groups) |group| {
@@ -301,7 +309,11 @@ pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
 
 pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     const doc = store.snapshot();
+    const ungrouped_count = countUngrouped(doc);
     if (ui.filter_mode == .group and store.findGroup(ui.selectedGroupId()) == null) {
+        ui.filter_mode = .all;
+    }
+    if (ui.filter_mode == .ungrouped and ungrouped_count == 0) {
         ui.filter_mode = .all;
     }
 
@@ -381,16 +393,7 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     const query = sliceZ(&ui.search);
     const narrow = scroll.data().contentRect().w < 560;
 
-    // Build group dropdown labels once per frame in the DVUI frame arena.
-    const arena = dvui.currentWindow().arena();
-    const group_labels = arena.alloc([]const u8, doc.groups.len + 1) catch return;
-    group_labels[0] = "未分组";
-    for (doc.groups, 0..) |group, idx| {
-        group_labels[idx + 1] = group.name;
-    }
-
     var shown: usize = 0;
-    var regroup_target: ?struct { provider: favorites.Provider, kind: favorites.Kind, project_id: []const u8, group_id: ?[]const u8 } = null;
 
     for (doc.items, 0..) |item, i| {
         if (!matchesFilter(ui, item) or !matchesSearch(item, query)) continue;
@@ -422,41 +425,6 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             const row = plain(@src(), .horizontal, .{});
             defer row.deinit();
 
-            if (!narrow and item.kind.supportsGrouping()) {
-                const controls = plain(@src(), .horizontal, .{
-                    .expand = .none,
-                    .gravity_x = 1,
-                    .gravity_y = 0.5,
-                    .margin = .{ .x = 16 },
-                });
-                defer controls.deinit();
-
-                var choice: usize = 0;
-                if (item.group_id) |gid| {
-                    for (doc.groups, 0..) |group, g_idx| {
-                        if (std.mem.eql(u8, group.id, gid)) {
-                            choice = g_idx + 1;
-                            break;
-                        }
-                    }
-                }
-                const prev = choice;
-                _ = components.dropdown(@src(), "所属分组", group_labels, .{ .choice = &choice }, .{}, .{
-                    .expand = .none,
-                    .min_size_content = .{ .w = 148, .h = theme.sizing.control_height },
-                    .max_size_content = .{ .w = 168, .h = theme.sizing.control_height },
-                    .margin = R.all(0),
-                });
-                if (choice != prev and enabled) {
-                    regroup_target = .{
-                        .provider = item.provider,
-                        .kind = item.kind,
-                        .project_id = item.project_id,
-                        .group_id = if (choice == 0) null else doc.groups[choice - 1].id,
-                    };
-                }
-            }
-
             {
                 const icon_box = dvui.box(@src(), .{}, .{
                     .min_size_content = dvui.Size.all(icon_side),
@@ -486,7 +454,20 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 .margin = .{ .h = 4 },
             });
 
-            const meta_line = fmt("{s} · {s}", .{ item.kind.label(), providerName(item.provider) });
+            var meta_line = fmt("{s} · {s}", .{ item.kind.label(), providerName(item.provider) });
+            if (item.group_ids.len > 0) {
+                var group_names_joined: []const u8 = "";
+                for (doc.groups) |group| {
+                    if (!item.hasGroup(group.id)) continue;
+                    group_names_joined = if (group_names_joined.len == 0)
+                        group.name
+                    else
+                        fmt("{s}, {s}", .{ group_names_joined, group.name });
+                }
+                if (group_names_joined.len > 0) {
+                    meta_line = fmt("{s} · {s}", .{ meta_line, group_names_joined });
+                }
+            }
             components.textBlock(@src(), meta_line, .{
                 .font = caption_font,
                 .color_text = .{ .color = theme.colors.accent },
@@ -498,34 +479,6 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                     .font = caption_font,
                     .color_text = .{ .color = theme.colors.muted },
                 });
-            }
-        }
-
-        if (narrow and item.kind.supportsGrouping()) {
-            _ = dvui.spacer(@src(), .{ .min_size_content = .height(10) });
-            const controls = plain(@src(), .horizontal, .{});
-            defer controls.deinit();
-            var choice: usize = 0;
-            if (item.group_id) |gid| {
-                for (doc.groups, 0..) |group, g_idx| {
-                    if (std.mem.eql(u8, group.id, gid)) {
-                        choice = g_idx + 1;
-                        break;
-                    }
-                }
-            }
-            const prev = choice;
-            _ = components.dropdown(@src(), "所属分组", group_labels, .{ .choice = &choice }, .{}, .{
-                .expand = .horizontal,
-                .margin = R.all(0),
-            });
-            if (choice != prev and enabled) {
-                regroup_target = .{
-                    .provider = item.provider,
-                    .kind = item.kind,
-                    .project_id = item.project_id,
-                    .group_id = if (choice == 0) null else doc.groups[choice - 1].id,
-                };
             }
         }
 
@@ -551,12 +504,53 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         }
     }
 
-    if (regroup_target) |target| {
-        ui.failure = null;
-        store.setItemGroup(target.provider, target.kind, target.project_id, target.group_id) catch |err| {
-            ui.failure = err;
-        };
+}
+
+fn drawContextGroupItem(
+    label: []const u8,
+    id_extra: usize,
+    selected: bool,
+    item_h: f32,
+) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(@src(), .{}, .{
+        .id_extra = id_extra,
+        .role = .menu_item,
+        .label = .{ .text = label },
+        .expand = .horizontal,
+        .min_size_content = .{ .h = item_h },
+        .max_size_content = .height(item_h),
+        .padding = .{ .x = 12, .y = 0, .w = 12, .h = 0 },
+        .margin = R.all(0),
+        .border = R.all(0),
+        .corners = .all(theme.controlRadius()),
+        .color_fill = .{ .color = if (selected) theme.colors.selected_surface else theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.style.colors.pressed_surface },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    dvui.labelNoFmt(@src(), label, .{ .ellipsize = true, .align_y = 0.5 }, .{
+        .font = theme.bodyFont(),
+        .color_text = .{ .color = if (selected) theme.colors.selected_text else theme.colors.foreground },
+        .padding = R.all(0),
+        .margin = .{ .w = if (selected) @as(f32, 22) else 0 },
+        .gravity_y = 0.5,
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .background = false,
+        .role = .none,
+    });
+    if (selected) {
+        components.fixedIcon(@src(), "已选分组", dvui.entypo.check, 14, .{
+            .color_text = .{ .color = theme.colors.accent },
+            .gravity_x = 1,
+            .gravity_y = 0.5,
+            .margin = R.all(0),
+        });
     }
+    const clicked = btn.clicked();
+    btn.deinit();
+    return clicked;
 }
 
 fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
@@ -581,14 +575,42 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     }
     ui.context_opened_frame = false;
 
+    const doc = store.snapshot();
+    const project_id = sliceZ(&ui.context_project_id);
+    const current_item: ?favorites.Item = blk: {
+        for (doc.items) |item| {
+            if (item.provider == ui.context_provider and item.kind == ui.context_kind and std.mem.eql(u8, item.project_id, project_id)) {
+                break :blk item;
+            }
+        }
+        break :blk null;
+    };
+    const is_ungrouped = if (current_item) |item| item.isUngrouped() else true;
+
+    const supports_grouping = ui.context_kind.supportsGrouping();
     const screen = dvui.windowRect();
     const margin: f32 = 8;
-    const item_h: f32 = 40;
+    const item_h: f32 = 36;
+    const header_h: f32 = 24;
+    const divider_h: f32 = 9;
     const pad: f32 = 6;
-    const menu_w: f32 = 152;
-    const menu_h: f32 = item_h + pad * 2 + 2;
+    const chrome_h: f32 = pad * 2 + 2;
+    const menu_w: f32 = if (supports_grouping) 208 else 156;
+
+    const group_rows_h: f32 = if (supports_grouping) @as(f32, @floatFromInt(doc.groups.len + 1)) * item_h else 0;
+    const max_groups_h: f32 = @max(item_h * 2, @min(@as(f32, 220), screen.h - margin * 2 - chrome_h - header_h - divider_h - item_h));
+    const visible_groups_h: f32 = if (supports_grouping) @min(group_rows_h, max_groups_h) else 0;
+    const groups_need_scroll = supports_grouping and group_rows_h > visible_groups_h + 0.5;
+    const content_h: f32 = (if (supports_grouping) header_h + visible_groups_h + divider_h else 0) + item_h;
+    const menu_h: f32 = content_h + chrome_h;
+
     const x = std.math.clamp(ui.context_pos.x, screen.x + margin, @max(screen.x + margin, screen.x + screen.w - margin - menu_w));
-    const y = std.math.clamp(ui.context_pos.y, screen.y + margin, @max(screen.y + margin, screen.y + screen.h - margin - menu_h));
+    const y = if (ui.context_pos.y + menu_h <= screen.y + screen.h - margin)
+        ui.context_pos.y
+    else if (ui.context_pos.y - menu_h >= screen.y + margin)
+        ui.context_pos.y - menu_h
+    else
+        std.math.clamp(ui.context_pos.y, screen.y + margin, @max(screen.y + margin, screen.y + screen.h - margin - menu_h));
     const menu_rect: R = .{ .x = x, .y = y, .w = menu_w, .h = menu_h };
 
     var floating: dvui.FloatingWidget = undefined;
@@ -606,17 +628,102 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         .color_border = .{ .color = theme.colors.control_outline },
     });
     defer floating.deinit();
-    floating.data().options.background = true;
-    if (theme.popupBlurActive()) {
-        theme.popupBackdrop(floating.data());
-    } else {
-        floating.data().borderAndBackground(.{});
-    }
+    theme.popupBackground(floating.data());
     ui.context_menu_rect = floating.data().borderRectScale().r;
 
     const content_w = floating.data().contentRect().w;
+    const menu_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+        .expand = .both,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer menu_col.deinit();
 
-    // Item 0: 取消收藏
+    if (supports_grouping) {
+        const header_box = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .min_size_content = .{ .h = header_h },
+            .max_size_content = .height(header_h),
+            .padding = .{ .x = 12, .y = 0, .w = 12, .h = 0 },
+            .margin = R.all(0),
+            .background = false,
+        });
+        dvui.labelNoFmt(@src(), "分配到分组", .{ .align_y = 0.5 }, .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .role = .none,
+        });
+        header_box.deinit();
+
+        var clear_groups = false;
+        var toggle_group_id: ?[]const u8 = null;
+        if (groups_need_scroll) {
+            const scroll = components.scrollArea(@src(), .{ .horizontal = .none, .scroll_info = &ui.context_scroll }, .{
+                .min_size_content = .{ .w = content_w, .h = visible_groups_h },
+                .max_size_content = .size(.{ .w = content_w, .h = visible_groups_h }),
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+            });
+            defer scroll.deinit();
+            if (drawContextGroupItem("未分组", 1000, is_ungrouped, item_h)) {
+                clear_groups = true;
+            }
+            for (doc.groups, 0..) |group, g_idx| {
+                const is_sel = if (current_item) |item| item.hasGroup(group.id) else false;
+                if (drawContextGroupItem(group.name, 1001 + g_idx, is_sel, item_h)) {
+                    toggle_group_id = group.id;
+                }
+            }
+        } else {
+            if (drawContextGroupItem("未分组", 1000, is_ungrouped, item_h)) {
+                clear_groups = true;
+            }
+            for (doc.groups, 0..) |group, g_idx| {
+                const is_sel = if (current_item) |item| item.hasGroup(group.id) else false;
+                if (drawContextGroupItem(group.name, 1001 + g_idx, is_sel, item_h)) {
+                    toggle_group_id = group.id;
+                }
+            }
+        }
+
+        if (clear_groups) {
+            ui.failure = null;
+            store.clearItemGroups(ui.context_provider, ui.context_kind, project_id) catch |err| {
+                ui.failure = err;
+            };
+            ui.closeContextMenu();
+            return;
+        }
+        if (toggle_group_id) |target_gid| {
+            ui.failure = null;
+            _ = store.toggleItemGroup(ui.context_provider, ui.context_kind, project_id, target_gid) catch |err| {
+                ui.failure = err;
+            };
+            ui.closeContextMenu();
+            return;
+        }
+
+        const divider = dvui.box(@src(), .{}, .{
+            .expand = .horizontal,
+            .min_size_content = .{ .h = 1 },
+            .max_size_content = .height(1),
+            .padding = R.all(0),
+            .margin = .{ .x = 8, .y = 4, .w = 8, .h = 4 },
+            .background = true,
+            .color_fill = .{ .color = theme.colors.outline },
+            .role = .none,
+        });
+        divider.deinit();
+    }
+
+    // Remove favorite
     {
         var item_btn: dvui.ButtonWidget = undefined;
         item_btn.init(@src(), .{}, .{
@@ -624,7 +731,9 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             .tag = "favorites-ctx-remove",
             .role = .menu_item,
             .label = .{ .text = "取消收藏" },
-            .rect = .{ .x = 0, .y = 0, .w = content_w, .h = item_h },
+            .expand = .horizontal,
+            .min_size_content = .{ .h = item_h },
+            .max_size_content = .height(item_h),
             .padding = R.all(0),
             .margin = R.all(0),
             .border = R.all(0),
@@ -659,7 +768,7 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         item_btn.deinit();
         if (clicked) {
             ui.failure = null;
-            _ = store.removeItem(ui.context_provider, ui.context_kind, sliceZ(&ui.context_project_id)) catch |err| {
+            _ = store.removeItem(ui.context_provider, ui.context_kind, project_id) catch |err| {
                 ui.failure = err;
             };
             ui.closeContextMenu();
@@ -675,7 +784,7 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     switch (ui.modal_mode) {
         .none => {},
         .create_group => {
-            const win = components.modalWithClose(@src(), "新建分组", 240, &open);
+            const win = components.modalWithClose(@src(), "新建分组", 280, &open);
             defer win.deinit();
             if (!open) {
                 ui.closeModal();
@@ -720,7 +829,7 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             }
         },
         .rename_group => {
-            const win = components.modalWithClose(@src(), "重命名分组", 240, &open);
+            const win = components.modalWithClose(@src(), "重命名分组", 280, &open);
             defer win.deinit();
             if (!open) {
                 ui.closeModal();

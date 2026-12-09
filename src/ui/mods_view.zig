@@ -10,6 +10,7 @@ const local_time = @import("local_time.zig");
 const resource_download = @import("resource_download_state.zig");
 const resource_menu = @import("resource_type_menu.zig");
 const error_text = @import("error_text.zig");
+const content_updates_modal = @import("content_updates_modal.zig");
 const A = std.mem.Allocator;
 const R = dvui.Rect;
 
@@ -94,6 +95,10 @@ pub const Ui = struct {
     list: bool = false,
     info_path: ?[]const u8 = null,
     info_open: bool = false,
+    updates: content_updates_modal.State,
+    updates_available_count: usize = 0,
+    updates_checking: bool = false,
+    updates_check_requested: bool = false,
     locate_path: ?[]const u8 = null,
     locate_settle: u8 = 0,
     failure: ?anyerror = null,
@@ -101,10 +106,11 @@ pub const Ui = struct {
     alerted_snapshot_failure: ?anyerror = null,
 
     pub fn init(a: A) !Ui {
-        return .{ .allocator = a, .acquisition = resource_download.Ui.init(a) };
+        return .{ .allocator = a, .acquisition = resource_download.Ui.init(a), .updates = content_updates_modal.State.init(a) };
     }
     pub fn deinit(self: *Ui) void {
         self.clearIntent();
+        self.updates.deinit();
         self.acquisition.deinit();
         self.derived.deinit(self.allocator);
         if (self.selected_path) |path| self.allocator.free(path);
@@ -360,11 +366,12 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
     const available = actions.data().contentRect().w;
     const left = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .{ .h = if (narrow) gap else 0, .w = if (narrow) 0 else gap }, .background = false });
     const selected = findPath(snapshot.rows, ui.selected_path);
-    const allowed = snapshot.can_mutate and !snapshot.busy and !snapshot.recovery_required and ui.pending == null and !ui.info_open;
+    const modal_open = ui.info_open or ui.updates.open;
+    const allowed = snapshot.can_mutate and !snapshot.busy and !snapshot.recovery_required and ui.pending == null and !modal_open;
     const managed = if (selected) |row| row.entry.kind == .mod else false;
     const label = if (selected) |row| if (row.entry.enabled) "禁用" else "启用" else "禁用";
     const hint: ?[:0]const u8 = if (selected == null) "先选择一项内容" else if (!managed) "仅模组支持启用或禁用" else if (snapshot.recovery_required) "需要先恢复内容状态" else if (!snapshot.can_mutate) "当前实例状态不允许修改" else null;
-    const width = if (narrow) @max(0, (available - gap) / 2) else theme.footerButtonWidth(available);
+    const width = if (narrow) @max(0, (available - 2 * gap) / 3) else @min(theme.footerButtonWidth(available), 132);
     if (components.button(@src(), label, .{ .enabled = allowed and managed, .primary = allowed and managed, .placement = .footer, .standalone = true, .min_width = width, .tooltip = hint, .tag = "mods-toggle" })) {
         const row = selected.?;
         ui.queue(.{ .toggle = .{ .path = row.entry.path, .enabled = !row.entry.enabled } }) catch |err| {
@@ -372,15 +379,33 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
         };
     }
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(gap) });
-    if (components.button(@src(), "刷新", .{ .enabled = !snapshot.busy and ui.pending == null and !ui.info_open, .placement = .footer, .standalone = true, .min_width = width, .tag = "mods-refresh" })) ui.queue(.refresh) catch |err| {
+    if (components.button(@src(), "刷新", .{ .enabled = !snapshot.busy and ui.pending == null and !modal_open, .placement = .footer, .standalone = true, .min_width = width, .tag = "mods-refresh" })) ui.queue(.refresh) catch |err| {
         ui.failure = err;
     };
+    _ = dvui.spacer(@src(), .{ .min_size_content = .width(gap) });
+    const update_label: []const u8 = if (ui.updates_checking)
+        "检测中…"
+    else if (ui.updates_available_count > 0)
+        frameFmt("可更新 ({d})", .{ui.updates_available_count})
+    else
+        "检查更新";
+    if (components.button(@src(), update_label, .{
+        .enabled = !snapshot.busy and ui.pending == null and !modal_open,
+        .primary = ui.updates_available_count > 0 and !ui.updates_checking,
+        .placement = .footer,
+        .standalone = true,
+        .min_width = width,
+        .tag = "mods-check-updates",
+    })) {
+        ui.updates.open = true;
+        ui.updates_check_requested = true;
+    }
     left.deinit();
     if (components.button(@src(), switch (ui.kind) {
         .mod => "获取模组",
         .resourcepack => "获取资源包",
         .shader => "获取光影",
-    }, .{ .enabled = snapshot.can_mutate and !snapshot.busy and !ui.info_open, .primary = true, .placement = .footer, .standalone = true, .gravity_x = if (narrow) 0 else 1, .min_width = if (narrow) available else width, .tag = "mods-download" })) ui.acquisition.open();
+    }, .{ .enabled = snapshot.can_mutate and !snapshot.busy and !modal_open, .primary = true, .placement = .footer, .standalone = true, .gravity_x = if (narrow) 0 else 1, .min_width = if (narrow) available else width, .tag = "mods-download" })) ui.acquisition.open();
 }
 fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
     const entry = row.entry;

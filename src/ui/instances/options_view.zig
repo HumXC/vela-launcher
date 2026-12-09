@@ -58,22 +58,26 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
     // A disabled picker keeps the dropdown line leading, not TextEntry glyph padding.
     const control_options = theme.controlOptions(@max(theme.bodyFont().lineHeight(), theme.bodyFont().textSize(label).h));
     if (enabled) {
-        var picker: dvui.DropdownWidget = undefined;
-        picker.init(src, .{ .selected_index = choice, .label = if (choice != null) label else null, .placeholder = "保留现有 Java 绑定" }, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .min_size_content = .{ .h = theme.sizing.control_height }, .max_size_content = .width(0), .id_extra = 1, .margin = R.all(0) }));
-        defer picker.deinit();
-        dvui.tag("instance-settings-java-control", .{ .id = picker.menuItem.data().id, .rect = picker.menuItem.data().borderRectScale().r, .visible = picker.menuItem.data().visible() });
-        if (dvui.focusedWidgetId() == picker.menuItem.data().id) {
-            ui.focus.widget = @backingInt(picker.menuItem.data().id);
-            ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
-        }
-        if (picker.dropped()) {
-            theme.popupBackdrop(dvui.parentGet().data());
-            if (picker.addChoiceLabel("自动选择")) chooseJava(&ui.draft, registered_java, 0) catch |err| {
-                ui.failure = err;
-            };
+        const arena = dvui.currentWindow().arena();
+        var labels_slice: []const []const u8 = &.{};
+        if (arena.alloc([]const u8, registered_java.len + 1)) |labels| {
+            labels[0] = "自动选择";
             for (registered_java, 0..) |runtime, index| {
                 var item_buf: [64]u8 = undefined;
-                if (picker.addChoiceLabel(fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&item_buf, runtime.vendor, runtime.major)}))) chooseJava(&ui.draft, registered_java, index + 1) catch |err| {
+                labels[index + 1] = fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&item_buf, runtime.vendor, runtime.major)});
+            }
+            labels_slice = labels;
+        } else |_| {}
+        var selected = choice;
+        const res = components.dropdownEx(src, "Java", labels_slice, .{ .choice_nullable = &selected }, .{ .placeholder = "保留现有 Java 绑定" }, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .margin = R.all(0) }));
+        dvui.tag("instance-settings-java-control", .{ .id = res.id, .rect = res.rect, .visible = res.visible });
+        if (dvui.focusedWidgetId() == res.id) {
+            ui.focus.widget = @backingInt(res.id);
+            ui.focus.subwindow = @backingInt(dvui.focusedSubwindowId());
+        }
+        if (res.changed) {
+            if (selected) |idx| {
+                chooseJava(&ui.draft, registered_java, idx) catch |err| {
                     ui.failure = err;
                 };
             }

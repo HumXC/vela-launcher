@@ -101,7 +101,11 @@ pub fn draw(options: Options) !void {
         state.texture_creates += 1;
     }
     try win.backend.textureUpdate(dvui.Texture.cast(slot.*.?), pixels.ptr);
-    try dvui.renderTexture(dvui.Texture.cast(slot.*.?), options.region, .{ .corners = options.corners, .uv_rect = capture });
+    const resolved = options.corners.finalize(null);
+    const fade: f32 = if (resolved.tl.radius() > 0 or resolved.tr.radius() > 0 or resolved.bl.radius() > 0 or resolved.br.radius() > 0) 1 else 0;
+    const previous_snap = dvui.snapToPixelsSet(false);
+    defer _ = dvui.snapToPixelsSet(previous_snap);
+    try dvui.renderTexture(dvui.Texture.cast(slot.*.?), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = capture });
 }
 
 fn downsample(src: []const u8, dst: []u8, sw: usize, sh: usize, dw: usize, dh: usize) void {

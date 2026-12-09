@@ -41,6 +41,7 @@ const worlds_view = @import("ui/worlds_view.zig");
 const favorites = @import("core/favorites.zig");
 const favorites_view = @import("ui/favorites_view.zig");
 const favorites_batch_installer = @import("application/favorites_batch_installer.zig");
+const content_updater = @import("application/content_updater.zig");
 pub const dvui_app: dvui.App = .{
     .config = .{ .startFn = start },
     .initFn = init,
@@ -106,6 +107,7 @@ const AppState = struct {
     favorites_store: favorites.Store = undefined,
     favorites_ui: favorites_view.Ui = .{},
     favorites_batch: favorites_batch_installer.Controller = undefined,
+    content_updater: content_updater.Controller = undefined,
     ordinary_creation: instance_creation_controller.Controller = undefined,
     packs: @import("ui/pack_page.zig").Page = undefined,
     fatal_frame_error: ?anyerror = null,
@@ -143,6 +145,7 @@ const AppState = struct {
             .pack_creation = &self.packs.installer,
             .pack_catalog = &self.packs.browser,
             .favorites_batch = &self.favorites_batch,
+            .content_updater = &self.content_updater,
         };
     }
 
@@ -175,6 +178,7 @@ const AppState = struct {
             .favorites = &self.favorites_store,
             .favorites_ui = &self.favorites_ui,
             .favorites_batch = &self.favorites_batch,
+            .content_updater = &self.content_updater,
         };
     }
 
@@ -422,6 +426,14 @@ const AppState = struct {
             .download_connections = self.configuration.snapshot().settings.download_connections,
         });
         errdefer self.favorites_batch.deinit();
+        const updater_mutation = self.leases.mutation(5);
+        self.content_updater = try content_updater.Controller.init(main_init.gpa, main_init.io, &self.paths, .{
+            .lease = .{ .context = updater_mutation, .acquire = instance_leases.Mutation.acquireCallback, .recheck = instance_leases.Mutation.recheckCallback, .release = instance_leases.Mutation.releaseCallback },
+            .transport_options = .{ .allow_curseforge = true, .download_budget = &self.download_budget, .cache_root = self.paths.cache, .approved_download_hosts = &.{ "cdn.modrinth.com", "edge.forgecdn.net" } },
+            .allow_curseforge_remote = true,
+            .download_connections = self.configuration.snapshot().settings.download_connections,
+        });
+        errdefer self.content_updater.deinit();
         self.ordinary_creation = try instance_creation_controller.Controller.init(main_init.gpa, main_init.io, self.paths.root, .{ .task_registry = &self.tasks });
         errdefer self.ordinary_creation.deinit(self.creationServices());
         self.packs = try @import("ui/pack_page.zig").Page.init(main_init.gpa, main_init.io, &self.paths, &self.ordinary_creation, &self.download_budget);
@@ -442,6 +454,7 @@ const AppState = struct {
         self.window.deinit();
         self.launcher.deinit();
         self.mods.deinit();
+        self.content_updater.deinit();
         self.favorites_batch.deinit();
         self.favorites_ui.deinit();
         self.favorites_store.deinit();
@@ -564,6 +577,7 @@ const AppState = struct {
             try self.content.setCurseForgePolicy(cf_policy);
             try self.packs.configure(cf_policy, settings.download_connections);
             self.favorites_batch.configure(cf_policy, settings.download_connections);
+            self.content_updater.configure(cf_policy, settings.download_connections);
         }
         if (self.policy.shutdown == .none and !self.ordinary_creation.ownership().pinned and !self.packs.installer.isBusy()) {
             if (self.favorites_batch.queuedInstanceId()) |queued_id| {

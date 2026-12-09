@@ -24,6 +24,7 @@ pub const Runtime = struct {
     pack_creation: *@import("pack_install_controller.zig").Controller,
     pack_catalog: *@import("pack_catalog.zig").Controller,
     favorites_batch: ?*@import("favorites_batch_installer.zig").Controller = null,
+    content_updater: ?*@import("content_updater.zig").Controller = null,
 
     pub fn creationServices(self: Runtime) creation.Services {
         return .{ .store = self.store, .java = self.java, .java_download = self.java_download, .instances = self.instances };
@@ -48,6 +49,7 @@ pub const Runtime = struct {
         self.content.tick();
         self.mods.tick(self.content);
         if (self.favorites_batch) |controller| controller.tick();
+        if (self.content_updater) |controller| controller.tick();
         if (self.credentials) |controller| controller.tick(self.store);
         if (self.proxy_settings) |controller| controller.tick(self.store);
     }
@@ -81,6 +83,7 @@ pub const Runtime = struct {
         self.content.beginShutdown();
         self.mods.cancel();
         if (self.favorites_batch) |controller| controller.cancelAll();
+        if (self.content_updater) |controller| controller.cancelAll();
         if (self.proxy_settings) |controller| {
             const phase = controller.snapshot().phase;
             if (phase == .testing or phase == .detecting) controller.cancel();
@@ -113,6 +116,9 @@ pub const Runtime = struct {
         if (self.content.isBusy()) count += 1;
         if (self.mods.busy()) count += 1;
         if (self.favorites_batch) |controller| if (controller.isBusy()) {
+            count += 1;
+        };
+        if (self.content_updater) |controller| if (controller.isBusy()) {
             count += 1;
         };
         // Retained credential recovery debt blocks editing, not process shutdown.

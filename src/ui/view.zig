@@ -38,6 +38,8 @@ const favorites = @import("../core/favorites.zig");
 const favorites_view = @import("favorites_view.zig");
 const favorites_batch_installer = @import("../application/favorites_batch_installer.zig");
 const favorites_install_picker = @import("favorites_install_picker.zig");
+const content_updater = @import("../application/content_updater.zig");
+const content_updates_modal = @import("content_updates_modal.zig");
 
 pub fn boundedSidebarWidth(requested: f32, available: f32) f32 {
     const upper = @max(1, @min(500, available - 280));
@@ -198,6 +200,7 @@ pub const Services = struct {
     favorites: ?*favorites.Store = null,
     favorites_ui: ?*favorites_view.Ui = null,
     favorites_batch: ?*favorites_batch_installer.Controller = null,
+    content_updater: ?*content_updater.Controller = null,
     ordinary_creation: ?*instance_creation_controller.Controller = null,
     allow_mutations: bool = true,
 };
@@ -347,7 +350,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         if (root.showSecond()) try content(model, snapshot, &pending, manager, java_ui, launcher, services);
     }
     if (services.packs) |packs| @import("pack_view.zig").dialogs(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations);
-    if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogs(model, services.configuration.snapshot(), controller, ui, backend, !gates.content);
+    if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogsWithUpdater(model, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.content_updater);
     if (services.instances_ui) |ui| if (ui.manage_requested) {
         ui.manage_requested = false;
         if (ui.draft.id) |id| {
@@ -712,6 +715,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
     const previous_alpha = dvui.alpha(progress);
     defer dvui.alphaSet(previous_alpha);
     favorites_install_picker.drawInstallBanner(@src(), services.favorites_batch, services.allow_mutations);
+    content_updates_modal.drawUpgradeBanner(@src(), services.content_updater, services.allow_mutations);
     switch (model.panel) {
         .home => try drawHome(model, launcher.snapshot(), pending, services),
         .players => drawAccountSelection(model, launcher.snapshot(), pending, services),
@@ -730,7 +734,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         .java => if (!gates.java) java_view.drawPage(java_ui, manager, services.java_download_ui, services.java_download) else components.hint(@src(), "游戏或实例创建任务进行中，Java 配置暂不可更改"),
         .servers => if (!gates.instances) servers_view.draw(services.servers_ui, services.configuration, services.servers) else components.hint(@src(), "实例任务进行中，服务器配置暂不可更改"),
         .mods => if (services.mods) |controller| {
-            if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.drawWithFavorites(model, pending, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.favorites);
+            if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.drawWithServices(model, pending, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.favorites, services.content_updater);
         },
         .favorites => if (services.favorites) |store| {
             if (services.favorites_ui) |ui| favorites_view.drawPage(ui, store, services.allow_mutations);

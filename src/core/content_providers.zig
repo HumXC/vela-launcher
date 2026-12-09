@@ -491,6 +491,23 @@ pub const Client = struct {
         if (result.value.versions.len != 1 or !std.mem.eql(u8, result.value.versions[0].id, id)) return error.VersionMismatch;
         return result;
     }
+    pub fn versionBySha1(self: Client, sha1: []const u8) !?Owned(VersionSet) {
+        if (!validHash(sha1, 40)) return error.InvalidHash;
+        if (self.user_agent.len == 0 or self.user_agent.len > 256 or self.timeout_ms == 0 or self.timeout_ms > 120000) return error.InvalidTransportOptions;
+        for (self.user_agent) |c| if (c < 32 or c > 126) return error.InvalidTransportOptions;
+        const url = try std.fmt.allocPrint(self.allocator, "https://api.modrinth.com/v2/version_file/{s}?algorithm=sha1", .{sha1});
+        defer self.allocator.free(url);
+        const response = try self.transport.get(self.transport.context, self.allocator, .{ .url = url, .user_agent = self.user_agent, .timeout_ms = self.timeout_ms });
+        defer self.allocator.free(response.body);
+        if (response.body.len > max_json_bytes) return error.ResponseTooLarge;
+        if (response.status == 404) return null;
+        if (response.status == 429) return error.RateLimited;
+        if (response.status != 200) return error.HttpFailure;
+        var result = try parseModrinthVersions(self.allocator, response.body, true, null);
+        errdefer result.deinit();
+        if (result.value.versions.len != 1) return error.VersionMismatch;
+        return result;
+    }
 };
 pub fn encode(a: std.mem.Allocator, s: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;

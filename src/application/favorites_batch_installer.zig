@@ -42,7 +42,6 @@ pub const ResolvedItem = struct {
     kind: favorites.Kind,
     project_id: []const u8,
     name: []const u8,
-    group_id: ?[]const u8 = null,
     status: ResolveStatus = .incompatible,
     version: ?providers.Version = null,
     failure: ?anyerror = null,
@@ -90,7 +89,10 @@ pub fn computeSignature(doc: *const favorites.Document, mc_version: []const u8, 
         h.update(&.{0});
         h.update(item.name);
         h.update(&.{0});
-        if (item.group_id) |gid| h.update(gid);
+        for (item.group_ids) |gid| {
+            h.update(gid);
+            h.update(&.{0});
+        }
         h.update(&.{0});
     }
     return h.final();
@@ -255,7 +257,6 @@ const ResolveJob = struct {
                 .kind = item.kind,
                 .project_id = item.project_id,
                 .name = item.name,
-                .group_id = item.group_id,
                 .status = .incompatible,
             };
             defer self.checked.store(i + 1, .release);

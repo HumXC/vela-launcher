@@ -252,9 +252,7 @@ pub fn draw(
         var group_items: usize = 0;
         for (doc.items) |item| {
             if (!item.kind.supportsGrouping()) continue;
-            if (item.group_id) |gid| {
-                if (std.mem.eql(u8, gid, group.id)) group_items += 1;
-            }
+            if (item.hasGroup(group.id)) group_items += 1;
         }
         if (group_items == 0) continue;
         drawGroupSection(a, state, doc, icon_cache, live_snap, live_matches, resolving, group.id, group.name, gi + 1, enabled, &row_id);
@@ -263,7 +261,7 @@ pub fn draw(
     // Ungrouped items
     var ungrouped_items: usize = 0;
     for (doc.items) |item| {
-        if (item.kind.supportsGrouping() and item.group_id == null) ungrouped_items += 1;
+        if (item.kind.supportsGrouping() and item.isUngrouped()) ungrouped_items += 1;
     }
     if (ungrouped_items > 0) {
         drawGroupSection(a, state, doc, icon_cache, live_snap, live_matches, resolving, null, "未分组", doc.groups.len + 1, enabled, &row_id);
@@ -290,9 +288,9 @@ fn drawGroupSection(
     for (doc.items) |item| {
         if (!item.kind.supportsGrouping()) continue;
         const in_group = if (group_id) |gid|
-            (if (item.group_id) |ig| std.mem.eql(u8, ig, gid) else false)
+            item.hasGroup(gid)
         else
-            item.group_id == null;
+            item.isUngrouped();
         if (!in_group) continue;
         total_in_group += 1;
         if (!resolving and matches) {
@@ -379,9 +377,9 @@ fn drawGroupSection(
                 for (doc.items) |item| {
                     if (!item.kind.supportsGrouping()) continue;
                     const in_group = if (group_id) |gid|
-                        (if (item.group_id) |ig| std.mem.eql(u8, ig, gid) else false)
+                        item.hasGroup(gid)
                     else
-                        item.group_id == null;
+                        item.isUngrouped();
                     if (!in_group) continue;
                     if (findResolved(snap, item.provider, item.project_id)) |res| {
                         if (res.status == .compatible and res.version != null) {
@@ -399,9 +397,9 @@ fn drawGroupSection(
     for (doc.items) |item| {
         if (!item.kind.supportsGrouping()) continue;
         const in_group = if (group_id) |gid|
-            (if (item.group_id) |ig| std.mem.eql(u8, ig, gid) else false)
+            item.hasGroup(gid)
         else
-            item.group_id == null;
+            item.isUngrouped();
         if (!in_group) continue;
         const id_extra = row_id.*;
         row_id.* += 1;

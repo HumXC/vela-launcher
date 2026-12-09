@@ -434,6 +434,10 @@ fn validateProviderRequest(request: providers.Request) !void {
         } else if (providers.validToken(rest) and uri.query == null) return;
     }
     if (std.mem.startsWith(u8, path, "/v2/version/") and uri.query == null and providers.validToken(path["/v2/version/".len..])) return;
+    if (std.mem.startsWith(u8, path, "/v2/version_file/")) {
+        const hash = path["/v2/version_file/".len..];
+        if (providers.validHash(hash, 40) and uri.query != null and std.mem.eql(u8, uri.query.?.percent_encoded, "algorithm=sha1")) return;
+    }
     return error.UnapprovedProviderRoute;
 }
 

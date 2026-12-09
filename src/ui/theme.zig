@@ -125,6 +125,19 @@ pub fn popupBackdrop(data: *dvui.WidgetData) void {
     }
 }
 
+/// Paints a floating popup surface with rounded fill + outline, adding live
+/// backdrop blur when blur is enabled.
+pub fn popupBackground(data: *dvui.WidgetData) void {
+    if (popupBlurActive()) {
+        popupBackdrop(data);
+        return;
+    }
+    const region = data.borderRectScale();
+    const corners = dvui.CornerRect.all(controlRadius());
+    surface.fill(region, corners, .{ .color = panelColor(colors.surface) });
+    surface.outlineRect(region, corners, 1, .{ .color = colors.control_outline });
+}
+
 pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
     if (!hasBackdrop(data)) {
         data.borderAndBackground(.{ .fill_color = state.color_fill });

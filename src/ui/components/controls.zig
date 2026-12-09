@@ -515,49 +515,294 @@ fn dropdownOptions(name: []const u8, entries: []const []const u8) dvui.Options {
     return theme.controlOptions(line_height).override(.{
         .label = .{ .text = name },
         .expand = .horizontal,
-        .min_size_content = .{ .h = theme.sizing.control_height },
         .max_size_content = .width(0),
         .margin = .{ .h = theme.spacing.field_gap },
     });
 }
 
-fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) bool {
+pub const DropdownResult = struct {
+    changed: bool = false,
+    id: dvui.Id,
+    rect: dvui.Rect.Physical,
+    visible: bool,
+};
+
+const DropdownPopupState = struct {
+    open: bool = false,
+    opened_frame: bool = false,
+    popup_rect: dvui.Rect.Physical = .{},
+    scroll: dvui.ScrollInfo = .{},
+};
+
+const DropdownPlacement = struct {
+    rect: R,
+    visible_items_h: f32,
+    needs_scroll: bool,
+};
+
+fn computeDropdownPlacement(trigger_rect: R, screen: R, entry_count: usize, max_label_w: f32) DropdownPlacement {
+    const margin: f32 = 8;
+    const pad: f32 = 6;
+    const border: f32 = 1;
+    const item_h: f32 = 38;
+    const max_popup_h: f32 = 320;
+    const chrome_h: f32 = pad * 2 + border * 2;
+    const raw_items_h: f32 = @as(f32, @floatFromInt(@max(@as(usize, 1), entry_count))) * item_h;
+    const desired_h: f32 = @max(trigger_rect.h, @min(max_popup_h, raw_items_h) + chrome_h);
+
+    const screen_top = screen.y + margin;
+    const screen_bottom = @max(screen_top, screen.y + screen.h - margin);
+    const trigger_top = trigger_rect.y;
+    const trigger_bottom = trigger_rect.y + trigger_rect.h;
+    const space_down: f32 = @max(0, screen_bottom - trigger_top);
+    const space_up: f32 = @max(0, trigger_bottom - screen_top);
+
+    var popup_h: f32 = desired_h;
+    var y: f32 = trigger_top;
+    if (space_down >= desired_h) {
+        // Open downward covering the trigger button from its top edge.
+        popup_h = desired_h;
+        y = trigger_top;
+    } else if (space_up >= desired_h) {
+        // Open upward completely covering the trigger button from its bottom edge.
+        popup_h = desired_h;
+        y = trigger_bottom - popup_h;
+    } else if (space_up > space_down) {
+        popup_h = @min(desired_h, @max(item_h + chrome_h, space_up));
+        y = @max(screen_top, trigger_bottom - popup_h);
+    } else {
+        popup_h = @min(desired_h, @max(item_h + chrome_h, space_down));
+        y = std.math.clamp(trigger_top, screen_top, @max(screen_top, screen_bottom - popup_h));
+    }
+
+    const ideal_w: f32 = @max(trigger_rect.w, max_label_w + 40);
+    const max_w: f32 = @max(120, screen.w - margin * 2);
+    const popup_w: f32 = @min(ideal_w, max_w);
+    const x: f32 = std.math.clamp(trigger_rect.x, screen.x + margin, @max(screen.x + margin, screen.x + screen.w - margin - popup_w));
+    const visible_items_h = @max(item_h, popup_h - chrome_h);
+    return .{
+        .rect = .{ .x = x, .y = y, .w = popup_w, .h = popup_h },
+        .visible_items_h = visible_items_h,
+        .needs_scroll = raw_items_h > visible_items_h + 0.5,
+    };
+}
+
+fn drawDropdownEntry(
+    entry_label: []const u8,
+    index: usize,
+    is_selected: bool,
+    item_h: f32,
+) bool {
+    var item_btn: dvui.ButtonWidget = undefined;
+    item_btn.init(@src(), .{}, .{
+        .id_extra = index,
+        .role = .menu_item,
+        .label = .{ .text = entry_label },
+        .expand = .horizontal,
+        .min_size_content = .{ .h = item_h },
+        .max_size_content = .height(item_h),
+        .padding = .{ .x = 12, .y = 0, .w = 12, .h = 0 },
+        .margin = R.all(0),
+        .border = R.all(0),
+        .corners = .all(theme.controlRadius()),
+        .color_fill = .{ .color = if (is_selected) theme.colors.selected_surface else theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.style.colors.pressed_surface },
+    });
+    item_btn.processEvents();
+    theme.surface.buttonBackground(&item_btn);
+    dvui.labelNoFmt(@src(), entry_label, .{ .ellipsize = true, .align_y = 0.5 }, .{
+        .font = theme.bodyFont(),
+        .color_text = .{ .color = if (is_selected) theme.colors.selected_text else theme.colors.foreground },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .gravity_y = 0.5,
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .background = false,
+        .role = .none,
+    });
+    const clicked = item_btn.clicked();
+    item_btn.deinit();
+    return clicked;
+}
+
+fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) DropdownResult {
     const selected_idx: ?usize = switch (choice) {
         .choice => |ptr| ptr.*,
         .choice_nullable => |ptr| ptr.*,
     };
     const label: ?[]const u8 = if (selected_idx) |idx| (if (idx < entries.len) entries[idx] else null) else null;
-    var dd: dvui.DropdownWidget = undefined;
-    dd.init(src, .{
-        .selected_index = selected_idx,
-        .label = label,
-        .placeholder = init_opts.placeholder,
-    }, options);
-    defer dd.deinit();
-    var changed = false;
-    if (dd.dropped()) {
-        theme.popupBackdrop(dvui.parentGet().data());
-        for (entries, 0..) |entry_label, i| {
-            if (dd.addChoiceLabel(entry_label)) {
-                switch (choice) {
-                    .choice => |ptr| {
-                        if (ptr.* != i) changed = true;
-                        ptr.* = i;
-                    },
-                    .choice_nullable => |ptr| {
-                        if (ptr.* == null or ptr.*.? != i) changed = true;
-                        ptr.* = i;
-                    },
+
+    var btn_opts = options.override(.{ .role = .combo_box });
+    if (btn_opts.min_size_content) |msc| {
+        const pad = btn_opts.paddingGet();
+        const brd = btn_opts.borderGet();
+        const extra_h = pad.y + pad.h + brd.y + brd.h;
+        if (msc.h > extra_h) {
+            btn_opts.min_size_content = .{ .w = msc.w, .h = @max(theme.bodyFont().lineHeight(), msc.h - extra_h) };
+        }
+    }
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{}, btn_opts);
+    const trigger_id = control.data().id;
+    const state = dvui.dataGetPtrDefault(null, trigger_id, "_vela_dd_state", DropdownPopupState, .{});
+    const trigger_phys = control.data().borderRectScale().r;
+    const trigger_visible = control.data().visible();
+
+    // Dismiss an open popup on Escape or any mouse press outside the popup and trigger.
+    if (state.open and !state.opened_frame) {
+        for (dvui.events()) |*event| {
+            if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                event.handle(@src(), control.data());
+                state.open = false;
+                break;
+            }
+            if (event.evt == .mouse and event.evt.mouse.action == .press) {
+                const in_popup = !state.popup_rect.empty() and state.popup_rect.contains(event.evt.mouse.p);
+                const in_trigger = trigger_phys.contains(event.evt.mouse.p);
+                if (!in_popup and !in_trigger) {
+                    state.open = false;
+                    break;
                 }
             }
         }
     }
-    return changed;
+
+    buttonState(&control, true, false);
+    const display_text = label orelse init_opts.placeholder orelse "";
+    const is_placeholder = label == null;
+    dvui.labelNoFmt(@src(), display_text, .{ .ellipsize = true, .align_y = 0.5 }, control.style().override(.{
+        .font = theme.bodyFont(),
+        .color_text = if (is_placeholder) .{ .color = theme.colors.muted } else null,
+        .padding = R.all(0),
+        .margin = .{ .w = 20 },
+        .gravity_y = 0.5,
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .background = false,
+        .role = .none,
+    }));
+    dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{
+        .gravity_x = 1,
+        .gravity_y = 0.5,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .role = .none,
+        .background = false,
+    }));
+    if (control.data().accesskit_node()) |node| {
+        dvui.AccessKit.nodeSetExpanded(node, state.open);
+    }
+    const clicked = control.clicked();
+    control.deinit();
+
+    if (clicked and entries.len > 0) {
+        state.open = !state.open;
+        if (state.open) {
+            state.opened_frame = true;
+            state.scroll.viewport.y = 0;
+        }
+    }
+    if (!trigger_visible or entries.len == 0) {
+        state.open = false;
+    }
+
+    var changed = false;
+    if (state.open) {
+        const window_scale = dvui.windowRectScale();
+        const trigger_rect: R = window_scale.rectFromPhysical(trigger_phys);
+        const screen: R = .cast(dvui.windowRect());
+        var max_label_w: f32 = 0;
+        const body_font = theme.bodyFont();
+        for (entries) |entry_label| {
+            max_label_w = @max(max_label_w, body_font.textSize(entry_label).w);
+        }
+        const placement = computeDropdownPlacement(trigger_rect, screen, entries.len, max_label_w);
+        const pad: f32 = 6;
+        const item_h: f32 = 38;
+
+        var floating: dvui.FloatingWidget = undefined;
+        floating.init(@src(), .{}, .{
+            .id_extra = @backingInt(trigger_id),
+            .rect = placement.rect,
+            .role = .menu,
+            .border = R.all(1),
+            .corners = .all(theme.controlRadius()),
+            .padding = R.all(pad),
+            .margin = R.all(0),
+            .background = false,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = theme.colors.control_outline },
+        });
+        defer floating.deinit();
+        theme.popupBackground(floating.data());
+        state.popup_rect = floating.data().borderRectScale().r;
+        const content_w = floating.data().contentRect().w;
+
+        var picked: ?usize = null;
+        if (placement.needs_scroll) {
+            const scroll = scrollArea(@src(), .{ .horizontal = .none, .scroll_info = &state.scroll }, .{
+                .min_size_content = .{ .w = content_w, .h = placement.visible_items_h },
+                .max_size_content = .size(.{ .w = content_w, .h = placement.visible_items_h }),
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+            });
+            defer scroll.deinit();
+            for (entries, 0..) |entry_label, i| {
+                const is_selected = if (selected_idx) |idx| idx == i else false;
+                if (drawDropdownEntry(entry_label, i, is_selected, item_h)) picked = i;
+            }
+        } else {
+            const list_box = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer list_box.deinit();
+            for (entries, 0..) |entry_label, i| {
+                const is_selected = if (selected_idx) |idx| idx == i else false;
+                if (drawDropdownEntry(entry_label, i, is_selected, item_h)) picked = i;
+            }
+        }
+
+        if (picked) |i| {
+            switch (choice) {
+                .choice => |ptr| {
+                    if (ptr.* != i) changed = true;
+                    ptr.* = i;
+                },
+                .choice_nullable => |ptr| {
+                    if (ptr.* == null or ptr.*.? != i) changed = true;
+                    ptr.* = i;
+                },
+            }
+            state.open = false;
+        }
+        state.opened_frame = false;
+    } else {
+        state.popup_rect = .{};
+        state.opened_frame = false;
+    }
+
+    return .{
+        .changed = changed,
+        .id = trigger_id,
+        .rect = trigger_phys,
+        .visible = trigger_visible,
+    };
+}
+
+/// Shared control geometry with explicit per-form tags, layout overrides, and trigger metadata.
+pub fn dropdownEx(src: std.builtin.SourceLocation, name: []const u8, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) DropdownResult {
+    return runDropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options));
 }
 
 /// Shared control geometry with explicit per-form tags and layout overrides.
 pub fn dropdown(src: std.builtin.SourceLocation, name: []const u8, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) bool {
-    return runDropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options));
+    return runDropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options)).changed;
 }
 
 /// Standalone dropdown rendered directly over wallpaper with panel blur backdrop.
@@ -587,7 +832,7 @@ pub fn standaloneDropdown(src: std.builtin.SourceLocation, name: []const u8, ent
         .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
         .color_fill_hover = .{ .color = theme.panelColor(theme.colors.selected_surface) },
         .color_fill_press = .{ .color = theme.panelColor(theme.colors.pressed_surface) },
-    }));
+    })).changed;
 }
 
 pub const CheckboxOptions = struct {

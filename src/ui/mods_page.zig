@@ -11,6 +11,8 @@ const presentation = @import("mods_view.zig");
 const components = @import("components.zig");
 const theme = @import("theme.zig");
 const download_view = @import("resource_download_view.zig");
+const content_updater = @import("../application/content_updater.zig");
+const content_updates_modal = @import("content_updates_modal.zig");
 
 fn selected(model: *const model_module.Model, doc: *const config.Document) ?config.Instance {
     // A resource-page override may outlive deletion from the configuration.
@@ -22,7 +24,7 @@ fn selected(model: *const model_module.Model, doc: *const config.Document) ?conf
 pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, allowed: bool) void {
     const side = components.sidebarPanel(@src());
     defer side.deinit();
-    const enabled = allowed and controller.mutation == .idle and !ui.acquisition.locked() and !ui.info_open;
+    const enabled = allowed and controller.mutation == .idle and !ui.acquisition.locked() and !ui.info_open and !ui.updates.open;
     if (ui.resource_menu_route != ui.acquisition.route) ui.resource_menu.close();
     ui.resource_menu_route = ui.acquisition.route;
     if (enabled) {
@@ -70,6 +72,8 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
         ui.clearIntent();
         try ui.selectPath(null);
         ui.info_open = false;
+        ui.updates.open = false;
+        ui.updates.clearSelection();
     }
     try ui.acquisition.bind(instance, ui.kind);
     ui.acquisition.provider = backend.snapshot().provider;
@@ -126,30 +130,70 @@ pub fn draw(model: *const model_module.Model, pending: *?model_module.Msg, doc: 
     try drawWithFavorites(model, pending, doc, controller, ui, backend, allow_mutations, null);
 }
 pub fn drawWithFavorites(model: *const model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool, favs: ?*@import("../core/favorites.zig").Store) !void {
+    try drawWithServices(model, pending, doc, controller, ui, backend, allow_mutations, favs, null);
+}
+pub fn drawWithServices(model: *const model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool, favs: ?*@import("../core/favorites.zig").Store, updater: ?*content_updater.Controller) !void {
     ui.list = doc.settings.resource_list_view;
-    if (selected(model, doc) == null) {
+    const current_instance = selected(model, doc) orelse {
         ui.acquisition.cancelPageLoads(backend);
         if (!ui.acquisition.locked()) ui.acquisition.reset();
+        ui.updates.open = false;
         drawNoInstanceState(pending, allow_mutations);
         return;
-    }
+    };
     const snapshot = try boundSnapshot(model, doc, controller, ui, backend, allow_mutations);
     ui.acquisition.tick(backend, allow_mutations);
     if (allow_mutations and ui.acquisition.changed) {
         ui.acquisition.changed = false;
         controller.refresh();
     }
+    if (updater) |upd| {
+        if (allow_mutations and upd.takeChanged()) {
+            controller.refresh();
+        }
+        const check = upd.checkSnapshot();
+        const matches_check = check.matches(current_instance.id, ui.kind);
+        ui.updates_checking = matches_check and check.phase == .working;
+        ui.updates_available_count = if (matches_check and check.phase == .ready) check.updatableCount() else 0;
+        if (ui.updates_check_requested) {
+            ui.updates_check_requested = false;
+            if (allow_mutations and !snapshot.busy and (!matches_check or check.phase == .canceled)) {
+                const entries = if (controller.published) |published| published.entries else &.{};
+                upd.startCheck(current_instance, ui.kind, entries) catch |err| {
+                    ui.failure = err;
+                };
+            }
+        }
+    } else {
+        ui.updates_checking = false;
+        ui.updates_available_count = 0;
+        ui.updates_check_requested = false;
+    }
     if (ui.acquisition.route == .local) presentation.draw(ui, snapshot) else download_view.drawWithFavorites(&ui.acquisition, backend.snapshot(), allow_mutations, if (controller.published) |published| published.entries else &.{}, favs);
 }
 pub fn dialogs(model: *const model_module.Model, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool) !void {
-    if (selected(model, doc) == null) return;
+    try dialogsWithUpdater(model, doc, controller, ui, backend, allow_mutations, null);
+}
+pub fn dialogsWithUpdater(model: *const model_module.Model, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allow_mutations: bool, updater: ?*content_updater.Controller) !void {
+    const current_instance = selected(model, doc) orelse return;
     const snapshot = try boundSnapshot(model, doc, controller, ui, backend, allow_mutations);
-    if (ui.acquisition.route == .local) presentation.drawDialogs(ui, snapshot) else download_view.drawDialogs(&ui.acquisition, backend.snapshot(), allow_mutations);
+    if (ui.acquisition.route == .local) {
+        presentation.drawDialogs(ui, snapshot);
+        if (updater) |upd| {
+            const entries = if (controller.published) |published| published.entries else &.{};
+            const icon_cache = if (ui.acquisition.icons) |*cache| cache else null;
+            content_updates_modal.drawModal(&ui.updates, upd, current_instance, ui.kind, snapshot, entries, icon_cache, allow_mutations);
+            if (ui.updates.failure) |err| {
+                ui.failure = err;
+                ui.updates.failure = null;
+            }
+        }
+    } else download_view.drawDialogs(&ui.acquisition, backend.snapshot(), allow_mutations);
 }
 /// Called after the entire widget tree (including floating windows) closes.
 pub fn finish(model: *model_module.Model, store: *config.Store, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allowed: bool) void {
     ui.acquisition.finish(backend, allowed, model.panel == .mods);
-    if (!allowed or model.panel != .mods or controller.mutation != .idle or ui.acquisition.locked() or ui.info_open or ui.resource_menu_route != ui.acquisition.route) ui.resource_menu.close();
+    if (!allowed or model.panel != .mods or controller.mutation != .idle or ui.acquisition.locked() or ui.info_open or ui.updates.open or ui.resource_menu_route != ui.acquisition.route) ui.resource_menu.close();
     ui.resource_menu_route = ui.acquisition.route;
     if (model.panel != .mods) {
         ui.acquisition.cancelPageLoads(backend);
