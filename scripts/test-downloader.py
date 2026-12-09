@@ -13,8 +13,10 @@ import http.server
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fixture_runner
 import threading
 import time
 import urllib.parse
@@ -186,12 +188,12 @@ def main(args=None):
     env["DOWNLOADER_TEST_URL"] = "http://127.0.0.1:" + str(server.server_port)
     # Keep local tests independent from the developer's network proxy settings.
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost"
-    print("Local downloader fixture: " + env["DOWNLOADER_TEST_URL"], flush=True)
+    quiet = len(command) == 1
+    if not quiet:
+        print("Local downloader fixture: " + env["DOWNLOADER_TEST_URL"], flush=True)
     try:
-        status = subprocess.call(command, cwd=root, env=env)
-        return status if status >= 0 else 128 - status
-    except KeyboardInterrupt:
-        return 130
+        status, _, _ = fixture_runner.run_test_command(command, cwd=root, env=env, quiet=quiet)
+        return status
     finally:
         server.shutdown()
         server.server_close()

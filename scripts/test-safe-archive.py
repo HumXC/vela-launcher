@@ -5,10 +5,14 @@ import io
 import os
 from pathlib import Path
 import struct
-import subprocess
+import sys
 import tarfile
 import tempfile
+import warnings
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fixture_runner
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +58,9 @@ def main():
         }.items():
             put(label + ".zip", zip_bytes([(path, b"bad", 0o100644)]))
         put("collision.zip", zip_bytes([("Dir/a", b"a", 0o100644), ("dir/b", b"b", 0o100644)]))
-        put("duplicate.zip", zip_bytes([("same", b"a", 0o100644), ("same", b"b", 0o100644)]))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+            put("duplicate.zip", zip_bytes([("same", b"a", 0o100644), ("same", b"b", 0o100644)]))
         put("conflict.zip", zip_bytes([("a", b"a", 0o100644), ("a/b", b"b", 0o100644)]))
         put("symlink.zip", zip_bytes([("link", b"../outside", 0o120777)]))
         put("device.zip", zip_bytes([("dev", b"", 0o020644)]))
@@ -205,9 +211,11 @@ def main():
         bad_directory_crc[30 + len(directory_graph[0][0])] ^= 1
         put("directory-crc.zip", bad_directory_crc)
         env = dict(os.environ, SAFE_ARCHIVE_FIXTURES=directory)
-        if len(os.sys.argv) == 3 and os.sys.argv[1] == "--test-exe":
-            return subprocess.call([os.sys.argv[2]], cwd=ROOT, env=env)
-        return subprocess.call(["zig", "test", "src/core/safe_archive_test.zig", "--cache-dir", ".zig-cache", "--global-cache-dir", ".zig-global-cache", *os.sys.argv[1:]], cwd=ROOT, env=env)
+        if len(sys.argv) == 3 and sys.argv[1] == "--test-exe":
+            status, _, _ = fixture_runner.run_test_command([sys.argv[2]], cwd=ROOT, env=env, quiet=True)
+            return status
+        status, _, _ = fixture_runner.run_test_command(["zig", "test", "src/core/safe_archive_test.zig", "--cache-dir", ".zig-cache", "--global-cache-dir", ".zig-global-cache", *sys.argv[1:]], cwd=ROOT, env=env, quiet=False)
+        return status
 
 
 if __name__ == "__main__":

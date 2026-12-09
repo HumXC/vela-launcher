@@ -109,12 +109,14 @@ fn text(value: []const u8, max: usize) !void {
 }
 
 fn reportFailure(main_class: []const u8, reason: []const u8, diagnostics: *const Diagnostics) void {
+    if (builtin.is_test) return;
     // Keep failure logs bounded and escape control characters from external tools.
+    const max_preview_bytes = 512;
     const stdout = diagnostics.stdout();
     const stderr = diagnostics.stderr();
     std.log.warn("Loader processor {f}: {s}; stdout={f}; stderr={f}", .{
-        std.zig.fmtString(main_class),                   reason,
-        std.zig.fmtString(stdout[stdout.len -| 8192..]), std.zig.fmtString(stderr[stderr.len -| 8192..]),
+        std.zig.fmtString(main_class),                                reason,
+        std.zig.fmtString(stdout[stdout.len -| max_preview_bytes..]), std.zig.fmtString(stderr[stderr.len -| max_preview_bytes..]),
     });
 }
 

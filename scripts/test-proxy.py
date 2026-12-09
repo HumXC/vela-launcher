@@ -13,8 +13,11 @@ import socket
 import socketserver
 import ssl
 import struct
-import subprocess
+import sys
 import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fixture_runner
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -153,12 +156,16 @@ def main():
     # Ambient values must never influence explicit direct/manual routing.
     env.update(http_proxy="http://127.0.0.1:1", https_proxy="http://127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1", NO_PROXY="*")
     try:
-        result = subprocess.call([os.path.abspath(options.test_exe)], cwd=root, env=env)
-        assert not origin.leaked, "Proxy credentials reached origin"
-        assert connect.hits >= 2 and connect.challenges >= 1, "HTTP authentication tunnel untested"
-        assert secure_connect.hits >= 2, "HTTPS proxy TLS tunnel untested"
-        assert socks.hits >= 2 and socks.remote_dns >= 2, "SOCKS5 authentication/remote DNS untested"
-        print("Proxy fixture: authenticated CONNECT and SOCKS5 remote DNS verified; no origin credential leak", flush=True)
+        result, out, err = fixture_runner.run_test_command([os.path.abspath(options.test_exe)], cwd=root, env=env, quiet=True)
+        try:
+            assert not origin.leaked, "Proxy credentials reached origin"
+            assert connect.hits >= 2 and connect.challenges >= 1, "HTTP authentication tunnel untested"
+            assert secure_connect.hits >= 2, "HTTPS proxy TLS tunnel untested"
+            assert socks.hits >= 2 and socks.remote_dns >= 2, "SOCKS5 authentication/remote DNS untested"
+        except AssertionError:
+            if result == 0:
+                fixture_runner.flush_output(out, err)
+            raise
         return result
     finally:
         for server in servers:

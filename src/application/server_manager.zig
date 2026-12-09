@@ -62,7 +62,7 @@ const Job = struct {
         // Worker allocations never touch the UI allocator or config store.
         self.status = self.query(std.heap.page_allocator, self.io, self.server, options) catch |err| {
             self.failure = err;
-            if (err != error.Canceled) std.log.scoped(.servers).warn("query failed host={s} port={d} phase={s} error={s} elapsed_ms={d} srv={}", .{ self.server.address, self.server.port, @tagName(self.diagnostics.phase), @errorName(err), self.diagnostics.elapsed_ms, self.diagnostics.used_srv });
+            if (err != error.Canceled and !@import("builtin").is_test) std.log.scoped(.servers).warn("query failed host={s} port={d} phase={s} error={s} elapsed_ms={d} srv={}", .{ self.server.address, self.server.port, @tagName(self.diagnostics.phase), @errorName(err), self.diagnostics.elapsed_ms, self.diagnostics.used_srv });
             return;
         };
         if (self.status) |status| {

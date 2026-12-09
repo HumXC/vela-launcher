@@ -8,14 +8,21 @@ The second form runs an already compiled default Zig test executable.
 import argparse
 import os
 from pathlib import Path
-import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fixture_runner
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Fixture(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
     daemon_threads = True
 
     def __init__(self):
@@ -148,12 +155,12 @@ def main(args=None):
     env["HTTP_PROXY"] = env["http_proxy"] = "http://127.0.0.1:1"
     env["ALL_PROXY"] = env["all_proxy"] = "http://127.0.0.1:1"
     env["NO_PROXY"] = env["no_proxy"] = ""
-    print("Local HTTP transport fixture: " + env["HTTP_TRANSPORT_TEST_URL"], flush=True)
+    quiet = len(command) == 1
+    if not quiet:
+        print("Local HTTP transport fixture: " + env["HTTP_TRANSPORT_TEST_URL"], flush=True)
     try:
-        status = subprocess.call(command, cwd=root, env=env)
-        return status if status >= 0 else 128 - status
-    except KeyboardInterrupt:
-        return 130
+        status, _, _ = fixture_runner.run_test_command(command, cwd=root, env=env, quiet=quiet)
+        return status
     finally:
         server.shutdown()
         server.server_close()

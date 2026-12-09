@@ -442,14 +442,6 @@ pub const Ui = struct {
             .resolve => try self.resolve(backend),
         }
     }
-    fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-        if (needle.len == 0) return true;
-        if (haystack.len < needle.len) return false;
-        for (0..haystack.len - needle.len + 1) |i| {
-            if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
-        }
-        return false;
-    }
     fn favoriteKind(kind: local.Kind) favorites_mod.Kind {
         return switch (kind) {
             .mod => .mod,
@@ -489,7 +481,7 @@ pub const Ui = struct {
         if (self.favorites) |store| {
             for (store.snapshot().items) |item| {
                 if (item.kind != fav_kind) continue;
-                if (query.len > 0 and !containsIgnoreCase(item.name, query) and !containsIgnoreCase(item.summary, query) and !containsIgnoreCase(item.project_id, query)) continue;
+                if (query.len > 0 and std.ascii.findIgnoreCase(item.name, query) == null and std.ascii.findIgnoreCase(item.summary, query) == null and std.ascii.findIgnoreCase(item.project_id, query) == null) continue;
                 try projects.append(self.allocator, .{
                     .provider = item.provider,
                     .id = item.project_id,

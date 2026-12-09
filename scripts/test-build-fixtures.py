@@ -41,14 +41,15 @@ class FixtureRunnerTests(unittest.TestCase):
         module = load(name)
         urls = []
 
-        def child(command, *, cwd, env):
+        def child(command, *, cwd, env, capture_output=False):
             self.assertEqual(command, [str(Path("already built test").resolve())])
             self.assertEqual(cwd, ROOT)
             self.assertEqual(env["FIXTURE_INHERITED_VALUE"], "kept")
+            self.assertTrue(capture_output)
             urls.extend(value for key, value in env.items() if key.endswith("TEST_URL") or key == "PUBLIC_NETWORK_GUARD_TEST_V6_URL")
-            return callback(env)
+            return subprocess.CompletedProcess(command, callback(env), b"", b"")
 
-        with mock.patch.dict(os.environ, {"FIXTURE_INHERITED_VALUE": "kept"}), mock.patch.object(subprocess, "call", side_effect=child), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.dict(os.environ, {"FIXTURE_INHERITED_VALUE": "kept"}), mock.patch.object(subprocess, "run", side_effect=child), contextlib.redirect_stdout(io.StringIO()):
             result = module["main"](args or ["--test-exe", "already built test"])
         for url in urls:
             parsed = urllib.parse.urlsplit(url)
@@ -62,7 +63,7 @@ class FixtureRunnerTests(unittest.TestCase):
             self.assertEqual(command(["-Doptimize=ReleaseSafe", "-j1"]), ["zig", "build", target, "-Doptimize=ReleaseSafe", "-j1"])
         self.assertEqual(load("http-transport")["test_command"](["--loader", "-j1"]), ["zig", "build", "test-http-transport", "test-minecraft", "-j1"])
         module = load("public-network")
-        with mock.patch.object(subprocess, "call", return_value=0) as child, contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as child, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(module["main"](["-j1"]), 0)
         self.assertEqual(child.call_args.args[0], ["zig", "build", "test-http-transport", "-j1"])
 
@@ -129,7 +130,15 @@ class FixtureRunnerTests(unittest.TestCase):
                 with self.subTest(name=name, executable=executable):
                     result = subprocess.run([sys.executable, str(ROOT / "scripts" / f"test-{name}.py"), "--test-exe", binary], cwd=ROOT.parent, capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, status, result.stderr)
+                    if status == 0:
+                        self.assertEqual(result.stdout, "")
+                        self.assertEqual(result.stderr, "")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    buffer = io.StringIO()
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = unittest.TextTestRunner(stream=buffer, verbosity=1).run(suite)
+    if not result.wasSuccessful():
+        sys.stderr.write(buffer.getvalue())
+        sys.exit(1)

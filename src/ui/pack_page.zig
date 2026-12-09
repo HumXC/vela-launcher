@@ -277,14 +277,6 @@ pub const Page = struct {
         self.ui.offset = 0;
         self.ui.catalog_scroll = .{};
     }
-    fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-        if (needle.len == 0) return true;
-        if (haystack.len < needle.len) return false;
-        for (0..haystack.len - needle.len + 1) |i| {
-            if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
-        }
-        return false;
-    }
     fn loadFavoritesCatalog(self: *Page, query: [513]u8, minecraft: [65]u8, selected_loader: usize) !void {
         self.browser.cancel();
         self.lookup = .none;
@@ -294,7 +286,7 @@ pub const Page = struct {
         if (self.favorites) |store| {
             for (store.snapshot().items) |item| {
                 if (item.kind != .modpack) continue;
-                if (trimmed.len > 0 and !containsIgnoreCase(item.name, trimmed) and !containsIgnoreCase(item.summary, trimmed) and !containsIgnoreCase(item.project_id, trimmed)) continue;
+                if (trimmed.len > 0 and std.ascii.findIgnoreCase(item.name, trimmed) == null and std.ascii.findIgnoreCase(item.summary, trimmed) == null and std.ascii.findIgnoreCase(item.project_id, trimmed) == null) continue;
                 try projects.append(self.allocator, .{
                     .provider = item.provider,
                     .id = item.project_id,

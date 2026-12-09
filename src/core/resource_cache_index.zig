@@ -193,22 +193,13 @@ pub fn toVersion(a: Allocator, entry: Entry) !providers.Version {
     };
 }
 
-fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-    if (needle.len == 0) return true;
-    if (haystack.len < needle.len) return false;
-    for (0..haystack.len - needle.len + 1) |i| {
-        if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
-    }
-    return false;
-}
-
 pub fn matchesFilter(entry: Entry, kind: local.Kind, query: []const u8) bool {
     if (entry.kind != kind) return false;
     const trimmed = std.mem.trim(u8, query, " \t\r\n");
     if (trimmed.len == 0) return true;
-    return containsIgnoreCase(entry.project_name, trimmed) or
-        containsIgnoreCase(entry.project_summary, trimmed) or
-        containsIgnoreCase(entry.project_id, trimmed);
+    return std.ascii.findIgnoreCase(entry.project_name, trimmed) != null or
+        std.ascii.findIgnoreCase(entry.project_summary, trimmed) != null or
+        std.ascii.findIgnoreCase(entry.project_id, trimmed) != null;
 }
 
 test "resource cache index records loads filters and detects cached versions" {

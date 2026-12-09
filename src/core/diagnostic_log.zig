@@ -110,7 +110,9 @@ pub const Logger = struct {
         self.append(io, line[0..out.len], level == .err) catch {
             self.failed = true;
             // No std.log, no user-controlled content, no recursion.
-            Io.File.stderr().writeStreamingAll(io, "vela: diagnostic log disabled after I/O failure\n") catch {};
+            if (!@import("builtin").is_test) {
+                Io.File.stderr().writeStreamingAll(io, "vela: diagnostic log disabled after I/O failure\n") catch {};
+            }
         };
     }
 

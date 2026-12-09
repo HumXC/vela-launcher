@@ -666,10 +666,13 @@ const AppState = struct {
             self.content_updater.configure(cf_policy, settings.download_connections);
         }
         if (self.policy.shutdown == .none and !self.ordinary_creation.ownership().pinned and !self.packs.installer.isBusy()) {
+            const creation_pending = self.instance_manager.isBusy() or
+                self.instance_manager.snapshot().phase == .awaiting_publication or
+                self.packs.installer.snapshot().creation.phase == .awaiting_publication;
             if (self.favorites_batch.queuedInstanceId()) |queued_id| {
                 if (instance_paths.findById(self.configuration.snapshot(), queued_id)) |created| {
                     self.favorites_batch.startQueued(created.*) catch {};
-                } else if (!self.instance_manager.isBusy() and self.instance_manager.snapshot().phase != .awaiting_publication) {
+                } else if (!creation_pending) {
                     self.favorites_batch.clearQueued();
                 }
             }
@@ -678,7 +681,7 @@ const AppState = struct {
                     self.game_presets.applyQueuedSync(created.*, &self.paths, self.configuration.snapshot()) catch |err| {
                         std.log.warn("Failed to sync game options to {s}: {s}", .{ created.name, @errorName(err) });
                     };
-                } else if (!self.instance_manager.isBusy() and self.instance_manager.snapshot().phase != .awaiting_publication) {
+                } else if (!creation_pending) {
                     self.game_presets.clearQueuedSync();
                 }
             }

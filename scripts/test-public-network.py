@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import runpy
 import socket
-import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fixture_runner
 import threading
 from http.server import ThreadingHTTPServer
 
@@ -66,26 +68,31 @@ def main(args=None):
     for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
         env[name] = env["PUBLIC_NETWORK_GUARD_TEST_URL"]
     env["NO_PROXY"] = env["no_proxy"] = ""
+    quiet = len(command) == 1
     try:
-        status = subprocess.call(command, cwd=root, env=env)
-        if status < 0:
-            status = 128 - status
-    except KeyboardInterrupt:
-        status = 130
+        status, out, err = fixture_runner.run_test_command(command, cwd=root, env=env, quiet=quiet)
     finally:
         for server in servers:
             server.shutdown()
             server.server_close()
         for thread in threads:
             thread.join()
+    child_failed = status != 0
+    guard_failed = False
     for label, server in (("IPv4", guard), ("IPv6", guard6)):
         if server is not None:
-            print(f"Guarded {label} accepted sockets: {server.accepted}; forbidden HTTP hits: {server.denied_hits}", flush=True)
+            if not quiet or server.accepted or server.denied_hits:
+                print(f"Guarded {label} accepted sockets: {server.accepted}; forbidden HTTP hits: {server.denied_hits}", flush=True)
             if server.accepted or server.denied_hits:
+                guard_failed = True
                 status = 1
-    print("Control forbidden HTTP hits after connection-reuse regression:", control.denied_hits, flush=True)
+    if not quiet or control.denied_hits:
+        print("Control forbidden HTTP hits after connection-reuse regression:", control.denied_hits, flush=True)
     if control.denied_hits:
+        guard_failed = True
         status = 1
+    if quiet and guard_failed and not child_failed and (out or err):
+        fixture_runner.flush_output(out, err)
     return status
 
 
