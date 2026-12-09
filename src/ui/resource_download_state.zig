@@ -50,6 +50,7 @@ pub const Intent = union(enum) {
     choice: Choice,
     confirm,
     commit,
+    background,
     cancel,
     dismiss,
     view_local,
@@ -193,6 +194,7 @@ pub const Ui = struct {
     pending: ?Intent = null,
     confirm_open: bool = false,
     task_state: TaskState = .none,
+    task_backgrounded: bool = false,
     task_details: ?tasks_module.Details = null,
     failure: ?anyerror = null,
     alerted_failure: ?anyerror = null,
@@ -340,7 +342,16 @@ pub const Ui = struct {
         self.job = .idle;
         if (snapshot.failure) |err| {
             self.failure = err;
-            if (completed == .install or completed == .recover) self.task_state = if (err == error.Cancelled or err == error.Canceled) .canceled else .failed;
+            if (completed == .install or completed == .recover) {
+                if (self.task_backgrounded and !snapshot.recovery_required) {
+                    self.task_state = .none;
+                    self.task_details = null;
+                    self.task_backgrounded = false;
+                } else {
+                    self.task_backgrounded = false;
+                    self.task_state = if (err == error.Cancelled or err == error.Canceled) .canceled else .failed;
+                }
+            }
             return;
         }
         switch (completed) {
@@ -368,13 +379,26 @@ pub const Ui = struct {
             .install, .recover => {
                 if (snapshot.recovery_required) {
                     self.failure = error.RecoveryRequired;
+                    self.task_backgrounded = false;
                     self.task_state = .failed;
                 } else if (snapshot.report != null and (snapshot.report.?.committed or snapshot.report.?.recovered)) {
-                    self.task_state = .succeeded;
                     self.changed = true;
+                    if (self.task_backgrounded) {
+                        self.task_state = .none;
+                        self.task_details = null;
+                        self.task_backgrounded = false;
+                    } else {
+                        self.task_state = .succeeded;
+                    }
                 } else {
                     self.failure = error.IncompleteContent;
-                    self.task_state = .failed;
+                    if (self.task_backgrounded) {
+                        self.task_state = .none;
+                        self.task_details = null;
+                        self.task_backgrounded = false;
+                    } else {
+                        self.task_state = .failed;
+                    }
                 }
             },
             .idle => {},
@@ -444,9 +468,14 @@ pub const Ui = struct {
             self.route = .local;
             return;
         }
+        if (intent == .background) {
+            if (self.task_state == .running) self.task_backgrounded = true;
+            return;
+        }
         if (intent == .dismiss) {
             if (self.job != .idle or backend.snapshot().recovery_required) return error.ContentWorkerBusy;
             self.confirm_open = false;
+            self.task_backgrounded = false;
             self.task_state = .none;
             self.task_details = null;
             self.followup = if (self.route == .detail and self.frame() != null) .prepare else .none;
@@ -548,6 +577,7 @@ pub const Ui = struct {
                 try backend.commit();
                 self.proposal_current = false;
                 self.confirm_open = false;
+                self.task_backgrounded = false;
                 self.task_state = .running;
                 self.task_details = null;
                 self.job = .install;
@@ -581,9 +611,10 @@ pub const Ui = struct {
             .recover => |id| {
                 try backend.recover(id);
                 self.job = .recover;
+                self.task_backgrounded = false;
                 self.task_state = .running;
             },
-            .cancel, .dismiss, .view_local => unreachable,
+            .background, .cancel, .dismiss, .view_local => unreachable,
         }
     }
 };

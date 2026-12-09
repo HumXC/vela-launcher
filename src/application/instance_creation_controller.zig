@@ -623,7 +623,9 @@ pub const Controller = struct {
         const job = try Job.create(core.a, core.io, core.paths.root, request, core.options);
         job.instance_task_id = services.instances.snapshot().task_id;
         errdefer job.destroy();
-        const task = try core.registry().create(.game_install, row.name);
+        const task_title = try std.fmt.allocPrint(job.arena.allocator(), "创建实例 · {s}", .{row.name});
+        const task = try core.registry().createPrimary(.game_install, task_title);
+        core.registry().setCapabilities(task, .{ .pausable = true, .cancelable = true, .persistent = true });
         job.task = task;
         job.task_id = task.id;
         errdefer {
@@ -745,6 +747,9 @@ pub const Controller = struct {
         if (!allow_mutations and !core.cancel_requested) return;
         if (core.phase == .cleaning) {
             const succeeded = job.actual_row != null and !core.cancel_requested and core.failure == null;
+            if (succeeded) {
+                if (job.task) |task| core.registry().setAction(task, .open_instance, (job.actual_row orelse job.request.instance).id) catch {};
+            }
             core.phase = if (succeeded) .complete else if (core.failure != null) .failed else .canceled;
             core.finish(if (succeeded) .succeeded else if (core.failure) |err| .{ .failed = err } else .canceled);
             return;
@@ -800,7 +805,10 @@ pub const Controller = struct {
         } else if (core.instance_owned) {
             bound.instances.tick();
             const snap = bound.instances.snapshot();
-            if (snap.phase == .working) return;
+            if (snap.phase == .working) {
+                if (job.task) |task| task.reportDetails(snap.details);
+                return;
+            }
             if (snap.operation != .creating) {
                 core.fail(error.InstancePublicationOwnershipLost);
                 return;

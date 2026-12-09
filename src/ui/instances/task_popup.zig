@@ -233,10 +233,16 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
             .background = false,
         });
         defer footer.deinit();
-        const button_width = @min(theme.style.dialogs.task_action_width, footer.data().contentRect().w);
         const unfinished = ui.task.phase == .working or ui.task.phase == .awaiting_publication;
+        const can_background = ui.task.phase == .working and ui.pending == null;
+        const avail_w = footer.data().contentRect().w;
+        const button_width = if (can_background)
+            @min(theme.style.dialogs.task_action_width, @max(0, (avail_w - theme.spacing.action_gap) / 2))
+        else
+            @min(theme.style.dialogs.task_action_width, avail_w);
         const allowed = ui.pending == null and (!unfinished or ui.task_can_cancel);
         const finished_install = ui.task.operation == .creating and ui.task.phase == .complete;
+        if (can_background and deleteModalButton(@src(), "后台运行", "instance-task-background", true, false, button_width, false)) ui.queue(.background_task, null);
         if (deleteModalButton(@src(), if (unfinished) "取消" else if (finished_install) "完成" else "关闭", if (unfinished) "instance-task-cancel" else "instance-task-close", allowed, true, button_width, dvui.firstFrame(modal.data().id))) ui.queue(if (unfinished) .cancel else .close_task, null);
     }
     const body = components.scrollArea(@src(), .{ .horizontal = .none, .vertical = if (deleting) .auto else .none }, .{

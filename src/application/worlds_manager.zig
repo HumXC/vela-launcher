@@ -453,8 +453,9 @@ pub const Manager = struct {
         if (request == .copy and self.isRunning(request.copy.target.id)) return error.InstanceRunning;
         const job = try Job.create(self.allocator, self.io, self.paths, selected.instance, request, self.options);
         errdefer job.destroy();
-        const label = try std.fmt.allocPrint(job.arena.allocator(), "{s}: {s}", .{ title(request), requestFolder(request) });
-        job.task = try self.registry.create(taskKind(request), label);
+        const is_primary = request == .backup or request == .copy or request == .restore or request == .delete;
+        const label = try std.fmt.allocPrint(job.arena.allocator(), "{s} · {s}", .{ title(request), requestFolder(request) });
+        job.task = if (is_primary) try self.registry.createPrimary(taskKind(request), label) else try self.registry.create(taskKind(request), label);
         self.pending = job;
         self.operation_failure = null;
     }

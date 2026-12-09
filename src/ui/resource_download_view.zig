@@ -437,7 +437,7 @@ fn proposalBelongs(ui: *state.Ui, proposal: *const content.Proposal) bool {
     return ui.currentProposal(.{ .proposal = proposal });
 }
 pub fn drawDialogs(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool) void {
-    if (ui.task_state != .none) {
+    if (ui.task_state != .none and !ui.task_backgrounded) {
         drawTask(ui, snapshot, allowed);
         return;
     }

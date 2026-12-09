@@ -606,7 +606,14 @@ pub const Manager = struct {
             if (request == .prepare or request == .update or request == .import_pack or request == .inspected_pack or request == .remove or request == .commit or request == .recover) job.cleanup_preview = self.proposal_job;
         }
         const kind: tasks.Kind = if (request == .import_pack or request == .inspected_pack or request == .resolve_pack_references or (request == .prepare and request.prepare.kind == .modpack) or (request == .update and request.update.kind == .modpack)) .modpack_install else .mod_install;
-        const task = try self.registry.create(kind, title(request));
+        const is_primary = request == .commit or request == .import_pack or request == .inspected_pack or request == .recover;
+        const task_title = switch (request) {
+            .commit => try std.fmt.allocPrint(job.arena.allocator(), "安装资源 · {s}", .{instance.name}),
+            .import_pack, .inspected_pack => "导入整合包",
+            .recover => try std.fmt.allocPrint(job.arena.allocator(), "恢复资源安装 · {s}", .{instance.name}),
+            else => title(request),
+        };
+        const task = if (is_primary) try self.registry.createPrimary(kind, task_title) else try self.registry.create(kind, task_title);
         job.task = task;
         self.registry.start(task) catch |err| {
             self.registry.finish(task, .{ .failed = err });

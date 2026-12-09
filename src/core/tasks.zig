@@ -19,7 +19,15 @@ pub const Kind = enum {
     credential_update,
 };
 
-pub const State = enum { queued, running, canceling, canceled, succeeded, failed };
+pub const State = enum { queued, running, paused, canceling, canceled, succeeded, failed };
+pub const Mode = enum { foreground, background };
+pub const ActionKind = enum { none, open_instance, open_logs };
+pub const Capabilities = struct {
+    pausable: bool = false,
+    cancelable: bool = true,
+    persistent: bool = false,
+    indeterminate: bool = false,
+};
 pub const Stage = enum {
     queued,
     metadata,
@@ -136,6 +144,11 @@ pub const Task = struct {
     id: u64,
     title: []const u8,
     kind: Kind,
+    primary: bool = false,
+    mode: Mode = .foreground,
+    capabilities: Capabilities = .{},
+    action_kind: ActionKind = .none,
+    action_target: ?[]u8 = null,
     state: State = .queued,
     failure: ?anyerror = null,
     cancellation: std.atomic.Value(bool) = .init(false),
@@ -223,6 +236,35 @@ pub const Registry = struct {
         return task;
     }
 
+    /// Creates a user-facing primary task shown in the global background task drawer.
+    pub fn createPrimary(self: *Registry, kind: Kind, title: []const u8) !*Task {
+        const task = try self.create(kind, title);
+        task.primary = true;
+        return task;
+    }
+
+    pub fn setMode(self: *Registry, id: u64, mode: Mode) void {
+        for (self.entries.items) |task| {
+            if (task.id == id) {
+                task.mode = mode;
+                return;
+            }
+        }
+    }
+
+    pub fn setCapabilities(self: *Registry, task: *Task, capabilities: Capabilities) void {
+        if (!self.contains(task)) return;
+        task.capabilities = capabilities;
+    }
+
+    pub fn setAction(self: *Registry, task: *Task, kind: ActionKind, target: ?[]const u8) !void {
+        if (!self.contains(task)) return error.UnknownTask;
+        const owned = if (target) |value| try self.allocator.dupe(u8, value) else null;
+        if (task.action_target) |previous| self.allocator.free(previous);
+        task.action_kind = kind;
+        task.action_target = owned;
+    }
+
     pub fn start(self: *Registry, task: *Task) !void {
         if (!self.contains(task)) return error.UnknownTask;
         if (task.state != .queued) return error.InvalidState;
@@ -236,7 +278,7 @@ pub const Registry = struct {
         for (self.entries.items) |task| {
             if (task.id != id) continue;
             switch (task.state) {
-                .queued => task.state = .canceled,
+                .queued, .paused => task.state = .canceled,
                 .running => task.state = .canceling,
                 .canceling => {},
                 .canceled, .succeeded, .failed => return false,
@@ -337,6 +379,7 @@ pub const Registry = struct {
     }
 
     fn destroy(self: *Registry, task: *Task) void {
+        if (task.action_target) |target| self.allocator.free(target);
         self.allocator.free(task.title);
         self.allocator.destroy(task);
     }
@@ -344,7 +387,7 @@ pub const Registry = struct {
 
 fn terminal(state: State) bool {
     return switch (state) {
-        .queued, .running, .canceling => false,
+        .queued, .running, .paused, .canceling => false,
         .canceled, .succeeded, .failed => true,
     };
 }

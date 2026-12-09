@@ -98,6 +98,7 @@ pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime f
         defer actions.deinit();
         const ready = allowed and !snapshot.busy;
         if (ui.task_state == .running) {
+            if (components.button(@src(), "后台运行", .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "resource-task-background" })) ui.queue(.background);
             if (components.button(@src(), "取消任务", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-cancel" })) ui.queue(.cancel);
         } else if (snapshot.recovery_required) {
             if (snapshot.transactions.len > 0 and components.button(@src(), "恢复安装状态", .{ .enabled = ready, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-recover" })) ui.queue(.{ .recover = snapshot.transactions[0] });

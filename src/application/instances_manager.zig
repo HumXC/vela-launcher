@@ -590,8 +590,13 @@ pub const Manager = struct {
             job.leased = true;
         }
         errdefer self.release(job);
-        const title = try std.fmt.allocPrint(job.arena.allocator(), "{s}: {s}", .{ @tagName(operation), instance.name });
-        job.task = try self.registry.create(.game_install, title);
+        const is_primary = operation == .deleting;
+        const title = switch (operation) {
+            .creating => try std.fmt.allocPrint(job.arena.allocator(), "创建实例 · {s}", .{instance.name}),
+            .deleting => try std.fmt.allocPrint(job.arena.allocator(), "删除实例 · {s}", .{instance.name}),
+            else => try std.fmt.allocPrint(job.arena.allocator(), "{s}: {s}", .{ @tagName(operation), instance.name }),
+        };
+        job.task = if (is_primary) try self.registry.createPrimary(.game_install, title) else try self.registry.create(.game_install, title);
         job.task_id = job.task.?.id;
         self.startTaskJob(job) catch |err| {
             self.finishTask(job, .{ .failed = err });

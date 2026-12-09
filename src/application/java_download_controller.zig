@@ -426,9 +426,9 @@ pub const Controller = struct {
         job.service_adapter.io = self.io;
         job.service_adapter.cache_root = if (self.cache_root) |path| try job.arena.allocator().dupe(u8, path) else null;
         job.transport = self.fixture_transport orelse job.service_adapter.transport();
-        const title = try std.fmt.allocPrint(self.allocator, "Java {d} · {s}", .{ request.major, if (request.vendor == .azul) "Azul Zulu CA" else "Microsoft OpenJDK" });
+        const title = try std.fmt.allocPrint(self.allocator, "下载 Java {d} · {s}", .{ request.major, if (request.vendor == .azul) "Azul Zulu CA" else "Microsoft OpenJDK" });
         defer self.allocator.free(title);
-        job.task = try self.registry.create(.java_download, title);
+        job.task = try self.registry.createPrimary(.java_download, title);
         self.registry.start(job.task.?) catch |err| {
             self.registry.finish(job.task.?, .{ .failed = err });
             job.task = null;

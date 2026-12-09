@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const dvui = @import("dvui");
 const tasks = @import("../core/tasks.zig");
 const theme = @import("theme.zig");
@@ -11,9 +12,28 @@ pub const Options = struct {
     compact: bool = false,
 };
 
+const DrawerState = struct {
+    open: bool = false,
+    target_open: bool = false,
+    slide_from: f32 = 0,
+    slide_to: f32 = 0,
+    drawer_rect: ?dvui.Rect.Physical = null,
+    tab_rect: ?dvui.Rect.Physical = null,
+};
+
+fn animLerp(id: dvui.Id, name: []const u8, from: f32, to: f32) f32 {
+    const progress = if (dvui.animationGet(id, name)) |a| a.value() else 1.0;
+    return from + (to - from) * progress;
+}
+
+pub const DrawerAction = union(enum) {
+    open_instance: []const u8,
+    open_logs,
+};
+
 fn active(state: tasks.State) bool {
     return switch (state) {
-        .queued, .running, .canceling => true,
+        .queued, .running, .paused, .canceling => true,
         .canceled, .succeeded, .failed => false,
     };
 }
@@ -22,6 +42,7 @@ fn stateName(state: tasks.State) []const u8 {
     return switch (state) {
         .queued => "等待中",
         .running => "进行中",
+        .paused => "已暂停",
         .canceling => "正在取消",
         .canceled => "已取消",
         .succeeded => "已完成",
@@ -176,6 +197,549 @@ pub fn drawWithOptions(registry: *tasks.Registry, options: Options) !void {
         .cancel => |id| _ = registry.cancel(id),
         .dismiss => |id| _ = registry.dismiss(id),
     };
+}
+
+const DrawerCardItem = struct {
+    id: u64,
+    title: []const u8,
+    state: tasks.State,
+    progress: tasks.Progress,
+    capabilities: tasks.Capabilities = .{},
+    action_kind: tasks.ActionKind = .none,
+    action_target: ?[]const u8 = null,
+    failure_name: ?[]const u8,
+};
+
+const CardClick = enum { none, close, open_action };
+
+fn drawSubtleIconButton(src: std.builtin.SourceLocation, tip: []const u8, tag: []const u8, icon: []const u8, side: f32, icon_size: f32) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(src, .{ .draw_focus = false }, .{
+        .tag = tag,
+        .label = .{ .text = tip },
+        .gravity_x = 1,
+        .gravity_y = 0.5,
+        .min_size_content = dvui.Size.all(side),
+        .max_size_content = .size(dvui.Size.all(side)),
+        .padding = R.all(0),
+        .margin = .{ .x = 8 },
+        .border = R.all(0),
+        .corners = .all(side / 2),
+        .background = true,
+        .color_fill = .{ .color = theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.colors.selected_surface },
+        .color_fill_press = .{ .color = theme.colors.pressed_surface },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    components.fixedIcon(@src(), tip, icon, icon_size, .{
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .color_text = .{ .color = if (btn.hovered() or btn.pressed()) theme.colors.foreground else theme.colors.muted },
+    });
+    const clicked = btn.clicked();
+    const id = btn.data().id;
+    const rect = btn.data().borderRectScale().r;
+    btn.deinit();
+    components.tooltip(src, id, rect, tip);
+    return clicked;
+}
+
+fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
+    const is_active = active(item.state);
+    const card = dvui.box(@src(), .{ .dir = .vertical }, .{
+        .id_extra = id_extra,
+        .tag = components.fmt("task-drawer-card-{d}", .{item.id}),
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .padding = .{ .x = 12, .w = 12, .y = 10, .h = 10 },
+        .margin = .{ .h = 8 },
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.colors.surface },
+        .color_border = .{ .color = if (item.state == .failed) theme.colors.danger else theme.colors.outline },
+    });
+    defer card.deinit();
+
+    const status_text = if (item.state == .failed)
+        components.fmt("失败：{s}", .{item.failure_name orelse "未知错误"})
+    else if (is_active)
+        if (item.progress.total) |total|
+            components.fmt("{s} · {s} ({d}/{d})", .{ stateName(item.state), stageName(item.progress.stage), item.progress.completed, total })
+        else
+            components.fmt("{s} · {s}", .{ stateName(item.state), stageName(item.progress.stage) })
+    else
+        stateName(item.state);
+    const status_color = switch (item.state) {
+        .failed => theme.colors.danger,
+        .succeeded => theme.colors.accent,
+        else => theme.colors.muted,
+    };
+
+    var result: CardClick = .none;
+    if (is_active) {
+        const top_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = .{ .h = 4 },
+            .background = false,
+        });
+        if (item.capabilities.cancelable and (item.state == .queued or item.state == .running or item.state == .paused)) {
+            if (drawSubtleIconButton(@src(), "取消任务", components.fmt("task-drawer-cancel-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
+        }
+        dvui.labelNoFmt(@src(), item.title, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = theme.bodyFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+        });
+        top_row.deinit();
+
+        const meta_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = .{ .h = 8 },
+            .background = false,
+        });
+        if (item.progress.total) |total| {
+            if (total > 0) {
+                const pct: usize = @intFromFloat(@round(fraction(item.progress) * 100));
+                dvui.labelNoFmt(@src(), components.fmt("{d}%", .{pct}), .{ .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .gravity_x = 1,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .background = false,
+                    .padding = R.all(0),
+                    .margin = .{ .x = 8 },
+                });
+            }
+        }
+        dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = theme.captionFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .color_text = .{ .color = status_color },
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+        });
+        meta_row.deinit();
+
+        if (!item.capabilities.indeterminate) {
+            dvui.progress(@src(), .{
+                .percent = fraction(item.progress),
+                .color = if (item.state == .paused) theme.colors.muted else theme.colors.accent,
+            }, .{
+                .expand = .horizontal,
+                .min_size_content = .height(6),
+                .max_size_content = .height(6),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .corners = .all(3),
+            });
+        }
+    } else {
+        const body_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        if (drawSubtleIconButton(@src(), "移除记录", components.fmt("task-drawer-dismiss-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
+        const info_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        dvui.labelNoFmt(@src(), item.title, .{ .ellipsize = true }, .{
+            .font = theme.bodyFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .background = false,
+            .padding = R.all(0),
+            .margin = .{ .h = 4 },
+        });
+        dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true }, .{
+            .font = theme.captionFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .color_text = .{ .color = status_color },
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+        });
+        info_col.deinit();
+        body_row.deinit();
+        if (item.state == .succeeded and item.action_kind != .none) {
+            const action_label = switch (item.action_kind) {
+                .open_instance => "查看实例",
+                .open_logs => "查看日志",
+                .none => "",
+            };
+            const action_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = .{ .y = 8 },
+                .background = false,
+            });
+            if (components.button(@src(), action_label, .{
+                .gravity_x = 1,
+                .min_width = 0,
+                .tag = components.fmt("task-drawer-open-{d}", .{item.id}),
+            })) result = .open_action;
+            action_row.deinit();
+        }
+    }
+
+    return result;
+}
+
+/// Global right-edge pull-tab and slide-out background task drawer.
+pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
+    if (builtin.is_test) return null;
+
+    const screen = dvui.windowRect();
+    if (screen.w < 240 or screen.h < 200) return null;
+
+    const drawer_id = dvui.currentWindow().data().id.update("vela-task-drawer");
+    const state = dvui.dataGetPtrDefault(null, drawer_id, "_vela_task_drawer", DrawerState, .{});
+
+    const entries = registry.tasks();
+
+    var active_count: usize = 0;
+    var finished_count: usize = 0;
+    var failed_count: usize = 0;
+    for (entries) |entry| {
+        if (!entry.primary) continue;
+        if (active(entry.state)) active_count += 1 else finished_count += 1;
+        if (entry.state == .failed) failed_count += 1;
+    }
+
+    // Close drawer on Escape or outside click when open.
+    if (state.open) {
+        for (dvui.events()) |event| {
+            if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                state.open = false;
+                break;
+            }
+            if (event.evt == .mouse and event.evt.mouse.action == .press) {
+                const in_drawer = if (state.drawer_rect) |rect| rect.contains(event.evt.mouse.p) else false;
+                const in_tab = if (state.tab_rect) |rect| rect.contains(event.evt.mouse.p) else false;
+                if (!in_drawer and !in_tab) {
+                    state.open = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    const current_t = animLerp(drawer_id, "task-drawer-slide", state.slide_from, state.slide_to);
+    if (state.open != state.target_open) {
+        state.target_open = state.open;
+        state.slide_from = current_t;
+        state.slide_to = if (state.open) 1.0 else 0.0;
+        dvui.animation(drawer_id, "task-drawer-slide", .{ .end_time = 200_000, .easing = dvui.easing.outCubic });
+    }
+    const slide_t = std.math.clamp(animLerp(drawer_id, "task-drawer-slide", state.slide_from, state.slide_to), 0, 1);
+
+    const drawer_margin: f32 = theme.spacing.page_margin;
+    const drawer_w: f32 = @min(@as(f32, 344), @max(240, screen.w - 48));
+    const drawer_h: f32 = @max(180, screen.h - 2 * drawer_margin);
+    const drawer_x: f32 = screen.x + screen.w - (drawer_w + drawer_margin) * slide_t;
+    const drawer_y: f32 = screen.y + drawer_margin;
+
+    // 1. Edge-docked pull-tab handle
+    const tab_w: f32 = 24;
+    const tab_h: f32 = 54;
+    const tab_edge_inset: f32 = 4;
+    const tab_gap: f32 = 6 * slide_t;
+    const tab_x: f32 = @max(screen.x + 4, @min(screen.x + screen.w - tab_w - tab_edge_inset, drawer_x - tab_w - tab_gap));
+    const tab_y: f32 = screen.y + (screen.h - tab_h) / 2;
+
+    {
+        const tab_radius: f32 = tab_w / 2;
+        const tab_border = if (active_count > 0) theme.colors.accent else if (failed_count > 0) theme.colors.danger else theme.colors.outline;
+        var tab_float: dvui.FloatingWidget = undefined;
+        tab_float.init(@src(), .{}, .{
+            .rect = .{ .x = tab_x, .y = tab_y, .w = tab_w, .h = tab_h },
+            .tag = "task-drawer-handle",
+            .border = R.all(1),
+            .corners = .all(tab_radius),
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = tab_border },
+        });
+        defer tab_float.deinit();
+        theme.floatingPanelBackground(tab_float.data(), dvui.CornerRect.all(tab_radius), tab_border, false);
+        state.tab_rect = tab_float.data().borderRectScale().r;
+
+        const tip = if (active_count > 0)
+            components.fmt("后台任务（{d} 项进行中）", .{active_count})
+        else if (failed_count > 0)
+            components.fmt("后台任务（{d} 项失败）", .{failed_count})
+        else
+            "后台任务";
+
+        var handle_btn: dvui.ButtonWidget = undefined;
+        handle_btn.init(@src(), .{ .draw_focus = false }, .{
+            .tag = "task-drawer-toggle",
+            .label = .{ .text = tip },
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(tab_radius),
+            .background = true,
+            .color_fill = .{ .color = theme.style.colors.transparent },
+            .color_fill_hover = .{ .color = theme.colors.selected_surface },
+            .color_fill_press = .{ .color = theme.colors.pressed_surface },
+        });
+        handle_btn.processEvents();
+        theme.surface.buttonBackground(&handle_btn);
+
+        const icon_color = if (active_count > 0)
+            theme.colors.accent
+        else if (failed_count > 0)
+            theme.colors.danger
+        else
+            theme.colors.foreground;
+
+        if (state.open) {
+            components.fixedIcon(@src(), "收起后台任务抽屉", dvui.entypo.chevron_right, 15, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = icon_color },
+            });
+        } else if (active_count > 0) {
+            dvui.labelNoFmt(@src(), components.fmt("{d}", .{active_count}), .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                .font = theme.bodyFont(),
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = theme.colors.accent },
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+            });
+        } else {
+            components.fixedIcon(@src(), "展开后台任务抽屉", dvui.entypo.chevron_left, 15, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = icon_color },
+            });
+        }
+
+        const btn_id = handle_btn.data().id;
+        const btn_rect = handle_btn.data().borderRectScale().r;
+        const toggled = handle_btn.clicked();
+        handle_btn.deinit();
+        components.tooltip(@src(), btn_id, btn_rect, tip);
+        if (toggled) state.open = !state.open;
+    }
+
+    // 2. Slide-out glass drawer panel
+    if (slide_t <= 0.01) {
+        state.drawer_rect = null;
+        return null;
+    }
+
+    const Action = union(enum) { cancel: u64, dismiss: u64, clear_finished };
+    var pending_action: ?Action = null;
+    var nav_action: ?DrawerAction = null;
+
+    {
+        const drawer_radius = theme.sidebarRadius();
+        var drawer_float: dvui.FloatingWidget = undefined;
+        drawer_float.init(@src(), .{}, .{
+            .rect = .{ .x = drawer_x, .y = drawer_y, .w = drawer_w, .h = drawer_h },
+            .tag = "task-drawer-panel",
+            .border = R.all(1),
+            .corners = .all(drawer_radius),
+            .padding = R.all(theme.spacing.sidebar_padding),
+            .margin = R.all(0),
+            .background = false,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = theme.colors.outline },
+        });
+        defer drawer_float.deinit();
+        theme.floatingPanelBackground(drawer_float.data(), dvui.CornerRect.all(drawer_radius), theme.colors.outline, slide_t >= 0.99);
+        state.drawer_rect = drawer_float.data().borderRectScale().r;
+
+        // Header row
+        {
+            const header_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = .{ .h = 10 },
+                .background = false,
+            });
+            defer header_row.deinit();
+
+            if (finished_count > 0) {
+                if (drawSubtleIconButton(@src(), "清空已完成任务", "task-drawer-clear", dvui.entypo.trash, 28, 14)) {
+                    pending_action = .clear_finished;
+                }
+            }
+
+            const title_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), "后台任务", .{ .ellipsize = true }, .{
+                .font = theme.headingFont(),
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+            });
+            const subtitle = if (active_count > 0)
+                components.fmt("{d} 项进行中", .{active_count})
+            else
+                "当前空闲";
+            dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true }, .{
+                .font = theme.captionFont(),
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .color_text = .{ .color = if (active_count > 0) theme.colors.accent else theme.colors.muted },
+                .background = false,
+                .padding = R.all(0),
+                .margin = .{ .y = 2 },
+            });
+            title_col.deinit();
+        }
+
+        const divider = dvui.box(@src(), .{}, .{
+            .expand = .horizontal,
+            .min_size_content = .{ .h = 1 },
+            .max_size_content = .height(1),
+            .padding = R.all(0),
+            .margin = .{ .h = 10 },
+            .background = true,
+            .color_fill = .{ .color = theme.colors.outline },
+            .role = .none,
+        });
+        divider.deinit();
+
+        const scroll = components.scrollBody(@src());
+        defer scroll.deinit();
+
+        if (active_count == 0 and finished_count == 0) {
+            dvui.labelNoFmt(@src(), "当前没有后台任务", .{ .align_x = 0.5 }, .{
+                .expand = .horizontal,
+                .color_text = .{ .color = theme.colors.muted },
+                .padding = .{ .y = 24, .h = 12 },
+                .margin = R.all(0),
+                .background = false,
+            });
+        } else {
+            if (active_count > 0) {
+                dvui.labelNoFmt(@src(), components.fmt("进行中 ({d})", .{active_count}), .{}, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .background = false,
+                    .padding = R.all(0),
+                    .margin = .{ .h = 6 },
+                });
+                var i = entries.len;
+                while (i > 0) {
+                    i -= 1;
+                    const entry = entries[i];
+                    if (!entry.primary or !active(entry.state)) continue;
+                    switch (drawDrawerCard(.{
+                        .id = entry.id,
+                        .title = entry.title,
+                        .state = entry.state,
+                        .progress = entry.progress(),
+                        .capabilities = entry.capabilities,
+                        .action_kind = entry.action_kind,
+                        .action_target = entry.action_target,
+                        .failure_name = if (entry.failure) |f| @errorName(f) else null,
+                    }, @truncate(entry.id))) {
+                        .close => pending_action = .{ .cancel = entry.id },
+                        .open_action => {
+                            if (entry.action_kind == .open_logs) {
+                                nav_action = .open_logs;
+                                state.open = false;
+                            }
+                        },
+                        .none => {},
+                    }
+                }
+            }
+
+            if (finished_count > 0) {
+                dvui.labelNoFmt(@src(), components.fmt("最近记录 ({d})", .{finished_count}), .{}, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .background = false,
+                    .padding = R.all(0),
+                    .margin = .{ .y = if (active_count > 0) 6 else 0, .h = 6 },
+                });
+                var i = entries.len;
+                while (i > 0) {
+                    i -= 1;
+                    const entry = entries[i];
+                    if (!entry.primary or active(entry.state)) continue;
+                    switch (drawDrawerCard(.{
+                        .id = entry.id,
+                        .title = entry.title,
+                        .state = entry.state,
+                        .progress = entry.progress(),
+                        .capabilities = entry.capabilities,
+                        .action_kind = entry.action_kind,
+                        .action_target = entry.action_target,
+                        .failure_name = if (entry.failure) |f| @errorName(f) else null,
+                    }, @truncate(entry.id))) {
+                        .close => pending_action = .{ .dismiss = entry.id },
+                        .open_action => {
+                            switch (entry.action_kind) {
+                                .open_instance => if (entry.action_target) |target| {
+                                    nav_action = .{ .open_instance = target };
+                                    state.open = false;
+                                },
+                                .open_logs => {
+                                    nav_action = .open_logs;
+                                    state.open = false;
+                                },
+                                .none => {},
+                            }
+                        },
+                        .none => {},
+                    }
+                }
+            }
+        }
+    }
+
+    if (pending_action) |act| {
+        switch (act) {
+            .cancel => |id| _ = registry.cancel(id),
+            .dismiss => |id| _ = registry.dismiss(id),
+            .clear_finished => registry.pruneFinished(0),
+        }
+    }
+    return nav_action;
 }
 
 test "task rows distinguish every outcome and cap only finished history" {

@@ -21,10 +21,21 @@ pub fn setPanelBackdrop(image: ?*background.Image, settings: appearance.Settings
 }
 
 /// Queue before modal paint; execution captures every already composited lower layer.
+fn canCaptureBackdrop(region: dvui.RectScale) bool {
+    if (backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100) return false;
+    if (region.r.w < 1 or region.r.h < 1) return false;
+    const radius: f32 = @floatFromInt(backdrop_settings.panel_blur);
+    const pad = @ceil(radius * region.s);
+    const win_r = dvui.windowRectScale().r;
+    if (region.r.x < win_r.x + pad or region.r.y < win_r.y + pad) return false;
+    if (region.r.x + region.r.w > win_r.x + win_r.w - pad or region.r.y + region.r.h > win_r.y + win_r.h - pad) return false;
+    return true;
+}
+
 pub fn modalBackdrop(region: dvui.RectScale, corners: dvui.CornerRect) void {
     // The testing backend intentionally has no pixel capture capability.
     if (comptime dvui.Backend.support_read_pixels) {
-        if (backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100) return;
+        if (!canCaptureBackdrop(region)) return;
         dvui.currentWindow().addRenderCommand(.{ .backdrop = .{
             .region = region,
             .corners = corners,
@@ -115,7 +126,7 @@ fn popupBackdrop(data: *dvui.WidgetData) void {
     const region = target.borderRectScale();
     const corners = dvui.CornerRect.all(controlRadius());
     const previous_clip = dvui.clipGet();
-    dvui.clipSet(region.r);
+    dvui.clipSet(region.r.intersect(dvui.windowRectScale().r));
     defer dvui.clipSet(previous_clip);
     modalBackdrop(region, corners);
     if (comptime dvui.Backend.support_read_pixels) {
@@ -136,6 +147,39 @@ pub fn popupBackground(data: *dvui.WidgetData) void {
     const corners = dvui.CornerRect.all(controlRadius());
     surface.fill(region, corners, .{ .color = panelColor(colors.surface) });
     surface.outlineRect(region, corners, 1, .{ .color = colors.control_outline });
+}
+
+/// Paints a floating glass panel matching the main sidebar material, with custom
+/// corner radius and outline color. Uses live backdrop capture only when allowed
+/// and safely inside window bounds, falling back to the blurred wallpaper surface
+/// so edge-docked or sliding panels never trigger out-of-bounds readPixels errors.
+pub fn floatingPanelBackground(data: *dvui.WidgetData, corners: dvui.CornerRect, border_color: dvui.Color, allow_live_blur: bool) void {
+    const region = data.borderRectScale();
+    const color = dvui.ColorOrGradient{ .color = panelColor(colors.surface) };
+    if (allow_live_blur and popupBlurActive() and canCaptureBackdrop(region)) {
+        const previous_clip = dvui.clipGet();
+        dvui.clipSet(region.r.intersect(dvui.windowRectScale().r));
+        defer dvui.clipSet(previous_clip);
+        modalBackdrop(region, corners);
+        surface.fill(region, corners, color);
+        surface.outlineRect(region, corners, 1, .{ .color = border_color });
+        return;
+    }
+    if (backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image and data.visible()) {
+        if (surface.Material.start(region, corners)) |m| {
+            var material = m;
+            defer material.finish();
+            var settings = backdrop_settings;
+            settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+            background.drawRegion(backdrop_image.?, settings, backdrop_screen, material.bounds(), .{});
+            surface.fill(material.bounds(), .{}, color);
+        } else {
+            surface.fill(region, corners, color);
+        }
+    } else {
+        surface.fill(region, corners, color);
+    }
+    surface.outlineRect(region, corners, 1, .{ .color = border_color });
 }
 
 pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {

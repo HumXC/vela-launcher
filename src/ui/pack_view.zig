@@ -16,7 +16,7 @@ const favorites_batch_mod = @import("../application/favorites_batch_installer.zi
 const favorites_picker = @import("favorites_install_picker.zig");
 
 pub const Route = enum { catalog, detail, local, confirm };
-pub const Intent = union(enum) { search, refresh, page: u32, project: usize, back, import_file, choose_archive, inspect_archive, prepare, install, cancel, dismiss, retry_publication, view_instance, manual: usize, optional: struct { index: usize, include: bool } };
+pub const Intent = union(enum) { search, refresh, page: u32, project: usize, back, import_file, choose_archive, inspect_archive, prepare, install, background, cancel, dismiss, retry_publication, view_instance, manual: usize, optional: struct { index: usize, include: bool } };
 pub const Task = enum { none, working, complete, failed, canceled };
 pub const Manual = struct { path: []const u8, url: []const u8, index: usize, verified: bool = false };
 pub const Presentation = struct {
@@ -515,7 +515,10 @@ pub fn dialogs(ui: *Ui, state: Presentation, allowed: bool) void {
     if (state.task == .working) {
         if (state.publication_pending) {
             if (components.button(@src(), "重试保存配置", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.retry_publication);
-        } else if (components.button(@src(), if (state.canceling) "正在取消…" else "取消任务", .{ .enabled = allowed and !state.canceling, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
+        } else {
+            if (!state.canceling and components.button(@src(), "后台运行", .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "pack-task-background" })) ui.queue(.background);
+            if (components.button(@src(), if (state.canceling) "正在取消…" else "取消任务", .{ .enabled = allowed and !state.canceling, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
+        }
     } else if (state.task == .complete) {
         if (components.button(@src(), "查看实例", .{ .enabled = allowed, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.view_instance);
     } else {

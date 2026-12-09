@@ -424,6 +424,10 @@ pub const Page = struct {
                 }
                 self.ui.task_visible = true;
             },
+            .background => {
+                self.ui.task_visible = false;
+                self.ui.route = self.ui.return_route;
+            },
             .cancel => self.installer.cancel(services),
             .dismiss => {
                 self.ui.task_visible = false;

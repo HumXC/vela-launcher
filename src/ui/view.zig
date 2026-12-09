@@ -23,6 +23,7 @@ const avatar_image = @import("avatar_image.zig");
 const server_manager = @import("../application/server_manager.zig");
 const servers_view = @import("servers_view.zig");
 const logs_view = @import("logs_view.zig");
+const tasks_view = @import("tasks_view.zig");
 const worlds_manager = @import("../application/worlds_manager.zig");
 const worlds_view = @import("worlds_view.zig");
 const accounts_manager = @import("../application/accounts_manager.zig");
@@ -215,7 +216,7 @@ fn serviceGates(services: Services) @import("../application/creation_runtime.zig
 fn gatedTaskActionAllowed(action: ?instances_view.Action, allow_mutations: bool) bool {
     if (!allow_mutations) return false;
     return switch (action orelse return false) {
-        .cancel, .close_task => true,
+        .cancel, .background_task, .close_task => true,
         else => false,
     };
 }
@@ -349,6 +350,13 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         };
         if (root.showSecond()) try content(model, snapshot, &pending, manager, java_ui, launcher, services);
     }
+    if (try tasks_view.drawDrawer(services.tasks)) |drawer_action| switch (drawer_action) {
+        .open_instance => |instance_id| {
+            if (services.instances_ui) |ui| ui.queue(.select, instance_id);
+            model.panel = .instances;
+        },
+        .open_logs => model.panel = .logs,
+    };
     if (services.packs) |packs| @import("pack_view.zig").dialogs(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations);
     if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogsWithUpdater(model, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.content_updater);
     if (services.instances_ui) |ui| if (ui.manage_requested) {
@@ -889,7 +897,7 @@ fn syncSelectedGame(model: *state.Model, document: *const config.Document) void 
 test "foreground task cancellation and acknowledgement bypass only page gates" {
     inline for (@typeInfo(instances_view.Action).@"enum".field_values) |value| {
         const action: instances_view.Action = @fromBackingInt(@intCast(value));
-        try std.testing.expectEqual(action == .cancel or action == .close_task, gatedTaskActionAllowed(action, true));
+        try std.testing.expectEqual(action == .cancel or action == .background_task or action == .close_task, gatedTaskActionAllowed(action, true));
         try std.testing.expect(!gatedTaskActionAllowed(action, false));
     }
     try std.testing.expect(!gatedTaskActionAllowed(null, true));

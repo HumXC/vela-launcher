@@ -28,7 +28,7 @@ pub const metrics = struct {
 pub const Mode = enum { none, create, packs, options, delete_confirm };
 pub const CreateStep = enum { version, loader, confirm };
 pub const VersionFilter = enum { release, snapshot, old };
-pub const Action = enum { create, packs, edit, ask_delete, select, submit, confirm, close, cancel, close_task, retry_publication, choose_base, choose_loader_kind, choose_loader, load_loaders, next_step, previous_step, save_navigation, discard_navigation, cancel_navigation, leave };
+pub const Action = enum { create, packs, edit, ask_delete, select, submit, confirm, close, cancel, background_task, close_task, retry_publication, choose_base, choose_loader_kind, choose_loader, load_loaders, next_step, previous_step, save_navigation, discard_navigation, cancel_navigation, leave };
 pub const Pending = struct { action: Action, text: ?[]u8 = null, kind: config.Loader = .vanilla, force_refresh: bool = false };
 
 /// Mutually exclusive dirty-navigation state; makes prompt-without-target impossible.
@@ -210,6 +210,7 @@ pub const Ui = struct {
     failure: ?anyerror = null,
     alerted_failure: ?anyerror = null,
     task: task_view.State = .{},
+    task_backgrounded: bool = false,
     task_can_cancel: bool = false,
     task_can_retry: bool = false,
     settings_failure_scroll_pending: bool = false,
@@ -439,6 +440,13 @@ fn performDirect(ui: *Ui, store: *config.Store, manager: anytype, p: Pending) !v
                 closeDeleteConfirmation(ui);
             } else ui.reset();
         },
+        .background_task => {
+            if (ui.task.phase == .working) {
+                ui.task.visible = false;
+                ui.task_backgrounded = true;
+                if (ui.mode == .create) ui.reset() else ui.submitted = false;
+            }
+        },
         .close_task => {
             if (ui.task.phase != .working and ui.task.phase != .awaiting_publication) ui.task.visible = false;
         },
@@ -557,7 +565,7 @@ pub fn finishWithManager(ui: *Ui, store: *config.Store, manager: anytype) void {
             if (ui.navigation.isActive() and !ui.submitted) ui.navigation.reopenPrompt();
             return;
         };
-        if (p.action == .close_task or p.action == .cancel) return;
+        if (p.action == .close_task or p.action == .cancel or p.action == .background_task) return;
         ui.failure = null;
     }
     const snapshot = manager.snapshot();
@@ -624,6 +632,16 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
                 ui.task.visible = false;
                 return;
             },
+            .background_task => if (snapshot.phase == .working) {
+                ui.task.visible = false;
+                ui.task_backgrounded = true;
+                if (ui.mode == .create) ui.reset() else ui.submitted = false;
+                return;
+            },
+            .leave => if (ui.task_backgrounded) {
+                ui.exit_requested = true;
+                return;
+            },
             .close_task => if (snapshot.phase == .complete or snapshot.phase == .failed or snapshot.phase == .canceled) {
                 ui.task.visible = false;
             },
@@ -645,9 +663,15 @@ pub fn finishWithPreflight(ui: *Ui, store: *config.Store, manager: anytype, cont
     if (snapshot.phase == .awaiting_publication) ui.failure = snapshot.failure;
     if (snapshot.phase == .complete) {
         ui.creation_active = false;
-        ui.reset();
+        if (ui.task_backgrounded) {
+            ui.task_backgrounded = false;
+            ui.submitted = false;
+        } else {
+            ui.reset();
+        }
     } else if (snapshot.phase == .failed or snapshot.phase == .canceled) {
         ui.creation_active = false;
+        ui.task_backgrounded = false;
         ui.submitted = false;
         ui.failure = snapshot.failure;
     }
@@ -676,6 +700,7 @@ fn startPreflight(ui: *Ui, store: *config.Store, manager: anytype, controller: a
     }
     ui.submitted = true;
     ui.creation_active = true;
+    ui.task_backgrounded = false;
     ui.failure = null;
 }
 
