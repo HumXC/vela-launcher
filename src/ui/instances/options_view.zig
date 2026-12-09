@@ -106,14 +106,15 @@ fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, ta
 }
 
 fn installedDebug(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void {
+    const row_height = theme.style.cards.disclosure_height;
     var control: dvui.ButtonWidget = undefined;
-    control.init(src, .{ .grayed = !enabled, .draw_focus = enabled }, .{ .tag = "instance-settings-debug", .label = .{ .text = "调试启动" }, .role = .ak_switch, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .min_size_content = .{ .h = metrics.control_height }, .padding = R.all(0), .border = R.all(0), .margin = R.all(0), .background = false, .tab_index = if (enabled) null else 0 });
+    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{ .tag = "instance-settings-debug", .label = .{ .text = "调试启动" }, .role = .ak_switch, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .min_size_content = .{ .h = row_height }, .padding = R.all(0), .border = R.all(0), .margin = R.all(0), .background = false, .tab_index = if (enabled) null else 0 });
     defer control.deinit();
     components.buttonState(&control, enabled, false);
     if (enabled and control.clicked()) ui.draft.debug_launch = !ui.draft.debug_launch;
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (ui.draft.debug_launch) .ak_true else .ak_false);
     dvui.labelNoFmt(@src(), "调试启动", .{}, .{ .tag = "instance-settings-debug-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });
-    const track = dvui.box(@src(), .{}, .{ .tag = "instance-settings-debug-switch", .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (metrics.control_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height }, .padding = R.all(0), .margin = R.all(0), .corners = .all(theme.sizing.switch_height / 2), .border = R.all(0), .background = true, .color_fill = .{ .color = if (ui.draft.debug_launch) theme.colors.accent else theme.colors.muted }, .role = .none, .tab_index = 0 });
+    const track = dvui.box(@src(), .{}, .{ .tag = "instance-settings-debug-switch", .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (row_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height }, .padding = R.all(0), .margin = R.all(0), .corners = .all(theme.sizing.switch_height / 2), .border = R.all(0), .background = true, .color_fill = .{ .color = if (ui.draft.debug_launch) theme.colors.accent else theme.colors.muted }, .role = .none, .tab_index = 0 });
     const knob = dvui.box(@src(), .{}, .{ .tag = "instance-settings-debug-knob", .rect = .{ .x = if (ui.draft.debug_launch) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset, .y = theme.sizing.switch_inset, .w = theme.sizing.switch_knob, .h = theme.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(theme.sizing.switch_knob / 2), .color_fill = .{ .color = theme.colors.foreground }, .role = .none, .tab_index = 0 });
     knob.deinit();
     track.deinit();
@@ -187,7 +188,14 @@ pub fn drawEditor(ui: *Ui, manager: *manager_module.Manager, registered_java: []
                 }
             }
             {
-                const panel = components.bentoPanel(@src(), .{ .tag = "instance-debug", .min_size_content = .height(if (side_by_side) field_height else metrics.control_height), .margin = R.all(0) });
+                const debug_pad_x = theme.spacing.panel_padding - theme.sizing.control_border;
+                const debug_pad_y = if (side_by_side) debug_pad_x else theme.style.cards.disclosure_top - theme.sizing.control_border;
+                const panel = components.bentoPanel(@src(), .{
+                    .tag = "instance-debug",
+                    .padding = .{ .x = debug_pad_x, .w = debug_pad_x, .y = debug_pad_y, .h = debug_pad_y },
+                    .min_size_content = .height(if (side_by_side) field_height else theme.style.cards.disclosure_height),
+                    .margin = R.all(0),
+                });
                 defer panel.deinit();
                 installedDebug(ui, @src(), editable);
             }
