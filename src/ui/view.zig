@@ -9,6 +9,7 @@ const tools = @import("tools_view.zig");
 const java = @import("../application/java_manager.zig");
 const java_view = @import("java_view.zig");
 const launch = @import("../application/game_launch.zig");
+const launch_core = @import("../core/minecraft/launch.zig");
 const launch_instance = @import("../application/launch_instance.zig");
 const config = @import("../core/config.zig");
 const instances = @import("../core/instances.zig");
@@ -258,6 +259,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     const canvas_bounds = dvui.parentGet().data().contentRect();
     appearance_view.drawBackground(services.appearance, services.configuration, canvas_bounds);
     discardInactivePickers(model, java_ui, services);
+    if (model.panel == .world_picker and quickPlayInstance(services.configuration.snapshot()) == null) model.panel = .home;
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
     const snapshot = library.snapshot();
     const java_preview = library.previewSnapshot();
@@ -347,7 +349,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                     tools.utilityMenuFooter(model, &pending);
                     if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawSidebar(ui, store, services.allow_mutations);
                 },
-                else => sidebar(model, &pending, services.configuration.snapshot(), services.servers, services.avatars),
+                else => sidebar(model, &pending, services.configuration.snapshot(), services.servers, services.worlds, services.avatars),
             }
         }
         if (services.instances_ui) |ui| if (services.instances) |manager_| {
@@ -453,6 +455,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         const selection_allowed = !gates.instances and model.panel == .versions;
         const transition_allowed = switch (msg) {
             .use_game, .select_instance, .select_server => selection_allowed,
+            .select_world => !gates.instances,
             .start => !gates.instances and !gates.content and !services.java_download.isDeleting(),
             else => true,
         };
@@ -479,10 +482,19 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                 };
                 syncSelectedGame(model, services.configuration.snapshot());
             },
+            .select_world => |folder| if (!gates.instances) {
+                model.launch_error = null;
+                var document = services.configuration.snapshot().*;
+                document.selected_world = folder;
+                services.configuration.update(document) catch |err| {
+                    model.launch_error = err;
+                };
+            },
             .use_game => |name| if (selection_allowed) {
                 const current = services.configuration.snapshot();
                 if (instances.findByName(current, name)) |instance| {
                     var document = current.*;
+                    if (current.selected_instance == null or !std.mem.eql(u8, current.selected_instance.?, instance.id)) document.selected_world = null;
                     document.selected_instance = instance.id;
                     document.selected_server = null;
                     services.configuration.update(document) catch |err| {
@@ -550,7 +562,10 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     } else servers_view.discardPending(services.servers_ui);
     services.logs.finish(launcher);
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
-    if (!gates.worlds) worlds_view.finish(services.worlds_ui, services.configuration, services.worlds);
+    if (!gates.worlds) {
+        worlds_view.finish(services.worlds_ui, services.configuration, services.worlds);
+        syncSidebarWorlds(model, services.configuration.snapshot(), services.worlds);
+    }
     if (services.accounts) |accounts| if (services.accounts_ui) |ui| accounts_view.finishWithAllowed(ui, services.configuration, accounts, !gates.instances);
     // Run packs.finish before instances_view so queued pack navigation settles in the same frame.
     if (services.packs) |packs| if (services.instances_ui) |ui| if (creationServices(services, manager)) |bound| {
@@ -638,13 +653,13 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
     _ = dvui.spacer(src, .{ .min_size_content = .{ .h = height } });
 }
 
-fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, avatars: ?*avatar_manager.Manager) void {
+fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, worlds: *worlds_manager.Manager, avatars: ?*avatar_manager.Manager) void {
     const account = selectedAccount(document);
     const name = if (account) |value| value.name else model.labels.choosePlayer;
     const kind: ?[]const u8 = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else "离线账户") else null;
     const side = components.sidebarPanel(@src());
     defer side.deinit();
-    if (model.panel == .players or model.panel == .versions) {
+    if (model.panel == .players or model.panel == .versions or model.panel == .world_picker) {
         if (components.sidebarFooter(@src(), model.parentLabel(), true)) pending.* = model.parentMessage();
     } else {
         if (components.sidebarFooter(@src(), model.labels.more, true)) pending.* = .open_more;
@@ -699,10 +714,42 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
     if (document.selected_instance) |id| {
         if (instances.findById(document, id)) |instance| {
             if (components.sidebarInstanceItem(@src(), instance.*, .{ .tag = "sidebar-game-target", .gap_after = 0 })) pending.* = game_action;
+            if (launch_core.supportsQuickPlaySingleplayer(instance.minecraft_version)) {
+                gap(@src(), theme.spacing.row_gap);
+                const world_action: state.Msg = if (model.panel == .world_picker) .back else .open_world_picker;
+                if (worlds_view.drawSidebarTarget(@src(), document, instance.*, worlds, width, model.panel == .world_picker)) pending.* = world_action;
+            }
             return;
         }
     }
     if (components.selectionCard(@src(), "choose-game", configuredGameName(model, document), .{ .width = width, .tag = "sidebar-game-target", .nested = true })) pending.* = game_action;
+}
+
+fn quickPlayInstance(document: *const config.Document) ?config.Instance {
+    if (document.selected_server != null) return null;
+    const id = document.selected_instance orelse return null;
+    const instance = instances.findById(document, id) orelse return null;
+    if (!launch_core.supportsQuickPlaySingleplayer(instance.minecraft_version)) return null;
+    return instance.*;
+}
+
+fn syncSidebarWorlds(model: *const state.Model, document: *const config.Document, worlds: *worlds_manager.Manager) void {
+    switch (model.panel) {
+        .home, .players, .versions, .world_picker => {},
+        else => return,
+    }
+    const instance = quickPlayInstance(document) orelse return;
+    if (worlds.hasBackgroundWork()) return;
+    const snap = worlds.snapshot();
+    const matched = if (snap.instance) |current|
+        std.mem.eql(u8, current.id, instance.id) and std.mem.eql(u8, current.name, instance.name)
+    else
+        false;
+    if (!matched) {
+        worlds.select(instance) catch {};
+    } else if (worlds.pollWatch()) {
+        worlds.refreshSilent() catch {};
+    }
 }
 
 fn selectedAccount(document: *const config.Document) ?config.Account {
@@ -804,7 +851,7 @@ fn contentTransitionKey(model: *const state.Model, manager: *const java.Manager,
             if (ui.filter_mode == .kind) h.update(&.{@backingInt(ui.filter_kind)});
             if (ui.filter_mode == .group) h.update(std.mem.sliceTo(&ui.filter_group_id, 0));
         },
-        .worlds => {
+        .worlds, .world_picker => {
             const doc = services.configuration.snapshot();
             const snap = services.worlds.snapshot();
             if (doc.selected_instance) |desired_id| {
@@ -844,6 +891,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
         .home => try drawHome(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .players => drawAccountSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .versions => drawGameSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
+        .world_picker => drawWorldSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .more => switch (model.category) {
             .settings => if (services.cf_credentials) |controller|
                 try settings_view.drawWithCredentials(services.settings, controller, services.configuration.snapshot().settings, gates.content or if (services.content) |content_service| content_service.isBusy() else false)
@@ -903,20 +951,53 @@ pub fn drawAccountSelection(model: *state.Model, process: launch.Snapshot, pendi
     drawLaunchSelection(model, process, pending, services, .account);
 }
 
-fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services, page: enum { game, account }) void {
-    const game_page = page == .game;
-    const frame = dvui.box(@src(), .{}, .{ .tag = if (game_page) "game-selection-layout" else "account-selection-layout", .id_extra = @backingInt(page), .expand = .both, .padding = R.all(0), .margin = R.all(0) });
+pub fn drawWorldSelection(model: *state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services) void {
+    drawLaunchSelection(model, process, pending, services, .world);
+}
+
+fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services, page: enum { game, account, world }) void {
+    const layout_tag: []const u8 = switch (page) {
+        .game => "game-selection-layout",
+        .account => "account-selection-layout",
+        .world => "world-selection-layout",
+    };
+    const footer_tag: []const u8 = switch (page) {
+        .game => "game-selection-footer",
+        .account => "account-selection-footer",
+        .world => "world-selection-footer",
+    };
+    const start_tag: []const u8 = switch (page) {
+        .game => "game-selection-start",
+        .account => "account-selection-start",
+        .world => "world-selection-start",
+    };
+    const body_tag: []const u8 = switch (page) {
+        .game => "game-selection-body",
+        .account => "account-selection-body",
+        .world => "world-selection-body",
+    };
+    const frame = dvui.box(@src(), .{}, .{ .tag = layout_tag, .id_extra = @backingInt(page), .expand = .both, .padding = R.all(0), .margin = R.all(0) });
     defer frame.deinit();
     const bounds = frame.data().contentRect();
-    drawStartFooter(model, process, pending, services, bounds, if (game_page) "game-selection-footer" else "account-selection-footer", if (game_page) "game-selection-start" else "account-selection-start");
-    const body = dvui.box(@src(), .{}, .{ .tag = if (game_page) "game-selection-body" else "account-selection-body", .rect = .{ .x = 0, .y = 0, .w = bounds.w, .h = @max(0, bounds.h - theme.sizing.control_height - theme.spacing.footer_gap) }, .padding = R.all(0), .margin = R.all(0) });
+    drawStartFooter(model, process, pending, services, bounds, footer_tag, start_tag);
+    const body = dvui.box(@src(), .{}, .{ .tag = body_tag, .rect = .{ .x = 0, .y = 0, .w = bounds.w, .h = @max(0, bounds.h - theme.sizing.control_height - theme.spacing.footer_gap) }, .padding = R.all(0), .margin = R.all(0) });
     defer body.deinit();
     const selection_enabled = !serviceGates(services).instances;
-    if (game_page) {
-        game_selection_view.draw(model, pending, services.configuration.snapshot(), services.servers, selection_enabled, model.launch_error);
-    } else if (services.accounts) |accounts| {
-        if (services.accounts_ui) |ui| accounts_view.drawWithEnabled(ui, services.configuration, accounts, services.avatars, selection_enabled);
-    } else components.emptyState(@src(), model.labels.noPlayers);
+    switch (page) {
+        .game => game_selection_view.draw(model, pending, services.configuration.snapshot(), services.servers, selection_enabled, model.launch_error),
+        .account => if (services.accounts) |accounts| {
+            if (services.accounts_ui) |ui| accounts_view.drawWithEnabled(ui, services.configuration, accounts, services.avatars, selection_enabled);
+        } else components.emptyState(@src(), model.labels.noPlayers),
+        .world => {
+            const doc = services.configuration.snapshot();
+            if (quickPlayInstance(doc)) |instance| {
+                switch (worlds_view.drawPicker(doc, instance, services.worlds, selection_enabled, model.launch_error)) {
+                    .none => {},
+                    .select => |folder| pending.* = .{ .select_world = folder },
+                }
+            } else components.emptyState(@src(), "当前实例不支持自动进入存档");
+        },
+    }
 }
 
 fn drawStartFooter(model: *const state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services, bounds: R, footer_tag: []const u8, start_tag: []const u8) void {

@@ -40,6 +40,7 @@ pub const LaunchOptions = struct {
     debug: bool = false,
     identity: ?launch.Identity = null,
     server: ?ServerEndpoint = null,
+    world: ?[]const u8 = null,
     extra_jvm: []const []const u8 = &.{},
     extra_game: []const []const u8 = &.{},
     resolution_width: ?u32 = null,
@@ -581,6 +582,7 @@ fn cloneOptions(a: std.mem.Allocator, options: LaunchOptions) !LaunchOptions {
     if (options.instance_directory) |path| result.instance_directory = try a.dupe(u8, path);
     if (options.metadata_path) |path| result.metadata_path = try a.dupe(u8, path);
     if (options.server) |server| result.server = .{ .address = try a.dupe(u8, server.address), .port = server.port, .name = if (server.name) |name| try a.dupe(u8, name) else null };
+    if (options.world) |folder| result.world = try a.dupe(u8, folder);
     if (options.identity) |identity| result.identity = .{
         .name = try a.dupe(u8, identity.name),
         .uuid = try a.dupe(u8, identity.uuid),
@@ -605,11 +607,17 @@ fn serverHost(server: ServerEndpoint) ![]const u8 {
     return (try servers.validateAddress(server.address, server.port)).host;
 }
 fn hasQuickPlay(version: metadata.version.Version) bool {
+    return hasQuickPlayPlaceholder(version, "$" ++ "{quickPlayMultiplayer}");
+}
+fn hasQuickPlaySingleplayer(version: metadata.version.Version) bool {
+    return hasQuickPlayPlaceholder(version, "$" ++ "{quickPlaySingleplayer}");
+}
+fn hasQuickPlayPlaceholder(version: metadata.version.Version, placeholder: []const u8) bool {
     const arguments = version.arguments orelse return false;
     for (arguments.game orelse return false) |argument| switch (argument) {
-        .literal => |text| if (std.mem.indexOf(u8, text, "$" ++ "{quickPlayMultiplayer}") != null) return true,
+        .literal => |text| if (std.mem.indexOf(u8, text, placeholder) != null) return true,
         .conditional => |conditional| for (conditional.values) |text| {
-            if (std.mem.indexOf(u8, text, "$" ++ "{quickPlayMultiplayer}") != null) return true;
+            if (std.mem.indexOf(u8, text, placeholder) != null) return true;
         },
     };
     return false;
@@ -697,6 +705,7 @@ fn perform(job: *Job) !EndReason {
         var game_args: std.ArrayList([]const u8) = .empty;
         try game_args.appendSlice(a, job.options.extra_game);
         var quick_play: ?[]const u8 = null;
+        var quick_play_singleplayer: ?[]const u8 = null;
         var quick_path: ?[]const u8 = null;
         if (job.options.server) |server| {
             const host = try serverHost(server);
@@ -706,6 +715,12 @@ fn perform(job: *Job) !EndReason {
                 quick_path = try std.fs.path.join(a, &.{ job.options.instance_directory orelse job.root, "quick-play.json" });
                 env.features = &.{ .{ .name = "is_quick_play_multiplayer", .enabled = true }, .{ .name = "has_quick_plays_support", .enabled = true } };
             } else try game_args.appendSlice(a, &.{ "--server", host, "--port", port });
+        } else if (job.options.world) |world_folder| {
+            if (world_folder.len != 0 and hasQuickPlaySingleplayer(version)) {
+                quick_play_singleplayer = world_folder;
+                quick_path = try std.fs.path.join(a, &.{ job.options.instance_directory orelse job.root, "quick-play.json" });
+                env.features = &.{ .{ .name = "is_quick_play_singleplayer", .enabled = true }, .{ .name = "has_quick_plays_support", .enabled = true } };
+            }
         }
         if (job.options.resolution_width != null) {
             const features = try a.alloc(metadata.rules.Feature, env.features.len + 1);
@@ -713,7 +728,7 @@ fn perform(job: *Job) !EndReason {
             features[env.features.len] = .{ .name = "has_custom_resolution", .enabled = true };
             env.features = features;
         }
-        var command = try launch.build(a, version, plan.value, env, .{ .root = job.root, .java_executable = job.request.java_path, .identity = job.options.identity orelse .{ .name = job.request.username, .uuid = &uuid }, .game_directory = job.options.instance_directory, .min_memory_mb = job.request.min_memory_mb, .max_memory_mb = job.request.max_memory_mb, .extra_jvm = job.options.extra_jvm, .extra_game = game_args.items, .resolution_width = job.options.resolution_width, .resolution_height = job.options.resolution_height, .quick_play_path = quick_path, .quick_play_multiplayer = quick_play });
+        var command = try launch.build(a, version, plan.value, env, .{ .root = job.root, .java_executable = job.request.java_path, .identity = job.options.identity orelse .{ .name = job.request.username, .uuid = &uuid }, .game_directory = job.options.instance_directory, .min_memory_mb = job.request.min_memory_mb, .max_memory_mb = job.request.max_memory_mb, .extra_jvm = job.options.extra_jvm, .extra_game = game_args.items, .resolution_width = job.options.resolution_width, .resolution_height = job.options.resolution_height, .quick_play_path = quick_path, .quick_play_singleplayer = quick_play_singleplayer, .quick_play_multiplayer = quick_play });
         defer command.deinit();
         // Command arguments contain credentials; never send argv to diagnostics.
         defer for (command.value.argv) |arg| std.crypto.secureZero(u8, @constCast(arg));

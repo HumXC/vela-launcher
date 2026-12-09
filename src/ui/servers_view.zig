@@ -433,6 +433,7 @@ fn selectTarget(store: *config.Store, id: []const u8, validate_launch: bool) !vo
     if (sameId(document.selected_server, server.id) and same_instance) return;
     document.selected_server = server.id;
     document.selected_instance = server.instance_id;
+    document.selected_world = null;
     try store.update(document);
 }
 

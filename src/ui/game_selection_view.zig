@@ -20,6 +20,7 @@ fn sameId(selected: ?[]const u8, id: []const u8) bool {
 pub fn selectInstance(store: *config.Store, manager: *server_manager.Manager, id: []const u8) !void {
     var document = store.snapshot().*;
     const instance = instances.findById(&document, id) orelse return error.InstanceNotConfigured;
+    if (!sameId(document.selected_instance, instance.id)) document.selected_world = null;
     document.selected_instance = instance.id;
     document.selected_server = null;
     try store.update(document);

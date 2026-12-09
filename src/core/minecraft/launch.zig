@@ -36,6 +36,32 @@ pub const Options = struct {
 };
 pub const Launch = struct { argv: []const []const u8, cwd: []const u8 };
 
+/// Minecraft added `--quickPlaySingleplayer` in 1.20 (snapshot 23w14a) and
+/// keeps it in newer release lines (including 26.x+).
+pub fn supportsQuickPlaySingleplayer(mc_version: []const u8) bool {
+    const trimmed = std.mem.trim(u8, mc_version, " \t\r\n");
+    if (trimmed.len == 0) return false;
+    if (trimmed.len >= 5 and
+        std.ascii.isDigit(trimmed[0]) and std.ascii.isDigit(trimmed[1]) and
+        (trimmed[2] == 'w' or trimmed[2] == 'W') and
+        std.ascii.isDigit(trimmed[3]) and std.ascii.isDigit(trimmed[4]))
+    {
+        const year = std.fmt.parseInt(u32, trimmed[0..2], 10) catch return false;
+        const week = std.fmt.parseInt(u32, trimmed[3..5], 10) catch return false;
+        return year > 23 or (year == 23 and week >= 14);
+    }
+    const dot = std.mem.indexOfScalar(u8, trimmed, '.') orelse return false;
+    const major = std.fmt.parseInt(u32, trimmed[0..dot], 10) catch return false;
+    if (major > 1) return true;
+    if (major == 0) return false;
+    const rest = trimmed[dot + 1 ..];
+    var end: usize = 0;
+    while (end < rest.len and std.ascii.isDigit(rest[end])) : (end += 1) {}
+    if (end == 0) return false;
+    const minor = std.fmt.parseInt(u32, rest[0..end], 10) catch return false;
+    return minor >= 20;
+}
+
 /// Plan paths and root must be absolute: changing child cwd must not reinterpret them.
 /// Returned argv contains credentials; do not print it in normal logs.
 pub fn build(allocator: std.mem.Allocator, version: m.version.Version, plan: install.Plan, env: m.rules.Environment, options: Options) !m.Owned(Launch) {

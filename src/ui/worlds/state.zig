@@ -421,8 +421,12 @@ pub fn finish(ui: *Ui, store: *config.Store, manager: *worlds_manager.Manager) v
                 ui.failure = error.InstanceNotFound;
                 return;
             };
+            if (!sameId(document.selected_instance, instance.id)) document.selected_world = null;
             document.selected_instance = instance.id;
-        } else document.selected_instance = null;
+        } else {
+            document.selected_instance = null;
+            document.selected_world = null;
+        }
         store.update(document) catch |err| {
             ui.failure = err;
             return;

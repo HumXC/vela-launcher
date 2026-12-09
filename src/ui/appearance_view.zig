@@ -603,7 +603,7 @@ pub fn guardNavigation(ui: *Ui, pending: *?model.Msg, store: *config.Store) void
     const message = pending.* orelse return;
     const leaving = switch (message) {
         .select_category => |category| category != .theme,
-        .open_players, .open_versions, .open_java, .open_servers, .open_logs, .open_instances, .open_worlds, .open_mods, .open_favorites, .back => true,
+        .open_players, .open_versions, .open_world_picker, .open_java, .open_servers, .open_logs, .open_instances, .open_worlds, .open_mods, .open_favorites, .back => true,
         else => false,
     };
     if (leaving) {

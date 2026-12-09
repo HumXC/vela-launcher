@@ -159,6 +159,21 @@ test "logging resolution and quick play expand without splitting spaced values" 
     try std.testing.expectEqualStrings("My World", argv[find(argv, "--quickPlaySingleplayer").? + 1]);
 }
 
+test "supportsQuickPlaySingleplayer gates 1.20+ releases and snapshots" {
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("1.20"));
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("1.20.1"));
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("1.21.4"));
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("1.20-pre1"));
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("26.1"));
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("23w14a"));
+    try std.testing.expect(launch.supportsQuickPlaySingleplayer("24w10a"));
+    try std.testing.expect(!launch.supportsQuickPlaySingleplayer("23w13a"));
+    try std.testing.expect(!launch.supportsQuickPlaySingleplayer("1.19.4"));
+    try std.testing.expect(!launch.supportsQuickPlaySingleplayer("1.12.2"));
+    try std.testing.expect(!launch.supportsQuickPlaySingleplayer("b1.7.3"));
+    try std.testing.expect(!launch.supportsQuickPlaySingleplayer(""));
+}
+
 test {
     _ = @import("launch_loader_test.zig");
 }

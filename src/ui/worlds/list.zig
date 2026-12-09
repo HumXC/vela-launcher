@@ -365,46 +365,14 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     if (snapshot.worlds.len == 0 and !snapshot.loading) components.emptyState(@src(), "此实例还没有存档");
     var budget: usize = preview_limit;
     {
-        const text_inset = theme.style.cards.world_preview + 2 * theme.spacing.panel_compact_padding + theme.spacing.card_gap + theme.sizing.selection_diameter + theme.spacing.detail_gap;
-        const minimum_width = @max(theme.style.layout.world_min_width, text_inset + theme.captionFont().textSize("最后游玩：2026-10-07 13:42").w);
+        const minimum_width = worldCardMinWidth();
         var grid = card_grid.init(@src(), snapshot.worlds.len, .{ .min_width = minimum_width, .max_columns = 2, .row_height = theme.style.cards.world_height, .tag = "world-card-grid" });
         defer grid.deinit();
         for (snapshot.worlds, 0..) |world, index| {
             const selected = sameId(ui.selected_world, world.folder);
             if (selected) selected_world = world;
             const slot = grid.cell(@src(), index, world.folder);
-            const card_width = grid.cardWidth(index);
-            const date = if (world.metadata.last_played_ms) |ms| timestamp(ms) else "未知";
-            const full_description = if (world.access == .in_use)
-                fmt("文件夹：{s} · {s}", .{ world.folder, worldMode(world) })
-            else
-                fmt("文件夹：{s} · {s}\n最后游玩：{s}", .{ world.folder, worldMode(world), date });
-            const description = if (card_width < minimum_width)
-                if (world.access == .in_use)
-                    fmt("{s}\n{s}", .{ world.folder, worldMode(world) })
-                else
-                    fmt("{s}\n{s}\n{s}", .{ world.folder, worldMode(world), date })
-            else
-                full_description;
-            if (components.selectionCard(@src(), world.folder, world.displayName(), .{
-                .selected = selected,
-                .enabled = can_view,
-                .width = card_width,
-                .stretch = true,
-                .bounded_text = true,
-                .height = theme.style.cards.world_height,
-                .tooltip = full_description,
-                .avatar_text = "存",
-                .avatar_source = previewSource(world.folder, snapshot.previews, &budget),
-                .avatar_size = theme.style.cards.world_preview,
-                .avatar_radius = theme.controlRadius(),
-                .avatar_tag = fmt("world-preview-{s}", .{world.folder}),
-                .description = description,
-                .status = worldStatus(world),
-                .status_color = theme.colors.warning,
-                .tag = fmt("world-card-{s}", .{world.folder}),
-                .show_check = false,
-            })) {
+            if (drawWorldCard(@src(), world, snapshot.previews, &budget, grid.cardWidth(index), minimum_width, selected, can_view, false)) {
                 ui.selectWorld(world.folder) catch |err| {
                     ui.failure = err;
                 };
@@ -514,4 +482,165 @@ fn drawBackups(ui: *Ui, source: config.Instance, selected_world: ?worlds.World, 
         restore.deinit();
         row.deinit();
     }
+}
+
+pub const PickerAction = union(enum) {
+    none,
+    select: ?[]const u8,
+};
+
+fn worldCardMinWidth() f32 {
+    const text_inset = theme.style.cards.world_preview + 2 * theme.spacing.panel_compact_padding + theme.spacing.card_gap + theme.sizing.selection_diameter + theme.spacing.detail_gap;
+    return @max(theme.style.layout.world_min_width, text_inset + theme.captionFont().textSize("最后游玩：2026-10-07 13:42").w);
+}
+
+fn drawWorldCard(
+    src: std.builtin.SourceLocation,
+    world: worlds.World,
+    previews: []const worlds_manager.Preview,
+    budget: *usize,
+    card_width: f32,
+    minimum_width: f32,
+    selected: bool,
+    enabled: bool,
+    show_check: bool,
+) bool {
+    const date = if (world.metadata.last_played_ms) |ms| timestamp(ms) else "未知";
+    const full_description = if (world.access == .in_use)
+        fmt("文件夹：{s} · {s}", .{ world.folder, worldMode(world) })
+    else
+        fmt("文件夹：{s} · {s}\n最后游玩：{s}", .{ world.folder, worldMode(world), date });
+    const description = if (card_width < minimum_width)
+        if (world.access == .in_use)
+            fmt("{s}\n{s}", .{ world.folder, worldMode(world) })
+        else
+            fmt("{s}\n{s}\n{s}", .{ world.folder, worldMode(world), date })
+    else
+        full_description;
+    return components.selectionCard(src, world.folder, world.displayName(), .{
+        .selected = selected,
+        .enabled = enabled,
+        .width = card_width,
+        .stretch = true,
+        .bounded_text = true,
+        .height = theme.style.cards.world_height,
+        .tooltip = full_description,
+        .avatar_text = "存",
+        .avatar_source = previewSource(world.folder, previews, budget),
+        .avatar_size = theme.style.cards.world_preview,
+        .avatar_radius = theme.controlRadius(),
+        .avatar_tag = fmt("world-preview-{s}", .{world.folder}),
+        .description = description,
+        .status = worldStatus(world),
+        .status_color = theme.colors.warning,
+        .tag = fmt("world-card-{s}", .{world.folder}),
+        .show_check = show_check,
+    });
+}
+
+/// Shared launch-target world card for the Home sidebar.
+pub fn drawSidebarTarget(
+    src: std.builtin.SourceLocation,
+    doc: *const config.Document,
+    instance: config.Instance,
+    manager: *worlds_manager.Manager,
+    width: f32,
+    active: bool,
+) bool {
+    const snapshot = manager.snapshot();
+    const matched = if (snapshot.instance) |current| sameInstance(current, instance) else false;
+    var title: []const u8 = "选择存档";
+    var description: []const u8 = if (!matched or snapshot.loading)
+        "正在读取存档…"
+    else if (snapshot.worlds.len == 0)
+        "暂无存档"
+    else
+        "不自动进入存档";
+    var avatar_source: ?dvui.ImageSource = null;
+    var avatar_text: ?[]const u8 = null;
+    var avatar_tag: ?[]const u8 = null;
+    if (doc.selected_world) |folder| {
+        title = folder;
+        description = "自动进入存档";
+        avatar_text = "存";
+        avatar_tag = fmt("sidebar-world-preview-{s}", .{folder});
+        if (matched) {
+            var budget: usize = preview_limit;
+            for (snapshot.worlds) |world| {
+                if (!std.mem.eql(u8, world.folder, folder)) continue;
+                title = world.displayName();
+                avatar_source = previewSource(world.folder, snapshot.previews, &budget);
+                break;
+            }
+        }
+    }
+    return components.selectionCard(src, "sidebar-world-target", title, .{
+        .selected = active,
+        .width = width,
+        .description = description,
+        .avatar_text = avatar_text,
+        .avatar_source = avatar_source,
+        .avatar_size = theme.style.cards.avatar,
+        .avatar_radius = theme.controlRadius(),
+        .avatar_tag = avatar_tag,
+        .tag = "sidebar-world-target",
+        .show_check = false,
+        .nested = true,
+    });
+}
+
+/// Right-side world picker for Quick Play Singleplayer, reusing the world management card grid.
+pub fn drawPicker(
+    doc: *const config.Document,
+    instance: config.Instance,
+    manager: *worlds_manager.Manager,
+    enabled: bool,
+    failure: ?anyerror,
+) PickerAction {
+    const snapshot = manager.snapshot();
+    const matched = if (snapshot.instance) |current| sameInstance(current, instance) else false;
+    components.title(@src(), "选择存档");
+    components.hint(@src(), fmt("{s} · 启动后自动进入所选存档", .{instance.name}));
+    if (failure) |err| components.hint(@src(), fmt("选择失败：{s}", .{@errorName(err)}));
+    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.page_title_gap } });
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+    var action: PickerAction = .none;
+    const width = dvui.parentGet().data().contentRect().w;
+    if (components.selectionCard(@src(), "world-picker-none", "不自动进入存档", .{
+        .selected = doc.selected_world == null,
+        .enabled = enabled,
+        .width = width,
+        .description = "启动后停留在游戏主菜单",
+        .tag = "world-picker-none",
+        .show_check = true,
+    })) action = .{ .select = null };
+    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.card_gap } });
+    if (!matched or snapshot.loading) {
+        components.hint(@src(), "正在读取存档…");
+    } else if (snapshot.failure) |err| {
+        components.hint(@src(), fmt("读取存档失败：{s}", .{failureText(err)}));
+    } else if (snapshot.worlds.len == 0) {
+        components.emptyState(@src(), "此实例还没有存档");
+    } else {
+        var budget: usize = preview_limit;
+        const minimum_width = worldCardMinWidth();
+        var grid = card_grid.init(@src(), snapshot.worlds.len, .{
+            .min_width = minimum_width,
+            .max_columns = 2,
+            .row_height = theme.style.cards.world_height,
+            .tag = "world-picker-grid",
+        });
+        defer grid.deinit();
+        for (snapshot.worlds, 0..) |world, index| {
+            const slot = grid.cell(@src(), index, world.folder);
+            defer slot.deinit();
+            const selected = sameId(doc.selected_world, world.folder);
+            if (drawWorldCard(@src(), world, snapshot.previews, &budget, grid.cardWidth(index), minimum_width, selected, enabled, true)) {
+                action = .{ .select = world.folder };
+            }
+        }
+    }
+    if (!enabled) components.hint(@src(), "当前任务暂时锁定存档选择，请稍后重试。");
+    return action;
 }

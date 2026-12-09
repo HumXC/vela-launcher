@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const Panel = enum { home, players, versions, more, java, servers, logs, instances, worlds, mods, favorites };
+pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, mods, favorites };
 pub const Category = enum { game, settings, theme };
 
 pub const GameName = struct {
@@ -21,6 +21,7 @@ pub const GameName = struct {
 pub const Msg = union(enum) {
     open_players,
     open_versions,
+    open_world_picker,
     open_more,
     open_java,
     open_servers,
@@ -33,6 +34,7 @@ pub const Msg = union(enum) {
     use_game: []const u8,
     select_instance: []const u8,
     select_server: []const u8,
+    select_world: ?[]const u8,
     back,
     start,
 };
@@ -56,7 +58,7 @@ pub const Model = struct {
     pub fn push(model: *Model, next: Panel) void {
         if (model.panel == next) return;
         switch (next) {
-            .home, .players, .versions, .more => {
+            .home, .players, .versions, .world_picker, .more => {
                 model.history_len = 0;
                 model.panel = next;
             },
@@ -92,6 +94,7 @@ pub const Model = struct {
             .more => "返回更多",
             .players => "返回选择玩家",
             .versions => "返回选择游戏",
+            .world_picker => "返回选择存档",
             .instances => "返回实例管理",
             .java => "返回 Java 管理",
             .servers => "返回服务器",
@@ -115,6 +118,9 @@ pub const Model = struct {
     pub fn isVersions(model: *const Model) bool {
         return model.panel == .versions;
     }
+    pub fn isWorldPicker(model: *const Model) bool {
+        return model.panel == .world_picker;
+    }
     pub fn isMore(model: *const Model) bool {
         return model.panel == .more;
     }
@@ -125,6 +131,7 @@ pub fn transition(model: *Model, msg: Msg) void {
     switch (msg) {
         .open_players => model.push(.players),
         .open_versions => model.push(.versions),
+        .open_world_picker => model.push(.world_picker),
         .open_more => model.push(.more),
         .open_instances => model.push(.instances),
         .open_java => model.push(.java),
@@ -142,7 +149,7 @@ pub fn transition(model: *Model, msg: Msg) void {
             }
         },
         .back => model.pop(),
-        .select_instance, .select_server, .start => {},
+        .select_instance, .select_server, .select_world, .start => {},
     }
 }
 
@@ -152,6 +159,8 @@ test "top-level panels return to home and subpages pop through the navigation st
     try std.testing.expect(model.isPlayers());
     transition(&model, .open_versions);
     try std.testing.expect(model.isVersions());
+    transition(&model, .open_world_picker);
+    try std.testing.expect(model.isWorldPicker());
     transition(&model, .back);
     try std.testing.expect(model.isHome());
 

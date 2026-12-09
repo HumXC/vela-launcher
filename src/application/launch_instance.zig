@@ -7,6 +7,7 @@ const instances = @import("../core/instances.zig");
 const java = @import("java_manager.zig");
 const accounts = @import("accounts_manager.zig");
 const launch = @import("game_launch.zig");
+const launch_core = @import("../core/minecraft/launch.zig");
 
 pub const Selection = struct {
     document: *const config.Document,
@@ -23,7 +24,8 @@ pub const Selection = struct {
         defer allocator.free(directory);
         forge_wayland.syncIfInstanceExists(allocator, io, directory, self.instance);
         const endpoint = try serverEndpoint(self.document, self.instance.id);
-        const args = arguments(self.document, self.instance, self.java_path, self.java_candidates, &session, launcher.root, directory, endpoint);
+        const world = worldFolder(allocator, io, self.document, self.instance, directory, endpoint);
+        const args = arguments(self.document, self.instance, self.java_path, self.java_candidates, &session, launcher.root, directory, endpoint, world);
         // startWithOptions synchronously deep-copies all borrowed request/options
         // data before returning, including the session token and directory.
         try launcher.startWithOptions(args.request, args.options);
@@ -59,9 +61,20 @@ fn serverEndpoint(document: *const config.Document, instance_id: []const u8) !?l
     return null;
 }
 
+fn worldFolder(allocator: std.mem.Allocator, io: std.Io, document: *const config.Document, instance: config.Instance, directory: []const u8, endpoint: ?launch.ServerEndpoint) ?[]const u8 {
+    if (endpoint != null) return null;
+    const folder = document.selected_world orelse return null;
+    if (folder.len == 0 or !launch_core.supportsQuickPlaySingleplayer(instance.minecraft_version)) return null;
+    const save_path = std.fs.path.join(allocator, &.{ directory, "saves", folder }) catch return null;
+    defer allocator.free(save_path);
+    var dir = std.Io.Dir.cwd().openDir(io, save_path, .{}) catch return null;
+    dir.close(io);
+    return folder;
+}
+
 const Arguments = struct { request: launch.Request, options: launch.LaunchOptions };
 
-fn arguments(document: *const config.Document, instance: config.Instance, java_path: []const u8, candidates: []const java.Runtime, session: *const accounts.OwnedLaunchSession, root: []const u8, directory: []const u8, endpoint: ?launch.ServerEndpoint) Arguments {
+fn arguments(document: *const config.Document, instance: config.Instance, java_path: []const u8, candidates: []const java.Runtime, session: *const accounts.OwnedLaunchSession, root: []const u8, directory: []const u8, endpoint: ?launch.ServerEndpoint, world: ?[]const u8) Arguments {
     return .{
         .request = .{
             .version = instance.name,
@@ -80,6 +93,7 @@ fn arguments(document: *const config.Document, instance: config.Instance, java_p
             .launcher_root = std.fs.path.dirname(root),
             .identity = .{ .name = session.username, .uuid = session.uuid, .access_token = if (session.token) |token| token.bytes else "0", .user_type = if (session.kind == .microsoft) "msa" else "legacy" },
             .server = endpoint,
+            .world = world,
         },
     };
 }
@@ -121,7 +135,7 @@ test "launch instance arguments preserve memory defaults identity and worker Jav
     defer session.deinit();
     const document: config.Document = .{ .settings = .{ .default_memory_mb = 4096 } };
     var instance: config.Instance = .{ .id = "stable-id", .name = "game", .minecraft_version = "1.21", .min_memory_mb = 512, .debug_launch = true };
-    const offline = arguments(&document, instance, "", &.{}, &session, "/launcher/game", "/launcher/game/versions/game", null);
+    const offline = arguments(&document, instance, "", &.{}, &session, "/launcher/game", "/launcher/game/versions/game", null, "My World");
     try std.testing.expectEqualStrings("game", offline.request.version);
     try std.testing.expectEqualStrings("", offline.request.java_path);
     try std.testing.expectEqual(@as(u32, 0), offline.request.java_major);
@@ -136,11 +150,12 @@ test "launch instance arguments preserve memory defaults identity and worker Jav
     try std.testing.expectEqualStrings("0", offline.options.identity.?.access_token);
     try std.testing.expectEqualStrings("legacy", offline.options.identity.?.user_type);
     try std.testing.expect(offline.options.server == null);
+    try std.testing.expectEqualStrings("My World", offline.options.world.?);
 
     session.kind = .microsoft;
     session.token = .{ .allocator = a, .bytes = try a.dupe(u8, "test-only-token") };
     instance.max_memory_mb = 8192;
-    const online = arguments(&document, instance, "/java/bin/java", &.{}, &session, "/launcher/game", "/launcher/game/versions/game", .{ .address = "localhost", .port = 25566 });
+    const online = arguments(&document, instance, "/java/bin/java", &.{}, &session, "/launcher/game", "/launcher/game/versions/game", .{ .address = "localhost", .port = 25566 }, null);
     try std.testing.expectEqualStrings("/java/bin/java", online.request.java_path);
     try std.testing.expectEqual(@as(u32, 8192), online.request.max_memory_mb);
     try std.testing.expectEqualStrings("msa", online.options.identity.?.user_type);

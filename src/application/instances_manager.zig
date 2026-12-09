@@ -364,7 +364,10 @@ pub const Manager = struct {
             if (sameOptional(server.instance_id, id)) server.instance_id = null;
         }
         updated.servers = servers;
-        if (sameOptional(updated.selected_instance, id)) updated.selected_instance = null;
+        if (sameOptional(updated.selected_instance, id)) {
+            updated.selected_instance = null;
+            updated.selected_world = null;
+        }
     }
 
     /// Optional worker checker uses the owner lease context and is frozen per job.
@@ -779,6 +782,7 @@ pub const Manager = struct {
             try entries.append(a, job.value());
             updated.selected_instance = job.value().id;
             updated.selected_server = null;
+            updated.selected_world = null;
         } else if (!found) return error.InstanceConfigurationChanged;
         updated.instances = entries.items;
         var servers: std.ArrayList(config.Server) = .empty;
@@ -829,6 +833,7 @@ pub const Manager = struct {
     pub fn select(_: *Manager, store: *config.Store, id: []const u8) !void {
         var doc = store.snapshot().*;
         for (doc.instances) |instance| if (std.mem.eql(u8, instance.id, id)) {
+            if (!sameOptional(doc.selected_instance, instance.id)) doc.selected_world = null;
             doc.selected_instance = instance.id;
             doc.selected_server = null;
             try store.update(doc);

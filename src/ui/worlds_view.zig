@@ -12,6 +12,8 @@ const modals = @import("worlds/modals.zig");
 pub const Ui = state.Ui;
 pub const drawSidebar = list.drawSidebar;
 pub const drawWithEnabled = list.drawWithEnabled;
+pub const drawSidebarTarget = list.drawSidebarTarget;
+pub const drawPicker = list.drawPicker;
 pub const drawModal = modals.drawModal;
 pub const finish = state.finish;
 

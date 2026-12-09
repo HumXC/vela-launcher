@@ -72,6 +72,7 @@ pub const Document = struct {
     selected_instance: ?[]const u8 = null,
     selected_account: ?[]const u8 = null,
     selected_server: ?[]const u8 = null,
+    selected_world: ?[]const u8 = null,
 };
 
 /// A portable directory component, with a 200-byte UTF-8 limit.
@@ -173,6 +174,9 @@ fn validate(doc: Document) !void {
     if (doc.selected_instance) |id| if (!containsId(Instance, doc.instances, id)) return error.InvalidSelectedInstance;
     if (doc.selected_server) |id| if (!containsId(Server, doc.servers, id)) return error.InvalidSelectedServer;
     if (doc.selected_account) |id| if (!containsId(Account, doc.accounts, id)) return error.InvalidSelectedAccount;
+    if (doc.selected_world) |folder| {
+        if (!validText(folder, 200, false) or std.mem.indexOfAny(u8, folder, "/\\") != null or std.mem.eql(u8, folder, ".") or std.mem.eql(u8, folder, "..")) return error.InvalidSelectedWorld;
+    }
 }
 
 fn serialize(a: Allocator, doc: Document) ![]u8 {
