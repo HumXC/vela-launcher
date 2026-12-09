@@ -34,6 +34,7 @@ pub const entryOptions = controls.entryOptions;
 pub const entry = controls.entry;
 pub const field = controls.field;
 pub const DropdownResult = controls.DropdownResult;
+pub const disabledDropdown = controls.disabledDropdown;
 pub const dropdownEx = controls.dropdownEx;
 pub const dropdown = controls.dropdown;
 pub const standaloneDropdown = controls.standaloneDropdown;

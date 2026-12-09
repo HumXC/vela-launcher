@@ -65,7 +65,7 @@ pub const State = struct {
     fn seedFromSnapshot(self: *State, snap: updater.CheckSnapshot) void {
         var h = std.hash.Wyhash.init(0);
         h.update(snap.instance_id);
-        h.update(&.{ @intFromEnum(snap.kind), @intFromEnum(snap.phase) });
+        h.update(&.{ @backingInt(snap.kind), @backingInt(snap.phase) });
         for (snap.candidates) |c| {
             if (c.status != .update_available) continue;
             h.update(c.local_path);

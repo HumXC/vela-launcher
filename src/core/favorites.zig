@@ -63,25 +63,6 @@ pub const Item = struct {
     }
 };
 
-const DiskItem = struct {
-    provider: Provider,
-    kind: Kind,
-    project_id: []const u8,
-    name: []const u8,
-    summary: []const u8 = "",
-    official_page: []const u8 = "",
-    icon_url: ?[]const u8 = null,
-    group_id: ?[]const u8 = null,
-    group_ids: []const []const u8 = &.{},
-    added_at_ms: i64 = 0,
-};
-
-const DiskDocument = struct {
-    version: u32 = 1,
-    groups: []const Group = &.{},
-    items: []const DiskItem = &.{},
-};
-
 pub const Document = struct {
     version: u32 = 1,
     groups: []const Group = &.{},
@@ -174,7 +155,7 @@ pub const Store = struct {
             (if (incoming.group_ids.len > 0) incoming.group_ids else if (existing_index) |idx| self.doc.items[idx].group_ids else &.{})
         else
             &.{};
-        const effective_groups = try sanitizeGroupIds(aa, groups, candidate_groups, null);
+        const effective_groups = try sanitizeGroupIds(aa, groups, candidate_groups);
 
         const effective_added = if (incoming.added_at_ms != 0)
             incoming.added_at_ms
@@ -253,20 +234,9 @@ pub const Store = struct {
         return true;
     }
 
-    pub fn setItemGroup(self: *Store, provider: Provider, kind: Kind, project_id: []const u8, group_id: ?[]const u8) !void {
+    pub fn clearItemGroups(self: *Store, provider: Provider, kind: Kind, project_id: []const u8) !void {
         if (!kind.supportsGrouping()) return error.GroupingNotSupported;
-        if (group_id) |gid| {
-            if (self.findGroup(gid) == null) return error.GroupNotFound;
-        }
-
-        var found = false;
-        for (self.doc.items) |item| {
-            if (item.provider == provider and item.kind == kind and std.mem.eql(u8, item.project_id, project_id)) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) return error.ItemNotFound;
+        if (self.findItem(provider, kind, project_id) == null) return error.ItemNotFound;
 
         var next_arena = std.heap.ArenaAllocator.init(self.allocator);
         errdefer next_arena.deinit();
@@ -274,11 +244,10 @@ pub const Store = struct {
 
         const groups = try cloneGroups(aa, self.doc.groups);
         var items: std.ArrayList(Item) = .empty;
-        const single_slice: [1][]const u8 = if (group_id) |gid| .{gid} else .{""};
         for (self.doc.items) |item| {
             var copy = item;
             if (item.provider == provider and item.kind == kind and std.mem.eql(u8, item.project_id, project_id)) {
-                copy.group_ids = if (group_id != null) &single_slice else &.{};
+                copy.group_ids = &.{};
             }
             try items.append(aa, try cloneItem(aa, copy));
         }
@@ -289,10 +258,6 @@ pub const Store = struct {
             .items = try items.toOwnedSlice(aa),
         };
         try self.commit(next_arena, next_doc);
-    }
-
-    pub fn clearItemGroups(self: *Store, provider: Provider, kind: Kind, project_id: []const u8) !void {
-        return self.setItemGroup(provider, kind, project_id, null);
     }
 
     pub fn toggleItemGroup(self: *Store, provider: Provider, kind: Kind, project_id: []const u8, group_id: []const u8) !bool {
@@ -320,10 +285,10 @@ pub const Store = struct {
                 var next_gids: std.ArrayList([]const u8) = .empty;
                 for (item.group_ids) |gid| {
                     if (!adding and std.mem.eql(u8, gid, group_id)) continue;
-                    try next_gids.append(aa, try aa.dupe(u8, gid));
+                    try next_gids.append(aa, gid);
                 }
                 if (adding) {
-                    try next_gids.append(aa, try aa.dupe(u8, group_id));
+                    try next_gids.append(aa, group_id);
                 }
                 var copy = item;
                 copy.group_ids = try next_gids.toOwnedSlice(aa);
@@ -442,7 +407,7 @@ pub const Store = struct {
             next_arena.deinit();
             return;
         };
-        const parsed = std.json.parseFromSliceLeaky(DiskDocument, aa, bytes, .{
+        const parsed = std.json.parseFromSliceLeaky(Document, aa, bytes, .{
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
             .max_value_len = max_file_bytes,
@@ -470,7 +435,7 @@ pub const Store = struct {
             if (valid_items.items.len >= max_items) break;
             if (raw_item.project_id.len == 0) continue;
             const gids: []const []const u8 = if (raw_item.kind.supportsGrouping())
-                sanitizeGroupIds(aa, valid_groups.items, raw_item.group_ids, raw_item.group_id) catch {
+                sanitizeGroupIds(aa, valid_groups.items, raw_item.group_ids) catch {
                     next_arena.deinit();
                     return;
                 }
@@ -552,7 +517,7 @@ fn cloneGroups(aa: Allocator, groups: []const Group) ![]const Group {
     return out;
 }
 
-fn sanitizeGroupIds(aa: Allocator, valid_groups: []const Group, raw_ids: []const []const u8, legacy_id: ?[]const u8) ![]const []const u8 {
+fn sanitizeGroupIds(aa: Allocator, valid_groups: []const Group, raw_ids: []const []const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (raw_ids) |gid| {
         if (!hasGroup(valid_groups, gid)) continue;
@@ -564,18 +529,6 @@ fn sanitizeGroupIds(aa: Allocator, valid_groups: []const Group, raw_ids: []const
             }
         }
         if (!dup) try out.append(aa, try aa.dupe(u8, gid));
-    }
-    if (legacy_id) |gid| {
-        if (hasGroup(valid_groups, gid)) {
-            var dup = false;
-            for (out.items) |existing| {
-                if (std.mem.eql(u8, existing, gid)) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (!dup) try out.append(aa, try aa.dupe(u8, gid));
-        }
     }
     return try out.toOwnedSlice(aa);
 }
@@ -653,7 +606,7 @@ test "favorites store persists items groups and ungroups on group deletion" {
         try std.testing.expect(mod_item.hasGroup(gid_owned));
         try std.testing.expect(mod_item.hasGroup(gid2_owned));
         try std.testing.expect(store.findItem(.modrinth, .modpack, "1KVo5zza").?.isUngrouped());
-        try std.testing.expectError(error.GroupingNotSupported, store.setItemGroup(.modrinth, .modpack, "1KVo5zza", gid_owned));
+        try std.testing.expectError(error.GroupingNotSupported, store.clearItemGroups(.modrinth, .modpack, "1KVo5zza"));
         try std.testing.expectError(error.GroupingNotSupported, store.toggleItemGroup(.modrinth, .modpack, "1KVo5zza", gid_owned));
 
         // Rename group

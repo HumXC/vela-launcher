@@ -7,12 +7,11 @@ const instances = @import("../core/instances.zig");
 const providers = @import("../core/content_providers.zig");
 const manifest = @import("../core/content_manifest.zig");
 const install = @import("../core/content_install.zig");
-const fs = @import("../core/content_fs.zig");
 const transport = @import("../core/content_transport.zig");
 const credentials = @import("../core/credentials.zig");
-const downloader = @import("../core/downloader.zig");
 const http_transport = @import("../core/http_transport.zig");
 const clone = @import("../core/pack_install.zig").clone;
+const batch_support = @import("content/batch_support.zig");
 
 const A = std.mem.Allocator;
 const Io = std.Io;
@@ -81,10 +80,10 @@ pub const InstallSnapshot = struct {
 pub fn computeSignature(doc: *const favorites.Document, mc_version: []const u8, loader: config.Loader) u64 {
     var h = std.hash.Wyhash.init(0);
     h.update(mc_version);
-    h.update(&.{ 0, @intFromEnum(loader) });
+    h.update(&.{ 0, @backingInt(loader) });
     for (doc.items) |item| {
         if (!item.kind.supportsGrouping()) continue;
-        h.update(&.{ @intFromEnum(item.provider), @intFromEnum(item.kind) });
+        h.update(&.{ @backingInt(item.provider), @backingInt(item.kind) });
         h.update(item.project_id);
         h.update(&.{0});
         h.update(item.name);
@@ -98,43 +97,6 @@ pub fn computeSignature(doc: *const favorites.Document, mc_version: []const u8, 
     return h.final();
 }
 
-fn remotePolicy(options: Options) providers.RemotePolicy {
-    return .{
-        .enabled = options.allow_curseforge_remote and options.curseforge.enabled and options.curseforge.terms_approved and options.transport_options.allow_curseforge,
-        .approved_download_hosts = options.transport_options.approved_download_hosts,
-    };
-}
-
-fn curseforgeAvailable(options: Options) bool {
-    const ref = options.curseforge.credential_ref orelse return false;
-    return options.curseforge.enabled and options.curseforge.terms_approved and options.transport_options.allow_curseforge and credentials.validateReference(&ref);
-}
-
-fn compatibleForKind(version: providers.Version, mc_version: []const u8, loader: config.Loader, kind: favorites.Kind) bool {
-    if (kind == .mod) {
-        if (loader == .vanilla) return false;
-        return providers.compatible(version, .{ .minecraft_version = mc_version, .loader = loader });
-    }
-    for (version.minecraft_versions) |value| {
-        if (std.mem.eql(u8, value, mc_version)) return true;
-    }
-    return false;
-}
-
-fn primaryFile(version: providers.Version) !providers.File {
-    if (version.files.len == 0 or version.files.len > providers.max_items) return error.MissingFile;
-    var chosen: ?providers.File = null;
-    for (version.files) |file| {
-        if (!config.validId(file.filename)) return error.UnsafePath;
-        try providers.validateHashes(file.hashes);
-        if (file.primary) {
-            if (chosen != null) return error.MultiplePrimaryFiles;
-            chosen = file;
-        }
-    }
-    return chosen orelse version.files[0];
-}
-
 fn folderForKind(kind: favorites.Kind) ![]const u8 {
     return switch (kind) {
         .mod => "mods",
@@ -143,45 +105,6 @@ fn folderForKind(kind: favorites.Kind) ![]const u8 {
         .modpack => error.UnsupportedKind,
     };
 }
-
-const CfSession = struct {
-    native: ?credentials.Native = null,
-    secret: ?credentials.Secret = null,
-    adapter: ?transport.Adapter = null,
-
-    fn open(self: *CfSession, io: Io, cancel: *const std.atomic.Value(bool), options: Options) !void {
-        errdefer self.deinit();
-        const ref = options.curseforge.credential_ref orelse return error.ProviderDisabled;
-        if (!curseforgeAvailable(options)) return error.ProviderDisabled;
-        if (cancel.load(.acquire)) return error.Canceled;
-        const store = options.fixture_credential_store orelse blk: {
-            self.native = try credentials.Native.init();
-            break :blk self.native.?.store();
-        };
-        if (cancel.load(.acquire)) return error.Canceled;
-        self.secret = try store.get(std.heap.page_allocator, &ref);
-        if (cancel.load(.acquire)) return error.Canceled;
-        self.adapter = try transport.Adapter.init(std.heap.page_allocator, io, cancel, options.download_connections, options.transport_options);
-    }
-
-    fn deinit(self: *CfSession) void {
-        if (self.secret) |*s| s.deinit();
-        self.secret = null;
-        if (self.adapter) |*a| a.deinit();
-        self.adapter = null;
-        if (self.native) |*n| n.deinit();
-        self.native = null;
-    }
-
-    fn client(self: *CfSession) providers.CurseForgeClient {
-        return .{
-            .allocator = std.heap.page_allocator,
-            .transport = self.adapter.?.providerTransport(),
-            .user_agent = transport.user_agent,
-            .options = .{ .enabled = true, .terms_approved = true, .api_key = self.secret.?.bytes },
-        };
-    }
-};
 
 const ResolveJob = struct {
     allocator: A,
@@ -245,7 +168,7 @@ const ResolveJob = struct {
 
         var mr_adapter: ?transport.Adapter = null;
         defer if (mr_adapter) |*a| a.deinit();
-        var cf_session: CfSession = .{};
+        var cf_session: batch_support.CfSession = .{};
         defer cf_session.deinit();
         var cf_attempted = false;
         var cf_error: ?anyerror = null;
@@ -278,13 +201,13 @@ const ResolveJob = struct {
                     self.resolveModrinth(ra, &mr_adapter.?, item, &entries[i]);
                 },
                 .curseforge => {
-                    if (!curseforgeAvailable(self.options)) {
+                    if (!batch_support.curseforgeAvailable(batch_support.remoteConfig(self.options))) {
                         entries[i].status = .provider_disabled;
                         continue;
                     }
                     if (!cf_attempted) {
                         cf_attempted = true;
-                        cf_session.open(self.io, &self.cancel, self.options) catch |err| {
+                        cf_session.open(self.io, &self.cancel, batch_support.remoteConfig(self.options)) catch |err| {
                             cf_error = err;
                         };
                     }
@@ -337,8 +260,8 @@ const ResolveJob = struct {
         var saw_manual = false;
         for (parsed.value.versions) |version| {
             if (!std.mem.eql(u8, version.project_id, item.project_id)) continue;
-            if (!compatibleForKind(version, self.mc_version, self.loader, item.kind)) continue;
-            const file = primaryFile(version) catch continue;
+            if (!batch_support.compatibleForKind(version, self.mc_version, self.loader, item.kind == .mod)) continue;
+            const file = batch_support.primaryFile(version) catch continue;
             if (file.download == .remote) {
                 out.version = clone(providers.Version, ra, version) catch |err| {
                     out.status = .failed;
@@ -353,13 +276,13 @@ const ResolveJob = struct {
         out.status = if (saw_manual) .manual_only else .incompatible;
     }
 
-    fn resolveCurseForge(self: *ResolveJob, ra: A, session: *CfSession, item: favorites.Item, out: *ResolvedItem) void {
+    fn resolveCurseForge(self: *ResolveJob, ra: A, session: *batch_support.CfSession, item: favorites.Item, out: *ResolvedItem) void {
         const client = session.client();
         const filter: providers.Compatibility = .{
             .minecraft_version = self.mc_version,
             .loader = if (item.kind == .mod) self.loader else .vanilla,
         };
-        const policy = remotePolicy(self.options);
+        const policy = batch_support.remotePolicy(batch_support.remoteConfig(self.options));
         if (!policy.enabled) {
             out.status = .manual_only;
             return;
@@ -374,8 +297,8 @@ const ResolveJob = struct {
         var saw_manual = false;
         for (parsed.value.versions) |version| {
             if (version.provider != .curseforge or !std.mem.eql(u8, version.project_id, item.project_id)) continue;
-            if (!compatibleForKind(version, self.mc_version, self.loader, item.kind)) continue;
-            const file = primaryFile(version) catch continue;
+            if (!batch_support.compatibleForKind(version, self.mc_version, self.loader, item.kind == .mod)) continue;
+            const file = batch_support.primaryFile(version) catch continue;
             if (file.download == .remote) {
                 out.version = clone(providers.Version, ra, version) catch |err| {
                     out.status = .failed;
@@ -442,17 +365,23 @@ const InstallJob = struct {
     fn run(self: *InstallJob) void {
         defer self.done.store(true, .release);
 
-        var adapter = transport.Adapter.init(std.heap.page_allocator, self.io, &self.cancel, self.options.download_connections, self.options.transport_options) catch {
+        var needs_cf = false;
+        for (self.targets) |target| if (target.version.provider == .curseforge) {
+            needs_cf = true;
+            break;
+        };
+        var dl: batch_support.DownloadTransport = .{};
+        defer dl.deinit();
+        const adapter = dl.open(self.io, &self.cancel, batch_support.remoteConfig(self.options), needs_cf) catch {
             self.failed.store(self.targets.len, .release);
             self.completed.store(self.targets.len, .release);
             return;
         };
-        defer adapter.deinit();
 
         for (self.targets, 0..) |target, i| {
             if (self.cancel.load(.acquire)) return;
             self.current_index.store(i, .release);
-            const outcome = self.installOne(&adapter, target);
+            const outcome = self.installOne(adapter, target);
             switch (outcome) {
                 .succeeded => _ = self.succeeded.fetchAdd(1, .acq_rel),
                 .skipped => _ = self.skipped.fetchAdd(1, .acq_rel),
@@ -470,12 +399,12 @@ const InstallJob = struct {
         defer step_arena.deinit();
         const aa = step_arena.allocator();
 
-        const file = primaryFile(target.version) catch return .failed;
+        const file = batch_support.primaryFile(target.version) catch return .failed;
         if (file.download != .remote) return .failed;
         const folder = folderForKind(target.kind) catch return .failed;
         const rel_path = std.fmt.allocPrint(aa, "{s}/{s}", .{ folder, file.filename }) catch return .failed;
 
-        const previous = readInstanceManifest(aa, self.io, &self.paths, self.instance) catch return .failed;
+        const previous = batch_support.readInstanceManifest(aa, self.io, &self.paths, self.instance) catch return .failed;
         for (previous.files) |existing| {
             if ((existing.provider == target.version.provider and std.mem.eql(u8, existing.project_id, target.version.project_id)) or
                 manifest.pathsCollide(existing.path, rel_path))
@@ -513,7 +442,7 @@ const InstallJob = struct {
         };
         manifest.validate(desired) catch return .failed;
 
-        const observed = observeInstanceFiles(aa, self.io, &self.paths, self.instance, previous, desired, &self.cancel) catch |err| {
+        const observed = batch_support.observeInstanceFiles(aa, self.io, &self.paths, self.instance, previous, desired, &self.cancel) catch |err| {
             return if (err == error.Canceled or err == error.Cancelled) .canceled else .failed;
         };
 
@@ -544,89 +473,6 @@ const InstallJob = struct {
         return if (report.committed) .succeeded else .failed;
     }
 };
-
-fn readInstanceManifest(a: A, io: Io, paths: *const instances.Paths, instance: config.Instance) !manifest.Manifest {
-    const empty: manifest.Manifest = .{ .instance_id = instance.id, .pack_version = "local", .files = &.{} };
-    const root = try fs.openAbsolute(io, paths.root);
-    defer root.close(io);
-    const vela = fs.child(root, io, ".vela", false, false) catch |err| switch (err) {
-        error.FileNotFound => return try clone(manifest.Manifest, a, empty),
-        else => return err,
-    };
-    defer vela.close(io);
-    const entries = fs.child(vela, io, "instances", false, false) catch |err| switch (err) {
-        error.FileNotFound => return try clone(manifest.Manifest, a, empty),
-        else => return err,
-    };
-    defer entries.close(io);
-    const metadata = fs.child(entries, io, instance.id, false, false) catch |err| switch (err) {
-        error.FileNotFound => return try clone(manifest.Manifest, a, empty),
-        else => return err,
-    };
-    defer metadata.close(io);
-    const bytes = fs.read(a, metadata, io, "content.json", providers.max_json_bytes) catch |err| switch (err) {
-        error.FileNotFound => return try clone(manifest.Manifest, a, empty),
-        else => return err,
-    };
-    var parsed = try manifest.parse(a, bytes);
-    defer parsed.deinit();
-    if (!std.mem.eql(u8, parsed.value.instance_id, instance.id)) return error.InstanceMismatch;
-    return try clone(manifest.Manifest, a, parsed.value);
-}
-
-fn openInstanceGameDir(io: Io, paths: *const instances.Paths, instance: config.Instance) !?Io.Dir {
-    const root = try fs.openAbsolute(io, paths.root);
-    defer root.close(io);
-    const minecraft = fs.child(root, io, ".minecraft", false, false) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => return err,
-    };
-    defer minecraft.close(io);
-    const versions = fs.child(minecraft, io, "versions", false, false) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => return err,
-    };
-    defer versions.close(io);
-    return fs.child(versions, io, instance.name, false, false) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => err,
-    };
-}
-
-fn observeInstanceFiles(
-    a: A,
-    io: Io,
-    paths: *const instances.Paths,
-    instance: config.Instance,
-    previous: manifest.Manifest,
-    desired: manifest.Manifest,
-    cancel: *const std.atomic.Value(bool),
-) ![]const manifest.ObservedFile {
-    const game = (try openInstanceGameDir(io, paths, instance)) orelse return &.{};
-    defer game.close(io);
-    var records: std.ArrayList(manifest.ObservedFile) = .empty;
-    for ([_][]const manifest.ManagedFile{ previous.files, desired.files }) |files| for (files) |file| {
-        var seen = false;
-        for (records.items) |record| if (std.ascii.eqlIgnoreCase(file.path, record.path)) {
-            seen = true;
-            break;
-        };
-        if (seen) continue;
-        try fs.cancelled(io, cancel, null);
-        const physical = try manifest.physicalPath(a, file);
-        const found = (try fs.fingerprint(game, io, physical, cancel, null)) orelse continue;
-        try records.append(a, .{
-            .path = try a.dupe(u8, file.path),
-            .hashes = .{
-                .sha1 = try a.dupe(u8, &found.sha1),
-                .sha256 = try a.dupe(u8, &found.sha256),
-                .sha512 = try a.dupe(u8, &found.sha512),
-            },
-            .size = found.size,
-        });
-    };
-    return try records.toOwnedSlice(a);
-}
 
 const QueuedInstall = struct {
     arena: std.heap.ArenaAllocator,

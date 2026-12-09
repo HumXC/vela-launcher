@@ -99,13 +99,13 @@ pub fn entryBackdrop(data: *dvui.WidgetData) void {
     surface.fill(material.bounds(), .{}, color);
 }
 
-pub fn popupBlurActive() bool {
+fn popupBlurActive() bool {
     return (comptime dvui.Backend.support_read_pixels) and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100;
 }
 
 /// Applies backdrop blur + translucent panel tint to a floating dropdown/menu
 /// popup after its container is installed and before its items are drawn.
-pub fn popupBackdrop(data: *dvui.WidgetData) void {
+fn popupBackdrop(data: *dvui.WidgetData) void {
     const subwindow_id = dvui.subwindowCurrentId();
     var target = data;
     var depth: usize = 0;

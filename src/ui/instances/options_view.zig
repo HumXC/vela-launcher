@@ -83,14 +83,8 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
             }
         }
     } else {
-        // DropdownWidget.init processes events itself; a disabled control must not call it.
-        var control: dvui.ButtonWidget = undefined;
-        control.init(src, .{ .grayed = true, .draw_focus = false }, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .role = .combo_box, .tab_index = 0, .margin = R.all(0) }));
-        dvui.tag("instance-settings-java-control", .{ .id = control.data().id, .rect = control.data().borderRectScale().r, .visible = control.data().visible() });
-        defer control.deinit();
-        components.buttonState(&control, false, false);
-        dvui.labelNoFmt(@src(), label, .{}, control.style().override(.{ .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .gravity_y = 0.5, .expand = .horizontal, .background = false }));
-        dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{ .gravity_x = 1, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .role = .none, .background = false }));
+        const res = components.disabledDropdown(src, label, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .margin = R.all(0) }));
+        dvui.tag("instance-settings-java-control", .{ .id = res.id, .rect = res.rect, .visible = res.visible });
     }
     if (choice == null) components.text(@src(), if (std.mem.eql(u8, text(&ui.draft.java_path), text(&ui.draft.original_java_path))) "已保存的 Java 不在已登记列表中（可能已隐藏或移除）。保留现有绑定，或选择已登记的运行时。" else "所选 Java 已不在已登记列表中（可能已隐藏或移除）。保留当前选择，或重新选择运行时。", theme.colors.muted);
     if (registered_java.len == 0) components.text(@src(), "暂无已登记的 Java，请先在 Java 管理中添加。", theme.colors.muted);

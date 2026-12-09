@@ -124,7 +124,7 @@ pub const State = struct {
 fn targetHash(mc_version: []const u8, loader: config.Loader) u64 {
     var h = std.hash.Wyhash.init(0);
     h.update(mc_version);
-    h.update(&.{ 0, @intFromEnum(loader) });
+    h.update(&.{ 0, @backingInt(loader) });
     return h.final();
 }
 

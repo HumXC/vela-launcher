@@ -795,6 +795,40 @@ fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, cho
     };
 }
 
+/// Disabled dropdown trigger matching the shared dropdown geometry without opening a popup.
+pub fn disabledDropdown(src: std.builtin.SourceLocation, label: []const u8, options: dvui.Options) DropdownResult {
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{ .grayed = true, .draw_focus = false }, options.override(.{
+        .role = .combo_box,
+        .tab_index = 0,
+    }));
+    defer control.deinit();
+    buttonState(&control, false, false);
+    dvui.labelNoFmt(@src(), label, .{}, control.style().override(.{
+        .font = theme.bodyFont(),
+        .color_text = .{ .color = theme.colors.muted },
+        .padding = R.all(0),
+        .margin = .{ .w = theme.spacing.row_gap },
+        .gravity_y = 0.5,
+        .expand = .horizontal,
+        .background = false,
+    }));
+    dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{
+        .gravity_x = 1,
+        .gravity_y = 0.5,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .role = .none,
+        .background = false,
+    }));
+    return .{
+        .changed = false,
+        .id = control.data().id,
+        .rect = control.data().borderRectScale().r,
+        .visible = control.data().visible(),
+    };
+}
+
 /// Shared control geometry with explicit per-form tags, layout overrides, and trigger metadata.
 pub fn dropdownEx(src: std.builtin.SourceLocation, name: []const u8, entries: []const []const u8, choice: dvui.DropdownChoice(usize), init_opts: dvui.DropdownInitOptions, options: dvui.Options) DropdownResult {
     return runDropdown(src, entries, choice, init_opts, dropdownOptions(name, entries).override(options));

@@ -228,20 +228,13 @@ pub fn draw(
     const control_options = theme.controlOptions(theme.bodyFont().lineHeight());
 
     if (req_opt == null) {
-        var control: dvui.ButtonWidget = undefined;
-        control.init(@src(), .{ .grayed = true, .draw_focus = false }, control_options.override(.{
+        _ = components.disabledDropdown(@src(), "自动选择", control_options.override(.{
             .tag = fmt("{s}-java-picker", .{tag_prefix}),
             .label = .{ .text = "Java 运行时" },
             .expand = .horizontal,
             .max_size_content = .width(0),
-            .role = .combo_box,
-            .tab_index = 0,
             .margin = R.all(0),
         }));
-        defer control.deinit();
-        components.buttonState(&control, false, false);
-        dvui.labelNoFmt(@src(), "自动选择", .{}, control.style().override(.{ .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .gravity_y = 0.5, .expand = .horizontal, .background = false }));
-        dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{ .gravity_x = 1, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .role = .none, .background = false }));
         const preview_matches = if (preview.version) |v| minecraft_version != null and std.mem.eql(u8, v, minecraft_version.?) else false;
         components.hint(@src(), if (preview_matches and preview.phase == .failed) "目标 Java 版本暂时无法读取，将自动选择兼容版本。" else "正在读取目标 Java 版本…");
         return;
@@ -323,20 +316,13 @@ pub fn draw(
             }
         }
     } else {
-        var control: dvui.ButtonWidget = undefined;
-        control.init(@src(), .{ .grayed = true, .draw_focus = false }, control_options.override(.{
+        _ = components.disabledDropdown(@src(), selection.label, control_options.override(.{
             .tag = fmt("{s}-java-picker", .{tag_prefix}),
             .label = .{ .text = "Java 运行时" },
             .expand = .horizontal,
             .max_size_content = .width(0),
-            .role = .combo_box,
-            .tab_index = 0,
             .margin = R.all(0),
         }));
-        defer control.deinit();
-        components.buttonState(&control, false, false);
-        dvui.labelNoFmt(@src(), selection.label, .{}, control.style().override(.{ .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .gravity_y = 0.5, .expand = .horizontal, .background = false }));
-        dvui.icon(@src(), "dropdown_triangle", dvui.entypo.chevron_small_down, .{}, control.style().override(.{ .gravity_x = 1, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .role = .none, .background = false }));
     }
 
 }

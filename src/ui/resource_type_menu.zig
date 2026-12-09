@@ -327,12 +327,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
         .color_border = .{ .color = theme.colors.control_outline },
     });
     defer floating.deinit();
-    floating.data().options.background = true;
-    if (theme.popupBlurActive()) {
-        theme.popupBackdrop(floating.data());
-    } else {
-        floating.data().borderAndBackground(.{});
-    }
+    theme.popupBackground(floating.data());
     state.menu_id = floating.data().id;
     const content_width = floating.data().contentRect().w / scale;
     for (kinds, 0..) |kind, i| {
