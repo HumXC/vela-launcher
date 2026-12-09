@@ -148,6 +148,8 @@ fn stageName(stage: tasks.Stage) []const u8 {
         .backing_up => "正在备份",
         .restoring => "正在恢复",
         .copying => "正在复制",
+        .launching => "正在启动",
+        .playing => "正在运行",
     };
 }
 

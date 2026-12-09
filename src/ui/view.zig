@@ -284,7 +284,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         dvui.timer(dvui.parentGet().data().id.update("server-picker-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
     }
     var gates = serviceGates(services);
-    gates.java = gates.java or launchPinsJava(launcher.snapshot().phase) or if (services.instances) |instance_manager| instance_manager.isBusy() else false;
+    gates.java = gates.java or launcher.activeCount() > 0 or if (services.instances) |instance_manager| instance_manager.isBusy() else false;
     java_view.setDownloadController(java_ui, services.java_download);
     java_download_view.beginFrame(services.java_download_ui);
     if (gates.java) discardJavaIntents(java_ui, services.java_download_ui);
@@ -357,7 +357,12 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             if (services.instances_ui) |ui| ui.queue(.select, instance_id);
             model.panel = .instances;
         },
-        .open_logs => model.panel = .logs,
+        .open_logs => |target| {
+            if (target) |text| {
+                if (std.fmt.parseInt(u64, text, 10)) |attempt_id| launcher.selectSession(attempt_id) else |_| {}
+            }
+            model.panel = .logs;
+        },
         .abandon_task => |req| {
             if (req.persistence_key) |key| {
                 if (services.task_store) |store| store.remove(key);
@@ -593,6 +598,7 @@ fn launchFailureMessage(err: anyerror) []const u8 {
         error.LoginRequired, error.AuthorizationExpired => "账户需要重新登录，请在账户页面完成登录后再试。",
         error.JavaDeleteBusy => "Java 正在删除，请稍后重试。",
         error.InstallInProgress => "游戏正在安装，请等待安装完成后再启动。",
+        error.InstanceRunning => "该游戏实例已在运行中。",
         error.Busy => "所选账户或游戏正在处理其他操作，请稍后重试。",
         error.ServerInstanceMismatch => "所选服务器与游戏实例不匹配，请重新选择。",
         else => std.fmt.allocPrint(dvui.currentWindow().arena(), "无法启动游戏：{s}", .{@errorName(err)}) catch "无法启动游戏，请重试。",
@@ -832,9 +838,9 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
     favorites_install_picker.drawInstallBanner(@src(), services.favorites_batch, services.allow_mutations);
     content_updates_modal.drawUpgradeBanner(@src(), services.content_updater, services.allow_mutations);
     switch (model.panel) {
-        .home => try drawHome(model, launcher.snapshot(), pending, services),
-        .players => drawAccountSelection(model, launcher.snapshot(), pending, services),
-        .versions => drawGameSelection(model, launcher.snapshot(), pending, services),
+        .home => try drawHome(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
+        .players => drawAccountSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
+        .versions => drawGameSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .more => switch (model.category) {
             .settings => if (services.cf_credentials) |controller|
                 try settings_view.drawWithCredentials(services.settings, controller, services.configuration.snapshot().settings, gates.content or if (services.content) |content_service| content_service.isBusy() else false)
@@ -873,6 +879,13 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
     }
 }
 
+fn selectedInstanceSnapshot(launcher: *const launch.Controller, doc: *const config.Document) launch.Snapshot {
+    if (doc.selected_instance) |id| {
+        if (instances.findById(doc, id)) |inst| return launcher.snapshotForInstance(inst.id, inst.name);
+    }
+    return .{ .phase = .idle, .failure = null, .exit_code = null, .version = null, .version_id = null, .debug = false, .attempt_id = 0 };
+}
+
 pub fn drawHome(model: *const state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services) !void {
     const frame = dvui.box(@src(), .{}, .{ .tag = "home-layout", .expand = .both, .padding = R.all(0), .margin = R.all(0) });
     defer frame.deinit();
@@ -906,7 +919,11 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
 fn drawStartFooter(model: *const state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services, bounds: R, footer_tag: []const u8, start_tag: []const u8) void {
     const font = theme.bodyFont();
     const running = process.phase == .preparing or process.phase == .running;
-    const start_label = if (process.phase == .preparing) "正在启动" else model.labels.start;
+    const start_label = switch (process.phase) {
+        .preparing => "正在启动…",
+        .running => "运行中",
+        else => model.labels.start,
+    };
     const gates = serviceGates(services);
     // Readiness is checked for the selected instance only after a launch intent.
     const disabled = gates.instances or gates.content or services.java_download.isDeleting() or running;

@@ -15,7 +15,7 @@ const R = dvui.Rect;
 const max_auto_retries: u8 = 3;
 const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
-const Field = enum { memory, connections, client_id, game_exit, cf_enabled, cf_terms };
+const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms };
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
 fn now() i128 {
     return if (dvui.current_window != null) dvui.currentWindow().frame_time_ns else 0;
@@ -38,10 +38,11 @@ pub const Ui = struct {
     memory_buffer: [24]u8 = @splat(0),
     connections_buffer: [24]u8 = @splat(0),
     client_id: std.ArrayList(u8) = .empty,
+    game_launch_behavior: config.GameLaunchBehavior,
     game_exit_behavior: config.GameExitBehavior,
     curseforge_enabled: bool,
     curseforge_terms_approved: bool,
-    edits: [6]EditState = @splat(.{}),
+    edits: [7]EditState = @splat(.{}),
     last_focus: ?dvui.Id = null,
     restore_field: ?Field = null,
     failure: ?anyerror = null,
@@ -60,7 +61,7 @@ pub const Ui = struct {
     proxy_controller: ?*proxy_controller.Controller = null,
 
     pub fn init(a: std.mem.Allocator, initial_settings: config.Settings) !Ui {
-        var self: Ui = .{ .a = a, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
+        var self: Ui = .{ .a = a, .game_launch_behavior = initial_settings.game_launch_behavior, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
         errdefer self.client_id.deinit(a);
         try self.client_id.appendSlice(a, initial_settings.microsoft_client_id);
         _ = try std.fmt.bufPrint(&self.memory_buffer, "{d}", .{initial_settings.default_memory_mb});
@@ -150,7 +151,7 @@ pub const Ui = struct {
         if (client_id.len > 4096 or !std.unicode.utf8ValidateSlice(client_id)) return error.InvalidClientId;
         var it = std.unicode.Utf8View.initUnchecked(client_id).iterator();
         while (it.nextCodepoint()) |cp| if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) return error.InvalidClientId;
-        return .{ .default_memory_mb = memory, .download_connections = connections, .microsoft_client_id = client_id, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved };
+        return .{ .default_memory_mb = memory, .download_connections = connections, .microsoft_client_id = client_id, .game_launch_behavior = self.game_launch_behavior, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved };
     }
 };
 
@@ -321,6 +322,22 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             }
         }
         {
+            const panel = components.formPanel(@src(), .{ .tag = "settings-game-launch" });
+            defer panel.deinit();
+            components.fieldLabel(@src(), "游戏启动后");
+            const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
+            defer modes.deinit();
+            if (components.button(@src(), "隐藏启动器", .{ .primary = ui.game_launch_behavior == .hide_launcher, .placement = .footer })) {
+                ui.game_launch_behavior = .hide_launcher;
+                ui.edited(.game_launch, false);
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+            if (components.button(@src(), "保持显示", .{ .primary = ui.game_launch_behavior == .keep_open, .placement = .footer })) {
+                ui.game_launch_behavior = .keep_open;
+                ui.edited(.game_launch, false);
+            }
+        }
+        {
             const panel = components.formPanel(@src(), .{ .tag = "settings-game-exit" });
             defer panel.deinit();
             components.fieldLabel(@src(), "游戏结束后");
@@ -456,6 +473,10 @@ fn mergeField(ui: *const Ui, field: Field, value: *config.Settings) !bool {
             if (std.mem.eql(u8, value.microsoft_client_id, text)) return false;
             value.microsoft_client_id = text;
         },
+        .game_launch => {
+            if (value.game_launch_behavior == ui.game_launch_behavior) return false;
+            value.game_launch_behavior = ui.game_launch_behavior;
+        },
         .game_exit => {
             if (value.game_exit_behavior == ui.game_exit_behavior) return false;
             value.game_exit_behavior = ui.game_exit_behavior;
@@ -488,6 +509,7 @@ fn restoreField(ui: *Ui, field: Field, value: config.Settings) !void {
             ui.client_id.deinit(ui.a);
             ui.client_id = text;
         },
+        .game_launch => ui.game_launch_behavior = value.game_launch_behavior,
         .game_exit => ui.game_exit_behavior = value.game_exit_behavior,
         .cf_enabled => ui.curseforge_enabled = value.curseforge_enabled,
         .cf_terms => ui.curseforge_terms_approved = value.curseforge_terms_approved,

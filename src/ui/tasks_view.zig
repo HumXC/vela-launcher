@@ -28,7 +28,7 @@ fn animLerp(id: dvui.Id, name: []const u8, from: f32, to: f32) f32 {
 
 pub const DrawerAction = union(enum) {
     open_instance: []const u8,
-    open_logs,
+    open_logs: ?[]const u8,
     resume_task: struct { task_id: u64, persistence_key: []const u8 },
     abandon_task: struct { task_id: u64, persistence_key: ?[]const u8 },
 };
@@ -64,6 +64,8 @@ fn stageName(stage: tasks.Stage) []const u8 {
         .backing_up => "备份",
         .restoring => "还原",
         .copying => "复制",
+        .launching => "启动中",
+        .playing => "运行中",
         .finalizing => "完成处理",
     };
 }
@@ -291,8 +293,11 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
             .background = false,
         });
         if (item.capabilities.cancelable and (item.state == .queued or item.state == .running or item.state == .paused)) {
-            const close_tip = if (item.state == .paused) "放弃任务" else "取消任务";
+            const close_tip = if (item.action_kind == .open_logs) "结束游戏" else if (item.state == .paused) "放弃任务" else "取消任务";
             if (drawSubtleIconButton(@src(), close_tip, components.fmt("task-drawer-cancel-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
+        }
+        if (item.action_kind == .open_logs) {
+            if (drawSubtleIconButton(@src(), "查看日志", components.fmt("task-drawer-logs-{d}", .{item.id}), dvui.entypo.list, 24, 13)) result = .open_action;
         }
         if (item.capabilities.pausable) {
             if (item.state == .paused) {
@@ -396,7 +401,7 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
         });
         info_col.deinit();
         body_row.deinit();
-        if (item.state == .succeeded and item.action_kind != .none) {
+        if ((item.state == .succeeded or (item.state == .failed and item.action_kind == .open_logs)) and item.action_kind != .none) {
             const action_label = switch (item.action_kind) {
                 .open_instance => "查看实例",
                 .open_logs => "查看日志",
@@ -704,7 +709,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                         },
                         .open_action => {
                             if (entry.action_kind == .open_logs) {
-                                nav_action = .open_logs;
+                                nav_action = .{ .open_logs = if (entry.action_target) |t| @as([]const u8, t) else null };
                                 state.open = false;
                             }
                         },
@@ -745,7 +750,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                                     state.open = false;
                                 },
                                 .open_logs => {
-                                    nav_action = .open_logs;
+                                    nav_action = .{ .open_logs = if (entry.action_target) |t| @as([]const u8, t) else null };
                                     state.open = false;
                                 },
                                 .none => {},

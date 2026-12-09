@@ -11,6 +11,7 @@ const capture = @import("../core/game_log_capture.zig");
 const GameGroup = if (@import("builtin").os.tag == .windows) @import("game_process_windows.zig") else @import("game_process_posix.zig");
 const servers = @import("../core/servers.zig");
 const config = @import("../core/config.zig");
+const tasks = @import("../core/tasks.zig");
 const content_fs = @import("../core/content_fs.zig");
 const native_extract = @import("../core/minecraft/native_extract.zig");
 pub const Phase = enum { idle, preparing, running, exited, failed };
@@ -51,6 +52,8 @@ pub const LaunchGuard = struct {
     acquire: *const fn (?*anyopaque, []const u8) anyerror!void,
     /// Main-thread release after failure or all process/capture work has joined.
     release: *const fn (?*anyopaque) void,
+    /// Optional per-instance release for concurrent multi-game launches.
+    release_key: ?*const fn (?*anyopaque, []const u8) void = null,
 };
 pub const ControllerOptions = struct {
     /// Actual final directory, normally DataPaths.logs (launcher/.vela/logs).
@@ -58,6 +61,7 @@ pub const ControllerOptions = struct {
     log_limits: logs.Limits = .{},
     capture_limits: capture.Limits = .{},
     launch_guard: ?LaunchGuard = null,
+    task_registry: ?*tasks.Registry = null,
 };
 pub const LogStatus = struct {
     dropped_packets: u64 = 0,
@@ -96,25 +100,96 @@ const Job = struct {
         try self.io.checkCancel();
     }
 };
+pub const Session = struct {
+    attempt_id: u64,
+    instance_id: ?[]u8 = null,
+    instance_name: []u8,
+    debug: bool = false,
+    phase: Phase = .preparing,
+    failure: ?anyerror = null,
+    exit_code: ?u8 = null,
+    job: ?*Job = null,
+    buffer: logs.Buffer,
+    view_failure: ?anyerror = null,
+    guard_held: bool = false,
+    guard_key: ?[]u8 = null,
+    task: ?*tasks.Task = null,
+    task_id: ?u64 = null,
+
+    fn deinit(self: *Session, a: std.mem.Allocator, io: std.Io, launch_guard: ?LaunchGuard, task_registry: ?*tasks.Registry) void {
+        if (self.job) |job| {
+            job.canceled.store(true, .release);
+            if (job.future) |*future| future.cancel(io);
+            self.releaseGuard(launch_guard);
+            job.destroy();
+            self.job = null;
+        } else {
+            self.releaseGuard(launch_guard);
+        }
+        if (self.task) |task| {
+            if (task_registry) |registry| registry.finish(task, .canceled);
+            self.task = null;
+        }
+        self.buffer.deinit();
+        if (self.instance_id) |id| a.free(id);
+        a.free(self.instance_name);
+        if (self.guard_key) |key| a.free(key);
+        a.destroy(self);
+    }
+
+    fn releaseGuard(self: *Session, launch_guard: ?LaunchGuard) void {
+        if (!self.guard_held) return;
+        if (launch_guard) |guard| {
+            if (guard.release_key) |rel| {
+                if (self.guard_key) |key| rel(guard.context, key) else guard.release(guard.context);
+            } else {
+                guard.release(guard.context);
+            }
+        }
+        self.guard_held = false;
+    }
+
+    pub fn isActive(self: *const Session) bool {
+        return self.job != null and self.job.?.future != null;
+    }
+
+    pub fn matchesInstance(self: *const Session, instance_id: ?[]const u8, instance_name: []const u8) bool {
+        if (instance_id) |id| {
+            if (self.instance_id) |sid| return std.mem.eql(u8, sid, id);
+        }
+        return std.mem.eql(u8, self.instance_name, instance_name);
+    }
+
+    pub fn snapshot(self: *const Session) Snapshot {
+        const id = if (self.job) |job| job.request.version else self.instance_name;
+        return .{
+            .phase = self.phase,
+            .failure = self.failure,
+            .exit_code = self.exit_code,
+            .version = id,
+            .version_id = id,
+            .debug = self.debug,
+            .attempt_id = self.attempt_id,
+        };
+    }
+};
+
 pub const Controller = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     root: []const u8,
     log_directory: []const u8,
     log_nonce: [16]u8,
+    log_limits: logs.Limits,
     capture_limits: capture.Limits,
     launch_guard: ?LaunchGuard,
-    guard_held: bool = false,
+    task_registry: ?*tasks.Registry = null,
     launch_allowed: bool = true,
-    buffer: logs.Buffer,
-    view_failure: ?anyerror = null,
-    job: ?*Job = null,
-    phase: Phase = .idle,
-    failure: ?anyerror = null,
-    exit_code: ?u8 = null,
+    empty_buffer: logs.Buffer,
+    sessions: std.ArrayList(*Session) = .empty,
+    selected_attempt: u64 = 0,
     attempt_id: u64 = 0,
-    debug: bool = false,
-    end_event: ?EndEvent = null,
+    end_events: std.ArrayList(EndEvent) = .empty,
 
     pub fn init(a: std.mem.Allocator, io: std.Io, root: []const u8) !Controller {
         return initWithOptions(a, io, root, .{});
@@ -129,129 +204,256 @@ pub const Controller = struct {
         const launcher_root = if (std.mem.eql(u8, std.fs.path.basename(absolute_root), ".minecraft")) std.fs.path.dirname(absolute_root).? else absolute_root;
         const log_directory = if (options.log_directory) |directory| try std.fs.path.resolve(a, &.{ cwd, directory }) else try std.fs.path.join(a, &.{ launcher_root, ".vela", "logs" });
         errdefer a.free(log_directory);
-        var buffer = try logs.Buffer.init(a, options.log_limits, &.{});
-        errdefer buffer.deinit();
+        var empty_buffer = try logs.Buffer.init(a, options.log_limits, &.{});
+        errdefer empty_buffer.deinit();
         if (options.capture_limits.max_packets == 0 or options.capture_limits.max_packets > 4096) return error.InvalidCaptureLimits;
         var nonce: [16]u8 = undefined;
         io.random(&nonce);
-        return .{ .allocator = a, .io = io, .root = absolute_root, .log_directory = log_directory, .log_nonce = nonce, .capture_limits = options.capture_limits, .launch_guard = options.launch_guard, .buffer = buffer };
+        return .{
+            .allocator = a,
+            .io = io,
+            .root = absolute_root,
+            .log_directory = log_directory,
+            .log_nonce = nonce,
+            .log_limits = options.log_limits,
+            .capture_limits = options.capture_limits,
+            .launch_guard = options.launch_guard,
+            .task_registry = options.task_registry,
+            .empty_buffer = empty_buffer,
+        };
     }
-    /// Hiding a window must not call this. Explicit shutdown stops/reaps the child.
+    /// Hiding a window must not call this. Explicit shutdown stops/reaps all children.
     pub fn deinit(self: *Controller) void {
-        if (self.job) |job| {
-            job.canceled.store(true, .release);
-            if (job.future) |*future| future.cancel(self.io);
-            self.releaseGuard();
-            job.destroy();
-        }
-        self.buffer.deinit();
+        for (self.sessions.items) |session| session.deinit(self.allocator, self.io, self.launch_guard, self.task_registry);
+        self.sessions.deinit(self.allocator);
+        self.end_events.deinit(self.allocator);
+        self.empty_buffer.deinit();
         self.allocator.free(self.log_directory);
         self.allocator.free(self.root);
         self.* = undefined;
     }
-    fn releaseGuard(self: *Controller) void {
-        if (self.guard_held) {
-            self.launch_guard.?.release(self.launch_guard.?.context);
-            self.guard_held = false;
-        }
-    }
     pub fn setLaunchAllowed(self: *Controller, allowed: bool) void {
         self.launch_allowed = allowed;
     }
+    pub fn selectedSession(self: *const Controller) ?*Session {
+        if (self.selected_attempt != 0) {
+            for (self.sessions.items) |session| {
+                if (session.attempt_id == self.selected_attempt) return session;
+            }
+        }
+        return if (self.sessions.items.len > 0) self.sessions.items[self.sessions.items.len - 1] else null;
+    }
+    pub fn selectSession(self: *Controller, attempt_id: u64) void {
+        for (self.sessions.items) |session| {
+            if (session.attempt_id == attempt_id) {
+                self.selected_attempt = attempt_id;
+                return;
+            }
+        }
+    }
+    pub fn sessionsList(self: *const Controller) []const *Session {
+        return self.sessions.items;
+    }
+    pub fn activeCount(self: *const Controller) usize {
+        var count: usize = 0;
+        for (self.sessions.items) |session| {
+            if (session.phase == .preparing or session.phase == .running) count += 1;
+        }
+        return count;
+    }
+    pub fn anyRunning(self: *const Controller) bool {
+        for (self.sessions.items) |session| {
+            if (session.phase == .running) return true;
+        }
+        return false;
+    }
+    pub fn snapshotForInstance(self: *const Controller, instance_id: ?[]const u8, instance_name: []const u8) Snapshot {
+        var i = self.sessions.items.len;
+        while (i > 0) {
+            i -= 1;
+            const session = self.sessions.items[i];
+            if (!session.matchesInstance(instance_id, instance_name)) continue;
+            if (session.phase == .preparing or session.phase == .running) return session.snapshot();
+        }
+        return .{ .phase = .idle, .failure = null, .exit_code = null, .version = null, .version_id = null, .debug = false, .attempt_id = 0 };
+    }
     pub fn stop(self: *Controller) void {
-        if (self.job) |job| {
-            if (job.future != null and !job.done.load(.acquire)) job.canceled.store(true, .release);
+        if (self.selectedSession()) |session| {
+            if (session.job) |job| {
+                if (job.future != null and !job.done.load(.acquire)) job.canceled.store(true, .release);
+            }
+        }
+    }
+    pub fn stopSession(self: *Controller, attempt_id: u64) void {
+        for (self.sessions.items) |session| {
+            if (session.attempt_id != attempt_id) continue;
+            if (session.job) |job| {
+                if (job.future != null and !job.done.load(.acquire)) job.canceled.store(true, .release);
+            }
+            return;
+        }
+    }
+    pub fn stopAll(self: *Controller) void {
+        for (self.sessions.items) |session| {
+            if (session.job) |job| {
+                if (job.future != null and !job.done.load(.acquire)) job.canceled.store(true, .release);
+            }
         }
     }
     pub fn tick(self: *Controller) void {
-        const job = self.job orelse return;
-        if (self.view_failure == null) {
-            if (job.capture) |collector| collector.drain(&self.buffer) catch |err| {
-                self.view_failure = err;
-            };
+        for (self.sessions.items) |session| {
+            const job = session.job orelse continue;
+            if (session.view_failure == null) {
+                if (job.capture) |collector| collector.drain(&session.buffer) catch |err| {
+                    session.view_failure = err;
+                };
+            }
+            if (session.task) |task| {
+                if (task.canceled() and job.future != null and !job.done.load(.acquire)) {
+                    job.canceled.store(true, .release);
+                }
+            }
+            if (job.future == null) continue;
+            if (!job.done.load(.acquire)) {
+                if (job.running.load(.acquire) and session.phase != .running) {
+                    session.phase = .running;
+                    if (session.task) |task| task.report(.playing, 0, null);
+                }
+                continue;
+            }
+            job.future.?.await(self.io);
+            job.future = null;
+            session.releaseGuard(self.launch_guard);
+            if (session.view_failure == null) {
+                if (job.capture) |collector| collector.drain(&session.buffer) catch |err| {
+                    session.view_failure = err;
+                };
+                session.buffer.finish(.stdout) catch |err| {
+                    session.view_failure = err;
+                };
+                if (session.view_failure == null) session.buffer.finish(.stderr) catch |err| {
+                    session.view_failure = err;
+                };
+            }
+            self.publishSession(session, job.reason orelse .{ .failed = error.MissingTerminalReason });
         }
-        if (job.future == null) return;
-        if (!job.done.load(.acquire)) {
-            if (job.running.load(.acquire)) self.phase = .running;
-            return;
-        }
-        job.future.?.await(self.io);
-        job.future = null;
-        self.releaseGuard();
-        if (self.view_failure == null) {
-            if (job.capture) |collector| collector.drain(&self.buffer) catch |err| {
-                self.view_failure = err;
-            };
-            self.buffer.finish(.stdout) catch |err| {
-                self.view_failure = err;
-            };
-            if (self.view_failure == null) self.buffer.finish(.stderr) catch |err| {
-                self.view_failure = err;
-            };
-        }
-        self.publish(job.reason orelse .{ .failed = error.MissingTerminalReason });
     }
-    fn publish(self: *Controller, reason: EndReason) void {
-        self.failure = switch (reason) {
+    fn publishSession(self: *Controller, session: *Session, reason: EndReason) void {
+        session.failure = switch (reason) {
             .failed => |err| err,
             .terminated => error.GameProcessTerminated,
             .exited => |code| if (code == 0) null else error.GameProcessFailed,
             .stopped => null,
         };
-        self.exit_code = switch (reason) {
+        session.exit_code = switch (reason) {
             .exited => |code| code,
             else => null,
         };
-        self.phase = if (self.failure != null) .failed else .exited;
-        self.end_event = .{ .id = self.attempt_id, .attempt_id = self.attempt_id, .reason = reason };
+        session.phase = if (session.failure != null) .failed else .exited;
+        if (session.task) |task| {
+            if (self.task_registry) |registry| {
+                if (session.failure) |err| {
+                    registry.finish(task, .{ .failed = err });
+                } else {
+                    registry.finish(task, .succeeded);
+                }
+            }
+            session.task = null;
+        }
+        self.end_events.append(self.allocator, .{ .id = session.attempt_id, .attempt_id = session.attempt_id, .reason = reason }) catch {};
     }
     pub fn takeEndEvent(self: *Controller) ?EndEvent {
-        const event = self.end_event;
-        self.end_event = null;
-        return event;
+        if (self.end_events.items.len == 0) return null;
+        return self.end_events.orderedRemove(0);
     }
     pub fn snapshot(self: *const Controller) Snapshot {
-        const id = if (self.job) |job| job.request.version else null;
-        return .{ .phase = self.phase, .failure = self.failure, .exit_code = self.exit_code, .version = id, .version_id = id, .debug = self.debug, .attempt_id = self.attempt_id };
+        if (self.selectedSession()) |session| return session.snapshot();
+        return .{ .phase = .idle, .failure = null, .exit_code = null, .version = null, .version_id = null, .debug = false, .attempt_id = self.attempt_id };
     }
     /// Immutable main-thread view; invalidated by tick/start/clearLogs/deinit.
     pub fn logBuffer(self: *const Controller) *const logs.Buffer {
-        return &self.buffer;
+        if (self.selectedSession()) |session| return &session.buffer;
+        return &self.empty_buffer;
     }
     pub fn clearLogs(self: *Controller) void {
-        self.buffer.clear();
+        if (self.selectedSession()) |session| session.buffer.clear();
     }
     pub fn logStatus(self: *const Controller) LogStatus {
-        const status = if (self.job) |job| if (job.capture) |collector| collector.status() else capture.Status{} else capture.Status{};
-        return .{ .dropped_packets = status.dropped_packets, .disk_failure = status.disk_failure, .capture_failure = status.capture_failure, .view_failure = self.view_failure };
+        const session = self.selectedSession() orelse return .{};
+        const status = if (session.job) |job| if (job.capture) |collector| collector.status() else capture.Status{} else capture.Status{};
+        return .{ .dropped_packets = status.dropped_packets, .disk_failure = status.disk_failure, .capture_failure = status.capture_failure, .view_failure = session.view_failure };
     }
     pub fn start(self: *Controller, request: Request) !void {
         return self.startWithOptions(request, .{});
     }
+    fn pruneFinishedSessions(self: *Controller) void {
+        while (self.sessions.items.len > 8) {
+            var removed = false;
+            for (self.sessions.items, 0..) |session, idx| {
+                if (session.isActive() or session.attempt_id == self.selected_attempt) continue;
+                _ = self.sessions.orderedRemove(idx);
+                session.deinit(self.allocator, self.io, self.launch_guard, self.task_registry);
+                removed = true;
+                break;
+            }
+            if (!removed) break;
+        }
+    }
+    fn createSession(self: *Controller, next_attempt: u64, request: Request, options: LaunchOptions, guard_held: bool) !*Session {
+        const session = try self.allocator.create(Session);
+        errdefer self.allocator.destroy(session);
+        const owned_name = try self.allocator.dupe(u8, request.version);
+        errdefer self.allocator.free(owned_name);
+        const owned_id = if (options.instance_id) |id| try self.allocator.dupe(u8, id) else null;
+        errdefer if (owned_id) |id| self.allocator.free(id);
+        const owned_guard_key = if (guard_held) try self.allocator.dupe(u8, request.version) else null;
+        errdefer if (owned_guard_key) |k| self.allocator.free(k);
+        var buf = try logs.Buffer.init(self.allocator, self.log_limits, &.{});
+        errdefer buf.deinit();
+        session.* = .{
+            .attempt_id = next_attempt,
+            .instance_id = owned_id,
+            .instance_name = owned_name,
+            .debug = options.debug,
+            .phase = .preparing,
+            .buffer = buf,
+            .guard_held = guard_held,
+            .guard_key = owned_guard_key,
+        };
+        return session;
+    }
     pub fn startWithOptions(self: *Controller, request: Request, options: LaunchOptions) !void {
         if (!self.launch_allowed) return error.LaunchBlocked;
-        if (self.job) |job| if (job.future != null) return error.Busy;
+        for (self.sessions.items) |existing| {
+            if (existing.isActive() and existing.matchesInstance(options.instance_id, request.version)) return error.Busy;
+        }
+        var guard_held = false;
         if (self.launch_guard) |guard| {
             try guard.acquire(guard.context, request.version);
-            self.guard_held = true;
+            guard_held = true;
         }
-        self.attempt_id = std.math.add(u64, self.attempt_id, 1) catch {
-            self.releaseGuard();
-            return error.AttemptIdExhausted;
+        errdefer if (guard_held) {
+            if (self.launch_guard) |guard| {
+                if (guard.release_key) |rel| rel(guard.context, request.version) else guard.release(guard.context);
+            }
         };
-        self.end_event = null;
-        if (self.job) |previous| previous.destroy();
-        self.job = null;
-        self.debug = options.debug;
-        self.buffer.clear();
-        self.view_failure = null;
-        self.startInner(request, options) catch |err| {
-            self.releaseGuard();
-            self.publish(.{ .failed = err });
+        const next_attempt = std.math.add(u64, self.attempt_id, 1) catch return error.AttemptIdExhausted;
+        const session = try self.createSession(next_attempt, request, options, guard_held);
+        guard_held = false;
+        self.sessions.append(self.allocator, session) catch |err| {
+            session.deinit(self.allocator, self.io, self.launch_guard, self.task_registry);
+            return err;
+        };
+        self.attempt_id = next_attempt;
+        self.selected_attempt = next_attempt;
+        self.pruneFinishedSessions();
+        self.startInner(session, request, options) catch |err| {
+            session.releaseGuard(self.launch_guard);
+            self.publishSession(session, .{ .failed = err });
             return err;
         };
     }
-    fn startInner(self: *Controller, request: Request, options: LaunchOptions) !void {
+    fn startInner(self: *Controller, session: *Session, request: Request, options: LaunchOptions) !void {
         try metadata.version.validateId(request.version);
         if (!(options.resolve_java_from_metadata and request.java_path.len == 0) and
             (!std.fs.path.isAbsolute(request.java_path) or std.mem.indexOfScalar(u8, request.java_path, 0) != null)) return error.AbsoluteJavaPathRequired;
@@ -268,7 +470,7 @@ pub const Controller = struct {
             const root = options.launcher_root.?;
             if (root.len > 4096) return error.UnsafeDataRoot;
             try absolutePath(root);
-            if (self.launch_guard == null or !self.guard_held) return error.MissingLaunchGuard;
+            if (self.launch_guard == null or !session.guard_held) return error.MissingLaunchGuard;
         }
         if (options.instance_directory) |path| try absolutePath(path);
         if (options.metadata_path) |path| try absolutePath(path);
@@ -276,7 +478,7 @@ pub const Controller = struct {
         if (options.resolution_width) |width| if (width == 0 or options.resolution_height.? == 0) return error.InvalidResolution;
         if (options.server) |server| _ = try serverHost(server);
         const job = try worker_allocator.create(Job);
-        job.* = .{ .io = self.io, .root = undefined, .log_directory = undefined, .request = request, .options = .{}, .attempt_id = self.attempt_id, .log_nonce = self.log_nonce };
+        job.* = .{ .io = self.io, .root = undefined, .log_directory = undefined, .request = request, .options = .{}, .attempt_id = session.attempt_id, .log_nonce = self.log_nonce };
         errdefer job.destroy();
         const a = job.arena.allocator();
         job.root = try a.dupe(u8, self.root);
@@ -291,11 +493,28 @@ pub const Controller = struct {
             if (identity.access_token.len > 0 and !std.mem.eql(u8, identity.access_token, "0")) try secrets.append(a, identity.access_token);
         }
         job.capture = try capture.Capture.init(worker_allocator, self.capture_limits, secrets.items);
+        if (self.task_registry) |registry| {
+            const title = std.fmt.allocPrint(a, "运行游戏 · {s}", .{request.version}) catch "运行游戏";
+            if (registry.createPrimary(.game_launch, title)) |task| {
+                registry.setMode(task.id, .background);
+                registry.setCapabilities(task, .{ .pausable = false, .cancelable = true, .persistent = false, .indeterminate = true });
+                const target = std.fmt.allocPrint(a, "{d}", .{session.attempt_id}) catch null;
+                registry.setAction(task, .open_logs, target) catch {};
+                registry.start(task) catch {};
+                task.report(.launching, 0, null);
+                session.task = task;
+                session.task_id = task.id;
+            } else |_| {}
+        }
+        errdefer if (session.task) |task| {
+            if (self.task_registry) |registry| registry.finish(task, .{ .failed = error.LaunchFailed });
+            session.task = null;
+        };
         job.future = try std.Io.concurrent(self.io, work, .{job});
-        self.job = job;
-        self.phase = .preparing;
-        self.failure = null;
-        self.exit_code = null;
+        session.job = job;
+        session.phase = .preparing;
+        session.failure = null;
+        session.exit_code = null;
     }
 };
 
@@ -699,7 +918,8 @@ test "controller rejects unsafe launch input and joins missing installation" {
 fn waitForTest(controller: *Controller) !void {
     for (0..1000) |_| {
         controller.tick();
-        if (controller.phase == .exited or controller.phase == .failed) return;
+        const p = controller.snapshot().phase;
+        if (p == .exited or p == .failed) return;
         try std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake);
     }
     return error.TestTimeout;
@@ -920,12 +1140,12 @@ test "canceled native preparation runs no Java and keeps reservation until worke
     gate.waitEntered();
     controller.stop();
     try std.testing.expect(guard.held and guard.released == 0);
-    try std.testing.expect(!controller.job.?.done.load(.acquire));
+    try std.testing.expect(!controller.selectedSession().?.job.?.done.load(.acquire));
     gate.release();
     try waitForTest(&controller);
     try std.testing.expect(controller.takeEndEvent().?.reason == .stopped);
     try std.testing.expect(!guard.held and guard.released == 1);
-    try std.testing.expect(controller.job.?.future == null);
+    try std.testing.expect(controller.selectedSession().?.job.?.future == null);
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "java-invocations", .{}));
     try expectNoNativeStages(tmp.dir);
 }

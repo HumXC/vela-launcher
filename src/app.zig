@@ -247,27 +247,42 @@ const AppState = struct {
 
     fn synchronizeGameLifecycle(self: *AppState) !bool {
         const snapshot = self.launcher.snapshot();
+        const settings = self.configuration.snapshot().settings;
         if (snapshot.attempt_id != 0 and snapshot.attempt_id != self.observed_attempt) {
             self.observed_attempt = snapshot.attempt_id;
             const options: lifecycle.Options = .{
                 .debug_launch = snapshot.debug,
-                .after_game = switch (self.configuration.snapshot().settings.game_exit_behavior) {
+                .on_launch = switch (settings.game_launch_behavior) {
+                    .hide_launcher => .hide_launcher,
+                    .keep_open => .keep_open,
+                },
+                .after_game = switch (settings.game_exit_behavior) {
                     .restore_launcher => .restore_launcher,
                     .exit_launcher => .exit_launcher,
                 },
             };
-            if (try self.applyWindowActions(self.policy.launchStarted(options))) return true;
+            if (self.policy.game != .idle and snapshot.debug) {
+                self.model.panel = .logs;
+            } else if (try self.applyWindowActions(self.policy.launchStarted(options))) return true;
         }
-        if (self.launcher.takeEndEvent()) |event| {
+        while (self.launcher.takeEndEvent()) |event| {
             const reason: lifecycle.EndReason = switch (event.reason) {
                 .exited => |code| .{ .exited = code },
                 .stopped => .stopped,
                 .failed => .failed,
                 .terminated => .terminated,
             };
-            return self.applyWindowActions(self.policy.gameEnded(reason, self.activeBackgroundCount()));
+            if (reason.abnormal()) {
+                self.launcher.selectSession(event.attempt_id);
+                if (try self.applyWindowActions(self.policy.gameEnded(reason, self.activeBackgroundCount()))) return true;
+            } else if (self.launcher.activeCount() == 0) {
+                if (try self.applyWindowActions(self.policy.gameEnded(reason, self.activeBackgroundCount()))) return true;
+            }
         }
-        if (snapshot.phase == .running) return self.applyWindowActions(self.policy.gameRunning());
+        if (self.launcher.activeCount() > 0 and self.policy.game == .idle) {
+            self.policy.game = if (self.launcher.anyRunning()) .running else .preparing;
+        }
+        if (self.launcher.anyRunning()) return self.applyWindowActions(self.policy.gameRunning());
         return false;
     }
 
@@ -305,8 +320,7 @@ const AppState = struct {
 
     fn checkOwnedJavaDeletion(raw: ?*anyopaque) !void {
         const self = fromContext(raw);
-        const phase = self.launcher.snapshot().phase;
-        if (phase == .preparing or phase == .running or self.instance_manager.isBusy() or self.ordinary_creation.ownership().pinned) return error.JavaInUse;
+        if (self.launcher.activeCount() > 0 or self.instance_manager.isBusy() or self.ordinary_creation.ownership().pinned) return error.JavaInUse;
     }
 
     fn reserveLaunch(raw: ?*anyopaque, instance_name: []const u8) !void {
@@ -320,6 +334,15 @@ const AppState = struct {
 
     fn releaseLaunch(raw: ?*anyopaque) void {
         fromContext(raw).leases.releaseLaunch();
+    }
+
+    fn releaseLaunchKey(raw: ?*anyopaque, instance_name: []const u8) void {
+        const self = fromContext(raw);
+        if (instance_paths.findByName(self.configuration.snapshot(), instance_name)) |instance| {
+            self.leases.releaseLaunchId(instance.id);
+        } else {
+            self.leases.releaseLaunch();
+        }
     }
 
     fn initInPlace(self: *AppState, win: *dvui.Window) !void {
@@ -409,7 +432,8 @@ const AppState = struct {
         errdefer self.java_download_ui.deinit();
         self.launcher = try game_launch.Controller.initWithOptions(main_init.gpa, main_init.io, self.library.root, .{
             .log_directory = self.paths.logs,
-            .launch_guard = .{ .context = self, .acquire = reserveLaunch, .release = releaseLaunch },
+            .task_registry = &self.tasks,
+            .launch_guard = .{ .context = self, .acquire = reserveLaunch, .release = releaseLaunch, .release_key = releaseLaunchKey },
         });
         errdefer self.launcher.deinit();
         self.world_manager = try worlds_manager.Manager.initOptions(main_init.gpa, main_init.io, &self.paths, &self.tasks, .{ .scope = self.leases.worldScope(3), .scan_scope = self.leases.worldReadScope(3) });
@@ -626,7 +650,7 @@ const AppState = struct {
             try self.window.checkNativeDisplay();
             return .close;
         }
-        self.launcher.setLaunchAllowed(self.policy.canLaunch());
+        self.launcher.setLaunchAllowed(self.policy.shutdown == .none);
         self.avatars.sync(self.configuration.snapshot(), self.policy.shutdown == .none) catch {};
         try view.draw(&self.model, &self.library, &self.java, &self.java_ui, &self.launcher, self.viewServices());
         const launch_phase = self.launcher.snapshot().phase;
@@ -662,7 +686,7 @@ const AppState = struct {
             }
         }
         dvui.currentWindow().backend.impl.log_events = false;
-        if (self.activeBackgroundCount() != 0 or launch_phase == .preparing or launch_phase == .running or self.policy.shutdown != .none) dvui.refresh(null, @src(), null);
+        if (self.activeBackgroundCount() != 0 or self.launcher.activeCount() != 0 or launch_phase == .preparing or launch_phase == .running or self.policy.shutdown != .none) dvui.refresh(null, @src(), null);
         try self.window.checkNativeDisplay();
         return .ok;
     }

@@ -8,6 +8,7 @@ const worlds = @import("worlds.zig");
 const Atomic = std.atomic.Value;
 const max_id_bytes = 200;
 pub const mutation_slots = 6;
+pub const launch_slots = 8;
 
 const Reservation = struct {
     id: [max_id_bytes]u8 = undefined,
@@ -51,7 +52,7 @@ const Reservation = struct {
 
 pub const Coordinator = struct {
     io: std.Io,
-    launch: Reservation = .{},
+    launches: [launch_slots]Reservation = @splat(.{}),
     mutations: [mutation_slots]Mutation = @splat(.{}),
     contexts_bound: bool = false,
 
@@ -79,13 +80,22 @@ pub const Coordinator = struct {
         if (!worlds.transaction_gate.tryLock()) return error.InstanceBusy;
         defer worlds.transaction_gate.unlock(self.io);
         self.drainReleasesLocked();
-        if (self.launch.matches(id)) return error.InstanceRunning;
-        if (self.launch.len != 0 or self.mutationsBusy(id, null, true)) return error.InstanceBusy;
-        try self.launch.reserve(id);
+        if (self.hasLaunch(id)) return error.InstanceRunning;
+        if (self.mutationsBusy(id, null, true)) return error.InstanceBusy;
+        for (&self.launches) |*slot| {
+            if (slot.len == 0) {
+                try slot.reserve(id);
+                return;
+            }
+        }
+        return error.InstanceBusy;
     }
     /// Publish only after the launch worker/process has joined. Admission or tick clears it.
+    pub fn releaseLaunchId(self: *Coordinator, id: []const u8) void {
+        for (&self.launches) |*slot| slot.release(id);
+    }
     pub fn releaseLaunch(self: *Coordinator) void {
-        self.launch.release(null);
+        for (&self.launches) |*slot| slot.release(null);
     }
     pub fn tick(self: *Coordinator) void {
         if (!worlds.transaction_gate.tryLock()) return;
@@ -94,8 +104,12 @@ pub const Coordinator = struct {
     }
     /// Caller must hold worlds.transaction_gate; only matching release epochs clear.
     fn drainReleasesLocked(self: *Coordinator) void {
-        self.launch.applyRelease();
+        for (&self.launches) |*slot| slot.applyRelease();
         for (&self.mutations) |*item| item.applyRelease();
+    }
+    fn hasLaunch(self: *const Coordinator, id: []const u8) bool {
+        for (&self.launches) |*slot| if (slot.matches(id)) return true;
+        return false;
     }
     /// Predicate requires the caller to already hold worlds.transaction_gate.
     pub fn guard(self: *Coordinator, excluding: ?*Mutation) worlds.Guard {
@@ -106,7 +120,7 @@ pub const Coordinator = struct {
         return .{ .context = self, .is_running = guardCallback };
     }
     fn busy(self: *Coordinator, id: []const u8, excluding: ?*Mutation) bool {
-        return self.launch.matches(id) or self.mutationsBusy(id, excluding, false);
+        return self.hasLaunch(id) or self.mutationsBusy(id, excluding, false);
     }
     fn mutationsBusy(self: *Coordinator, id: []const u8, excluding: ?*Mutation, allow_reads: bool) bool {
         for (&self.mutations) |*item| {
@@ -136,7 +150,7 @@ pub const Mutation = struct {
         if (!worlds.transaction_gate.tryLock()) return error.InstanceBusy;
         defer worlds.transaction_gate.unlock(owner.io);
         owner.drainReleasesLocked();
-        if (owner.launch.matches(id)) return error.InstanceRunning;
+        if (owner.hasLaunch(id)) return error.InstanceRunning;
         if (self.pair_active or self.reservation.len != 0 or self.secondary.len != 0 or owner.busy(id, self)) return error.InstanceBusy;
         try self.reservation.reserve(id);
     }
@@ -159,7 +173,7 @@ pub const Mutation = struct {
     fn recheckLocked(self: *Mutation, id: []const u8) !void {
         const owner = self.owner.?;
         if (self.pair_active or !self.reservation.matches(id) or self.reservation.pending_release.load(.acquire) == self.reservation.epoch.load(.acquire)) return error.LeaseNotHeld;
-        if (owner.launch.matches(id)) return error.InstanceRunning;
+        if (owner.hasLaunch(id)) return error.InstanceRunning;
         if (owner.busy(id, self)) return error.InstanceBusy;
     }
     pub fn release(self: *Mutation, id: []const u8) void {
@@ -207,8 +221,8 @@ pub const Mutation = struct {
     fn worldStateLocked(self: *Mutation, ids: worlds.ScopeIds, excluding: ?*Mutation, read_only: bool) worlds.ScopeState {
         const owner = self.owner.?;
         if (!read_only) {
-            if (owner.launch.matches(ids.source)) return .running;
-            if (ids.target) |target| if (owner.launch.matches(target)) return .running;
+            if (owner.hasLaunch(ids.source)) return .running;
+            if (ids.target) |target| if (owner.hasLaunch(target)) return .running;
         }
         if (owner.mutationsBusy(ids.source, excluding, false)) return .busy;
         if (ids.target) |target| if (owner.mutationsBusy(target, excluding, false)) return .busy;
@@ -320,7 +334,8 @@ test "instance lease same-ID collisions and distinct IDs coexist" {
     try coordinator.reserveLaunch("beta");
     try std.testing.expectError(error.InstanceRunning, second.acquire("beta"));
     try std.testing.expectError(error.InstanceRunning, coordinator.reserveLaunch("beta"));
-    try std.testing.expectError(error.InstanceBusy, coordinator.reserveLaunch("delta"));
+    try coordinator.reserveLaunch("delta");
+    coordinator.releaseLaunchId("delta");
     try second.acquire("gamma");
     try first.recheck("alpha");
     try second.recheck("gamma");

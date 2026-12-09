@@ -161,6 +161,8 @@ fn taskStage(stage: @import("../../core/tasks.zig").Stage) []const u8 {
         .restoring => "恢复",
         .copying => "复制",
         .finalizing => "完成文件操作",
+        .launching => "启动中",
+        .playing => "运行中",
     };
 }
 

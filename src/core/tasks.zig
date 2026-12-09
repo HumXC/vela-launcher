@@ -8,6 +8,7 @@ const diagnostic_log = @import("diagnostic_log.zig");
 
 pub const Kind = enum {
     game_install,
+    game_launch,
     java_download,
     mod_install,
     modpack_install,
@@ -39,6 +40,8 @@ pub const Stage = enum {
     backing_up,
     restoring,
     copying,
+    launching,
+    playing,
     finalizing,
 };
 pub const Outcome = union(enum) { succeeded, canceled, failed: anyerror };

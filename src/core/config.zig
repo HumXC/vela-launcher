@@ -12,6 +12,7 @@ const max_entries = 4096;
 const min_memory_mb = 256;
 const max_memory_mb = 1024 * 1024;
 
+pub const GameLaunchBehavior = enum { hide_launcher, keep_open };
 pub const GameExitBehavior = enum { restore_launcher, exit_launcher };
 pub const Loader = enum { vanilla, fabric, forge, neoforge, quilt };
 pub const SourceKind = enum { modrinth, curseforge };
@@ -50,6 +51,7 @@ pub const Account = struct {
 pub const Settings = struct {
     proxy: proxy_config.Settings = .{},
     proxy_pending_credential_ref: ?[]const u8 = null,
+    game_launch_behavior: GameLaunchBehavior = .hide_launcher,
     game_exit_behavior: GameExitBehavior = .restore_launcher,
     default_memory_mb: u32 = 2048,
     download_connections: u16 = 8,

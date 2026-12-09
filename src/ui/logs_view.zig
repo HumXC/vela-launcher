@@ -122,10 +122,8 @@ pub const View = struct {
         };
     }
 
-    /// Reserve navigation before the expanding sidebar, only for terminal games.
-    pub fn drawNavigationFooter(_: *View, controller: *game_launch.Controller) bool {
-        const phase = controller.snapshot().phase;
-        if (phase != .exited and phase != .failed) return false;
+    /// Reserve navigation before the expanding sidebar.
+    pub fn drawNavigationFooter(_: *View, _: *game_launch.Controller) bool {
         return components.sidebarFooter(@src(), "返回主页", true);
     }
 
@@ -138,6 +136,24 @@ pub const View = struct {
         defer area.deinit();
         const controls = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0) });
         defer controls.deinit();
+
+        const sessions = controller.sessionsList();
+        if (sessions.len > 1) {
+            components.section(@src(), "游戏会话");
+            const current_attempt = controller.snapshot().attempt_id;
+            var s_idx = sessions.len;
+            while (s_idx > 0) {
+                s_idx -= 1;
+                const session = sessions[s_idx];
+                const label = components.fmt("{s} · {s}", .{ session.instance_name, phaseLabel(session.phase) });
+                if (components.sidebarItem(@src(), components.fmt("logs-session-{d}", .{session.attempt_id}), label, .{
+                    .icon = dvui.entypo.list,
+                    .selected = session.attempt_id == current_attempt,
+                })) {
+                    controller.selectSession(session.attempt_id);
+                }
+            }
+        }
 
         components.section(@src(), "显示");
         _ = components.checkboxStyled(@src(), &self.follow_tail, "自动跟随最新输出", .{ .tag = "logs-filter-follow" });

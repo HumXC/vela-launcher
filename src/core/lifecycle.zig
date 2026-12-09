@@ -1,7 +1,9 @@
 const std = @import("std");
 
+pub const LaunchBehavior = enum { hide_launcher, keep_open };
 pub const ExitBehavior = enum { restore_launcher, exit_launcher };
 pub const Options = struct {
+    on_launch: LaunchBehavior = .hide_launcher,
     after_game: ExitBehavior = .restore_launcher,
     debug_launch: bool = false,
 };
@@ -58,8 +60,8 @@ pub const Policy = struct {
     pub fn gameRunning(self: *Policy) Actions {
         if (self.game != .preparing) return .{};
         self.game = .running;
-        return if (self.options.debug_launch)
-            .{ .restore = !self.hidden_by_close, .show_logs = true }
+        return if (self.options.debug_launch or self.options.on_launch == .keep_open)
+            .{}
         else
             .{ .hide = true };
     }
@@ -179,11 +181,11 @@ test "explicit stop is normal even when underlying process was killed" {
     try std.testing.expectEqual(Actions{ .quit = true }, policy.gameEnded(.stopped, 0));
 }
 
-test "debug shows logs in preparation and running and suppresses autoexit" {
+test "debug shows logs once on launch and suppresses hide and autoexit" {
     var policy: Policy = .{};
     const logs = Actions{ .restore = true, .show_logs = true };
     try std.testing.expectEqual(logs, policy.launchStarted(.{ .debug_launch = true, .after_game = .exit_launcher }));
-    try std.testing.expectEqual(logs, policy.gameRunning());
+    try std.testing.expectEqual(Actions{}, policy.gameRunning());
     try std.testing.expectEqual(logs, policy.gameEnded(.{ .exited = 0 }, 2));
     try std.testing.expectEqual(Shutdown.none, policy.shutdown);
     _ = policy.launchStarted(.{ .debug_launch = true, .after_game = .exit_launcher });
@@ -202,7 +204,7 @@ test "window close while preparing or running only hides and keeps game alive" {
             try std.testing.expectEqual(Shutdown.none, policy.shutdown);
             try std.testing.expectEqual(Actions{}, policy.chooseClose(.cancel_and_quit, 3));
             if (debug and !running) {
-                try std.testing.expectEqual(Actions{ .show_logs = true }, policy.gameRunning());
+                try std.testing.expectEqual(Actions{}, policy.gameRunning());
             }
             if (debug) {
                 try std.testing.expectEqual(Actions{ .restore = true, .show_home = true }, policy.gameEnded(.stopped, 0));
