@@ -43,10 +43,14 @@ pub const State = struct {
     }
 
     fn keyboardOpen(self: *State, current: local.Kind) void {
+        self.keyboardOpenIn(&kinds, current);
+    }
+
+    fn keyboardOpenIn(self: *State, available: []const local.Kind, current: local.Kind) void {
         self.mode = .pinned;
         self.hover_started_ns = null;
         self.leave_started_ns = null;
-        self.focused_index = indexOf(current);
+        self.focused_index = indexIn(available, current);
         self.focus_pending = true;
     }
 
@@ -93,16 +97,25 @@ fn indexOf(kind: local.Kind) usize {
     unreachable;
 }
 
+fn indexIn(available: []const local.Kind, kind: local.Kind) usize {
+    for (available, 0..) |value, i| if (kind == value) return i;
+    return 0;
+}
+
 /// All geometry is in window-natural coordinates, never physical mouse pixels.
 /// Scale is the trigger's parent scale relative to the window's natural scale.
 pub fn menuRect(trigger: R, window: R, scale: f32) R {
+    return menuRectForCount(trigger, window, scale, kinds.len);
+}
+
+pub fn menuRectForCount(trigger: R, window: R, scale: f32, item_count: usize) R {
     const inset = 8 * scale;
     const left = window.x + inset;
     const top = window.y + inset;
     const right = @max(left, window.x + window.w - inset);
     const bottom = @max(top, window.y + window.h - inset);
     const width = @min(200 * scale, right - left);
-    const menu_h = @as(f32, @floatFromInt(kinds.len)) * controls.dropdown_item_height + controls.dropdown_menu_padding * 2 + 2;
+    const menu_h = @as(f32, @floatFromInt(item_count)) * controls.dropdown_item_height + controls.dropdown_menu_padding * 2 + 2;
     const height = @min(menu_h * scale, bottom - top);
     var x = trigger.x + trigger.w + inset;
     if (x + width > right) x = trigger.x - inset - width;
@@ -174,6 +187,17 @@ fn icon(src: std.builtin.SourceLocation, name: []const u8, asset: []const u8, re
 /// layer. Returns only a changed kind; choosing the current kind just dismisses.
 /// Hover never changes focus. Keyboard opening focuses the current menu item.
 pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind, enabled: bool) ?local.Kind {
+    return drawFiltered(src, state, current, enabled, true);
+}
+
+pub fn drawFiltered(src: std.builtin.SourceLocation, state: *State, current_in: local.Kind, enabled: bool, allow_modded: bool) ?local.Kind {
+    const visible_kinds: []const local.Kind = if (allow_modded) kinds[0..] else kinds[1..2];
+    const visible_titles: []const []const u8 = if (allow_modded) titles[0..] else titles[1..2];
+    const visible_tags: []const []const u8 = if (allow_modded) tags[0..] else tags[1..2];
+    const count = visible_kinds.len;
+    const current: local.Kind = if (!allow_modded and current_in != .resourcepack) .resourcepack else current_in;
+    if (state.focused_index >= count) state.focused_index = 0;
+
     var result: ?local.Kind = null;
     var control: dvui.ButtonWidget = undefined;
     control.init(src, .{ .draw_focus = enabled, .grayed = !enabled }, .{
@@ -196,7 +220,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
     const window_scale = dvui.windowRectScale();
     const trigger_rect = window_scale.rectFromPhysical(control.data().borderRectScale().r);
     const scale = control.data().rectScale().s / dvui.windowNaturalScale();
-    const menu_rect = menuRect(trigger_rect, .cast(dvui.windowRect()), scale);
+    const menu_rect = menuRectForCount(trigger_rect, .cast(dvui.windowRect()), scale, count);
     const bridge = corridor(trigger_rect, menu_rect);
     const now = dvui.frameTimeNS();
     var on_trigger = false;
@@ -260,17 +284,17 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
                 }
             } else if (trigger_target and !menu_target and (key.code == .enter or key.code == .space or key.code == .right)) {
                 event.handle(@src(), control.data());
-                state.keyboardOpen(current);
+                state.keyboardOpenIn(visible_kinds, current);
                 keyboard_opened = true;
                 focus_event_num = event.num;
             } else if (state.mode != .closed and menu_target) {
                 if (key.code == .up or key.code == .down) {
                     event.handle(@src(), control.data());
-                    state.focused_index = if (key.code == .down) (state.focused_index + 1) % 3 else (state.focused_index + 2) % 3;
+                    state.focused_index = if (key.code == .down) (state.focused_index + 1) % count else (state.focused_index + count - 1) % count;
                     if (state.focus_pending) focus_event_num = event.num else focusItem(state, event.num);
                 } else if (key.action == .down and (key.code == .enter or key.code == .space)) {
                     event.handle(@src(), control.data());
-                    const next = kinds[state.focused_index];
+                    const next = visible_kinds[state.focused_index];
                     if (next != current) result = next;
                     state.close();
                     restoreTrigger(state, event.num);
@@ -332,11 +356,12 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
     theme.popupBackground(floating.data());
     state.menu_id = floating.data().id;
     const content_width = floating.data().contentRect().w / scale;
-    for (kinds, 0..) |kind, i| {
+    state.item_ids = @splat(null);
+    for (visible_kinds, 0..) |kind, i| {
         const item_h = controls.dropdown_item_height;
         var item: dvui.ButtonWidget = undefined;
-        item.init(@src(), .{}, controls.dropdownMenuItemOptions(titles[i], i, kind == current).override(.{
-            .tag = tags[i],
+        item.init(@src(), .{}, controls.dropdownMenuItemOptions(visible_titles[i], i, kind == current).override(.{
+            .tag = visible_tags[i],
             .role = .menu_item_radio,
             .expand = .none,
             .rect = .{ .x = 0, .y = @as(f32, @floatFromInt(i)) * item_h, .w = content_width, .h = item_h },
@@ -357,7 +382,7 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
         item.processEvents();
         if (item.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, kind == current);
         theme.surface.buttonBackground(&item);
-        controls.drawDropdownMenuItemContent(titles[i], kind == current, true);
+        controls.drawDropdownMenuItemContent(visible_titles[i], kind == current, true);
         const chosen = item.clicked();
         item.deinit();
         if (chosen) {
@@ -431,6 +456,8 @@ test "resource menu bounds and safe corridor in both directions and scaled windo
     const scaled = menuRect(.{ .x = 48, .y = 100, .w = 440, .h = 96 }, .{ .w = 1600, .h = 1200 }, 2);
     try std.testing.expectEqual(@as(f32, 504), scaled.x);
     try std.testing.expectEqual(@as(f32, 400), scaled.w);
+    const vanilla_menu = menuRectForCount(trigger, window, 1, 1);
+    try std.testing.expectEqual(@as(f32, 52), vanilla_menu.h);
 }
 
 test "resource menu focus routes click and keyboard events in one frame" {

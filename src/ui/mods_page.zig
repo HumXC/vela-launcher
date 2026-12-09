@@ -21,10 +21,17 @@ fn selected(model: *const model_module.Model, doc: *const config.Document) ?conf
     return if (doc.instances.len > 0) doc.instances[0] else null;
 }
 
+fn supportsModdedResources(instance: ?config.Instance) bool {
+    return if (instance) |value| value.loader != .vanilla else true;
+}
+
 pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, allowed: bool) void {
     const side = components.sidebarPanel(@src());
     defer side.deinit();
     const enabled = allowed and controller.mutation == .idle and !ui.acquisition.locked() and !ui.info_open and !ui.updates.open;
+    const current = selected(model, doc);
+    const allow_modded = supportsModdedResources(current);
+    if (!allow_modded and ui.kind != .resourcepack) ui.kind = .resourcepack;
     if (ui.resource_menu_route != ui.acquisition.route) ui.resource_menu.close();
     ui.resource_menu_route = ui.acquisition.route;
     if (enabled) {
@@ -40,13 +47,12 @@ pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *co
     {
         const management = dvui.box(@src(), .{}, .{ .tag = "mods-management", .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .{ .h = 16 }, .background = false });
         defer management.deinit();
-        if (resource_menu.draw(@src(), &ui.resource_menu, ui.kind, enabled and pending.* == null)) |kind| ui.kind = kind;
+        if (resource_menu.drawFiltered(@src(), &ui.resource_menu, ui.kind, enabled and pending.* == null, allow_modded)) |kind| ui.kind = kind;
     }
     components.title(@src(), "资源管理");
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.sidebar_header_gap) });
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    const current = selected(model, doc);
     if (doc.instances.len == 0) components.emptyState(@src(), "暂无实例");
     for (doc.instances) |instance| {
         if (components.sidebarInstanceItem(@src(), instance, .{
@@ -54,6 +60,7 @@ pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *co
             .enabled = enabled,
         })) {
             ui.resource_menu.close();
+            if (instance.loader == .vanilla and ui.kind != .resourcepack) ui.kind = .resourcepack;
             _ = model.mods_instance.set(instance.id);
         }
     }
@@ -65,6 +72,7 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
         if (!ui.acquisition.locked()) ui.acquisition.reset();
         return .{ .failure = error.NoSelectedInstance };
     };
+    if (instance.loader == .vanilla and ui.kind != .resourcepack) ui.kind = .resourcepack;
     if (!controller.matches(instance, ui.kind)) {
         if (!allow_mutations) return .{ .busy = controller.busy() or backend.isBusy() };
         ui.acquisition.cancelPageLoads(backend);
