@@ -109,6 +109,7 @@ pub const Session = struct {
     failure: ?anyerror = null,
     exit_code: ?u8 = null,
     job: ?*Job = null,
+    capture_status: capture.Status = .{},
     buffer: logs.Buffer,
     view_failure: ?anyerror = null,
     guard_held: bool = false,
@@ -307,6 +308,7 @@ pub const Controller = struct {
         }
     }
     pub fn tick(self: *Controller) void {
+        var any_finished = false;
         for (self.sessions.items) |session| {
             const job = session.job orelse continue;
             if (session.view_failure == null) {
@@ -341,8 +343,14 @@ pub const Controller = struct {
                     session.view_failure = err;
                 };
             }
-            self.publishSession(session, job.reason orelse .{ .failed = error.MissingTerminalReason });
+            if (job.capture) |collector| session.capture_status = collector.status();
+            const reason: EndReason = job.reason orelse .{ .failed = error.MissingTerminalReason };
+            job.destroy();
+            session.job = null;
+            self.publishSession(session, reason);
+            any_finished = true;
         }
+        if (any_finished) self.pruneFinishedSessions(null, null);
     }
     fn publishSession(self: *Controller, session: *Session, reason: EndReason) void {
         session.failure = switch (reason) {
@@ -386,19 +394,38 @@ pub const Controller = struct {
     }
     pub fn logStatus(self: *const Controller) LogStatus {
         const session = self.selectedSession() orelse return .{};
-        const status = if (session.job) |job| if (job.capture) |collector| collector.status() else capture.Status{} else capture.Status{};
+        const status = if (session.job) |job| if (job.capture) |collector| collector.status() else session.capture_status else session.capture_status;
         return .{ .dropped_packets = status.dropped_packets, .disk_failure = status.disk_failure, .capture_failure = status.capture_failure, .view_failure = session.view_failure };
     }
     pub fn start(self: *Controller, request: Request) !void {
         return self.startWithOptions(request, .{});
     }
-    fn pruneFinishedSessions(self: *Controller) void {
-        while (self.sessions.items.len > 8) {
+    const max_finished_unselected_sessions = 1;
+
+    fn pruneFinishedSessions(self: *Controller, new_instance_id: ?[]const u8, new_instance_name: ?[]const u8) void {
+        if (new_instance_name) |name| {
+            var idx: usize = 0;
+            while (idx < self.sessions.items.len) {
+                const session = self.sessions.items[idx];
+                if (!session.isActive() and session.attempt_id != self.selected_attempt and session.matchesInstance(new_instance_id, name)) {
+                    _ = self.sessions.orderedRemove(idx);
+                    session.deinit(self.allocator, self.io, self.launch_guard, self.task_registry);
+                    continue;
+                }
+                idx += 1;
+            }
+        }
+        var finished_unselected: usize = 0;
+        for (self.sessions.items) |session| {
+            if (!session.isActive() and session.attempt_id != self.selected_attempt) finished_unselected += 1;
+        }
+        while (finished_unselected > max_finished_unselected_sessions) {
             var removed = false;
             for (self.sessions.items, 0..) |session, idx| {
                 if (session.isActive() or session.attempt_id == self.selected_attempt) continue;
                 _ = self.sessions.orderedRemove(idx);
                 session.deinit(self.allocator, self.io, self.launch_guard, self.task_registry);
+                finished_unselected -= 1;
                 removed = true;
                 break;
             }
@@ -452,7 +479,7 @@ pub const Controller = struct {
         };
         self.attempt_id = next_attempt;
         self.selected_attempt = next_attempt;
-        self.pruneFinishedSessions();
+        self.pruneFinishedSessions(options.instance_id, request.version);
         self.startInner(session, request, options) catch |err| {
             session.releaseGuard(self.launch_guard);
             self.publishSession(session, .{ .failed = err });
@@ -587,10 +614,9 @@ fn hasQuickPlay(version: metadata.version.Version) bool {
     };
     return false;
 }
-fn probeRuntime(job: *Job, path: []const u8, required: u32) !java.Runtime {
+fn probeRuntime(job: *Job, a: std.mem.Allocator, path: []const u8, required: u32) !java.Runtime {
     try job.checkCancel();
     if (!std.fs.path.isAbsolute(path)) return error.AbsoluteJavaPathRequired;
-    const a = job.arena.allocator();
     const runtime = try java.probe(a, job.io, path, &job.canceled);
     errdefer java.freeRuntime(a, runtime);
     if (runtime.major != required) return error.JavaMajorMismatch;
@@ -598,14 +624,14 @@ fn probeRuntime(job: *Job, path: []const u8, required: u32) !java.Runtime {
     return runtime;
 }
 
-fn selectRuntime(job: *Job, required: u32) !java.Runtime {
+fn selectRuntime(job: *Job, a: std.mem.Allocator, required: u32) !java.Runtime {
     if (job.options.resolve_java_from_metadata) job.request.java_major = required;
     if (job.request.java_major != required) return error.JavaMajorMismatch;
-    if (job.request.java_path.len != 0) return probeRuntime(job, job.request.java_path, required);
+    if (job.request.java_path.len != 0) return probeRuntime(job, a, job.request.java_path, required);
     var first_rejection: ?anyerror = null;
     for (job.options.java_candidates) |candidate| {
         if (!java.compatible(candidate.major, required) or candidate.architecture != @import("../core/java_runtime.zig").host()) continue;
-        const runtime = probeRuntime(job, candidate.path, required) catch |err| switch (err) {
+        const runtime = probeRuntime(job, a, candidate.path, required) catch |err| switch (err) {
             error.FileNotFound,
             error.NotDir,
             error.AccessDenied,
@@ -638,73 +664,80 @@ fn selectRuntime(job: *Job, required: u32) !java.Runtime {
 }
 
 fn perform(job: *Job) !EndReason {
-    const a = job.arena.allocator();
-    try job.checkCancel();
-    // The caller already holds the instance reservation; this gate is read-only.
-    var loaded = try loader.loadInstalled(a, job.io, .{ .root = job.root, .version_id = job.request.version, .metadata_path = job.options.metadata_path, .cancel = &job.canceled });
-    defer loaded.deinit();
-    const version = loaded.version.value;
-    const required = std.math.cast(u32, metadata.version.requiredJavaMajor(version)) orelse return error.InvalidJavaVersion;
-    const runtime = try selectRuntime(job, required);
-    defer java.freeRuntime(a, runtime);
-    var assets = try library.loadAssets(a, job.io, job.root, (version.asset_index orelse return error.MissingAssetIndex).id);
-    defer assets.deinit();
-    var env = try library.hostEnvironment();
-    env.arch = runtime.architecture.cpuName();
-    const cpu_arch = env.arch;
-    const client_relative_path = try @import("../core/minecraft/layout.zig").installedClient(a, version);
-    defer a.free(client_relative_path);
-    var plan = try planner.buildInstalled(a, version, assets.value, env, .{ .root = job.root, .client_relative_path = client_relative_path, .instance_name = job.request.version, .game_directory = job.options.instance_directory });
-    defer plan.deinit();
-    try validateLocalPlan(job, plan.value);
-    try prepareNatives(job, plan.value, cpu_arch);
-    const uuid = offlineUuid(job.request.username);
-    var game_args: std.ArrayList([]const u8) = .empty;
-    try game_args.appendSlice(a, job.options.extra_game);
-    var quick_play: ?[]const u8 = null;
-    var quick_path: ?[]const u8 = null;
-    if (job.options.server) |server| {
-        const host = try serverHost(server);
-        const port = try std.fmt.allocPrint(a, "{d}", .{server.port});
-        if (hasQuickPlay(version)) {
-            quick_play = if (std.mem.indexOfScalar(u8, host, ':') != null) try std.fmt.allocPrint(a, "[{s}]:{s}", .{ host, port }) else try std.fmt.allocPrint(a, "{s}:{s}", .{ host, port });
-            quick_path = try std.fs.path.join(a, &.{ job.options.instance_directory orelse job.root, "quick-play.json" });
-            env.features = &.{ .{ .name = "is_quick_play_multiplayer", .enabled = true }, .{ .name = "has_quick_plays_support", .enabled = true } };
-        } else try game_args.appendSlice(a, &.{ "--server", host, "--port", port });
-    }
-    if (job.options.resolution_width != null) {
-        const features = try a.alloc(metadata.rules.Feature, env.features.len + 1);
-        @memcpy(features[0..env.features.len], env.features);
-        features[env.features.len] = .{ .name = "has_custom_resolution", .enabled = true };
-        env.features = features;
-    }
-    var command = try launch.build(a, version, plan.value, env, .{ .root = job.root, .java_executable = job.request.java_path, .identity = job.options.identity orelse .{ .name = job.request.username, .uuid = &uuid }, .game_directory = job.options.instance_directory, .min_memory_mb = job.request.min_memory_mb, .max_memory_mb = job.request.max_memory_mb, .extra_jvm = job.options.extra_jvm, .extra_game = game_args.items, .resolution_width = job.options.resolution_width, .resolution_height = job.options.resolution_height, .quick_play_path = quick_path, .quick_play_multiplayer = quick_play });
-    defer command.deinit();
-    // Command arguments contain credentials; never send argv to diagnostics.
-    defer for (command.value.argv) |arg| std.crypto.secureZero(u8, @constCast(arg));
-    try job.checkCancel();
-    if (job.options.server) |server| {
-        @import("../core/server_list.zig").ensure(a, job.io, command.value.cwd, .{
-            .name = server.name orelse server.address,
-            .host = try serverHost(server),
-            .port = server.port,
-        }, &job.canceled) catch |err| {
-            if (err == error.Canceled) return err;
-            @import("../core/diagnostic_log.zig").write(.warn, .launch, "server_list_update_failed error={s} directory={s}", .{ @errorName(err), command.value.cwd });
-        };
-    }
-    try job.checkCancel();
     var disk: [2]?std.Io.File = .{ null, null };
     defer for (disk) |file| if (file) |value| value.close(job.io);
-    openLogFiles(job, &disk) catch |err| job.capture.?.noteDiskFailure(err);
-    const group = try GameGroup.init();
+    var group = try GameGroup.init();
     defer group.deinit();
-    const old_protection = job.io.swapCancelProtection(.blocked);
-    var child = group.spawn(job.io, .{ .argv = command.value.argv, .cwd = .{ .path = command.value.cwd }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }) catch |err| {
+    var child = blk: {
+        // Release launch-preparation memory (version/asset JSON, plan, argv)
+        // immediately after spawning the game instead of holding it for the session.
+        var prep_arena = std.heap.ArenaAllocator.init(worker_allocator);
+        defer prep_arena.deinit();
+        const a = prep_arena.allocator();
+        try job.checkCancel();
+        // The caller already holds the instance reservation; this gate is read-only.
+        var loaded = try loader.loadInstalled(a, job.io, .{ .root = job.root, .version_id = job.request.version, .metadata_path = job.options.metadata_path, .cancel = &job.canceled });
+        defer loaded.deinit();
+        const version = loaded.version.value;
+        const required = std.math.cast(u32, metadata.version.requiredJavaMajor(version)) orelse return error.InvalidJavaVersion;
+        const runtime = try selectRuntime(job, a, required);
+        defer java.freeRuntime(a, runtime);
+        var assets = try library.loadAssets(a, job.io, job.root, (version.asset_index orelse return error.MissingAssetIndex).id);
+        defer assets.deinit();
+        var env = try library.hostEnvironment();
+        env.arch = runtime.architecture.cpuName();
+        const cpu_arch = env.arch;
+        const client_relative_path = try @import("../core/minecraft/layout.zig").installedClient(a, version);
+        defer a.free(client_relative_path);
+        var plan = try planner.buildInstalled(a, version, assets.value, env, .{ .root = job.root, .client_relative_path = client_relative_path, .instance_name = job.request.version, .game_directory = job.options.instance_directory });
+        defer plan.deinit();
+        try validateLocalPlan(job, a, plan.value);
+        try prepareNatives(job, a, plan.value, cpu_arch);
+        const uuid = offlineUuid(job.request.username);
+        var game_args: std.ArrayList([]const u8) = .empty;
+        try game_args.appendSlice(a, job.options.extra_game);
+        var quick_play: ?[]const u8 = null;
+        var quick_path: ?[]const u8 = null;
+        if (job.options.server) |server| {
+            const host = try serverHost(server);
+            const port = try std.fmt.allocPrint(a, "{d}", .{server.port});
+            if (hasQuickPlay(version)) {
+                quick_play = if (std.mem.indexOfScalar(u8, host, ':') != null) try std.fmt.allocPrint(a, "[{s}]:{s}", .{ host, port }) else try std.fmt.allocPrint(a, "{s}:{s}", .{ host, port });
+                quick_path = try std.fs.path.join(a, &.{ job.options.instance_directory orelse job.root, "quick-play.json" });
+                env.features = &.{ .{ .name = "is_quick_play_multiplayer", .enabled = true }, .{ .name = "has_quick_plays_support", .enabled = true } };
+            } else try game_args.appendSlice(a, &.{ "--server", host, "--port", port });
+        }
+        if (job.options.resolution_width != null) {
+            const features = try a.alloc(metadata.rules.Feature, env.features.len + 1);
+            @memcpy(features[0..env.features.len], env.features);
+            features[env.features.len] = .{ .name = "has_custom_resolution", .enabled = true };
+            env.features = features;
+        }
+        var command = try launch.build(a, version, plan.value, env, .{ .root = job.root, .java_executable = job.request.java_path, .identity = job.options.identity orelse .{ .name = job.request.username, .uuid = &uuid }, .game_directory = job.options.instance_directory, .min_memory_mb = job.request.min_memory_mb, .max_memory_mb = job.request.max_memory_mb, .extra_jvm = job.options.extra_jvm, .extra_game = game_args.items, .resolution_width = job.options.resolution_width, .resolution_height = job.options.resolution_height, .quick_play_path = quick_path, .quick_play_multiplayer = quick_play });
+        defer command.deinit();
+        // Command arguments contain credentials; never send argv to diagnostics.
+        defer for (command.value.argv) |arg| std.crypto.secureZero(u8, @constCast(arg));
+        try job.checkCancel();
+        if (job.options.server) |server| {
+            @import("../core/server_list.zig").ensure(a, job.io, command.value.cwd, .{
+                .name = server.name orelse server.address,
+                .host = try serverHost(server),
+                .port = server.port,
+            }, &job.canceled) catch |err| {
+                if (err == error.Canceled) return err;
+                @import("../core/diagnostic_log.zig").write(.warn, .launch, "server_list_update_failed error={s} directory={s}", .{ @errorName(err), command.value.cwd });
+            };
+        }
+        try job.checkCancel();
+        openLogFiles(job, a, &disk) catch |err| job.capture.?.noteDiskFailure(err);
+        const old_protection = job.io.swapCancelProtection(.blocked);
+        const spawned = group.spawn(job.io, .{ .argv = command.value.argv, .cwd = .{ .path = command.value.cwd }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }) catch |err| {
+            _ = job.io.swapCancelProtection(old_protection);
+            return err;
+        };
         _ = job.io.swapCancelProtection(old_protection);
-        return err;
+        break :blk spawned;
     };
-    _ = job.io.swapCancelProtection(old_protection);
     defer job.capture.?.drainAndJoin(job.io);
     const term = supervise(job, group, &child, disk) catch |err| {
         try terminateGame(job.io, group, &child);
@@ -715,23 +748,23 @@ fn perform(job: *Job) !EndReason {
         else => .terminated,
     };
 }
-fn openLogFiles(job: *Job, disk: *[2]?std.Io.File) !void {
+fn openLogFiles(job: *Job, a: std.mem.Allocator, disk: *[2]?std.Io.File) !void {
     try std.Io.Dir.cwd().createDirPath(job.io, job.log_directory);
     const directory = try std.Io.Dir.cwd().openDir(job.io, job.log_directory, .{ .follow_symlinks = false });
     defer directory.close(job.io);
     for (disk, [_][]const u8{ "stdout", "stderr" }) |*file, source| {
-        const name = try std.fmt.allocPrint(job.arena.allocator(), "{s}-{s}-{d}.{s}.log", .{ job.request.version, std.fmt.bytesToHex(&job.log_nonce, .lower), job.attempt_id, source });
+        const name = try std.fmt.allocPrint(a, "{s}-{s}-{d}.{s}.log", .{ job.request.version, std.fmt.bytesToHex(&job.log_nonce, .lower), job.attempt_id, source });
         file.* = try directory.createFile(job.io, name, .{ .exclusive = true, .permissions = content_fs.privatePermissions(false) });
     }
 }
-fn openLocalFile(job: *Job, root: std.Io.Dir, path: []const u8) !std.Io.File {
+fn openLocalFile(job: *Job, a: std.mem.Allocator, root: std.Io.Dir, path: []const u8) !std.Io.File {
     const prefix = std.mem.trimEnd(u8, job.root, "/\\");
     if (!std.fs.path.isAbsolute(path) or path.len <= prefix.len or
         !std.mem.startsWith(u8, path, prefix) or path[prefix.len] != std.fs.path.sep)
         return error.UnsafePath;
     const relative = path[prefix.len + 1 ..];
     const portable = if (@import("builtin").os.tag == .windows) blk: {
-        const copy = try job.arena.allocator().dupe(u8, relative);
+        const copy = try a.dupe(u8, relative);
         std.mem.replaceScalar(u8, copy, '\\', '/');
         break :blk copy;
     } else relative;
@@ -769,9 +802,8 @@ fn sameLocalFile(before: std.Io.File.Stat, after: std.Io.File.Stat) bool {
         after.mtime.nanoseconds == before.mtime.nanoseconds and
         after.ctime.nanoseconds == before.ctime.nanoseconds;
 }
-fn prepareNatives(job: *Job, plan: planner.Plan, cpu_arch: []const u8) !void {
+fn prepareNatives(job: *Job, a: std.mem.Allocator, plan: planner.Plan, cpu_arch: []const u8) !void {
     if (plan.native_checks.len == 0 and plan.native_extractions.len == 0) return;
-    const a = job.arena.allocator();
     const root = try content_fs.openAbsolute(job.io, job.root);
     defer root.close(job.io);
     const files = try a.alloc(std.Io.File, plan.native_checks.len);
@@ -782,7 +814,7 @@ fn prepareNatives(job: *Job, plan: planner.Plan, cpu_arch: []const u8) !void {
     for (plan.native_checks, 0..) |check, i| {
         try job.checkCancel();
         const expected = try nativePlanFile(plan, check.archive_path);
-        files[i] = try openLocalFile(job, root, expected.path);
+        files[i] = try openLocalFile(job, a, root, expected.path);
         opened += 1;
         stats[i] = try files[i].stat(job.io);
         if (stats[i].size > (native_extract.Limits{}).max_archive_bytes)
@@ -841,12 +873,12 @@ fn nativePlanFile(plan: planner.Plan, path: []const u8) !planner.File {
     for (plan.files) |expected| if (std.mem.eql(u8, expected.path, path)) return expected;
     return error.InvalidNativeSources;
 }
-fn validateLocalPlan(job: *Job, plan: planner.Plan) !void {
+fn validateLocalPlan(job: *Job, a: std.mem.Allocator, plan: planner.Plan) !void {
     const root = try content_fs.openAbsolute(job.io, job.root);
     defer root.close(job.io);
     for (plan.files) |expected| {
         try job.checkCancel();
-        const file = openLocalFile(job, root, expected.path) catch return error.IncompleteInstall;
+        const file = openLocalFile(job, a, root, expected.path) catch return error.IncompleteInstall;
         defer file.close(job.io);
         _ = try validateOpenFile(job, file, expected);
     }
@@ -859,7 +891,7 @@ fn supervise(job: *Job, group: GameGroup, child: *std.process.Child, disk: [2]?s
         try job.checkCancel();
         if (root_term == null) root_term = try GameGroup.pollRoot(child, job.io);
         if (root_term) |term| if (!try group.active()) return term;
-        try std.Io.sleep(job.io, .fromMilliseconds(20), .awake);
+        try std.Io.sleep(job.io, .fromMilliseconds(100), .awake);
     }
 }
 
@@ -1151,7 +1183,7 @@ test "canceled native preparation runs no Java and keeps reservation until worke
     try waitForTest(&controller);
     try std.testing.expect(controller.takeEndEvent().?.reason == .stopped);
     try std.testing.expect(!guard.held and guard.released == 1);
-    try std.testing.expect(controller.selectedSession().?.job.?.future == null);
+    try std.testing.expect(controller.selectedSession().?.job == null);
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "java-invocations", .{}));
     try expectNoNativeStages(tmp.dir);
 }

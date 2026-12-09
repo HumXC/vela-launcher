@@ -41,7 +41,7 @@ pub fn init() !Self {
     return .{ .handle = handle };
 }
 
-pub fn spawn(self: Self, io: std.Io, options: std.process.SpawnOptions) !Child {
+pub fn spawn(self: *Self, io: std.Io, options: std.process.SpawnOptions) !Child {
     var suspended = options;
     suspended.start_suspended = true;
     var child = try std.process.spawn(io, suspended);

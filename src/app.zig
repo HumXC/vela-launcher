@@ -202,6 +202,15 @@ const AppState = struct {
         return count;
     }
 
+    fn activeRefreshCount(self: *AppState) usize {
+        var count = self.runtime().activeRefreshCount();
+        if (self.packs.presentationBusy()) count += 1;
+        if (self.favorites_ui.presentationBusy()) count += 1;
+        if (self.avatars.isBusy()) count += 1;
+        if (self.picker.isBusy()) count += 1;
+        return count;
+    }
+
     fn finishSettingsForExit(self: *AppState) void {
         self.settings_ui.flush();
         if (self.cf_credentials) |*controller| {
@@ -694,7 +703,11 @@ const AppState = struct {
             }
         }
         dvui.currentWindow().backend.impl.log_events = false;
-        if (self.activeBackgroundCount() != 0 or self.launcher.activeCount() != 0 or launch_phase == .preparing or launch_phase == .running or self.policy.shutdown != .none) dvui.refresh(null, @src(), null);
+        if (self.activeRefreshCount() != 0 or launch_phase == .preparing or self.policy.shutdown != .none) {
+            dvui.refresh(null, @src(), null);
+        } else if (self.launcher.activeCount() != 0 or launch_phase == .running) {
+            dvui.timer(dvui.parentGet().data().id.update("game-running-poll"), 250_000);
+        }
         try self.window.checkNativeDisplay();
         return .ok;
     }

@@ -40,7 +40,7 @@ export fn force_token_storage(a: *const std.mem.Allocator, io: *const std.Io, ro
 }
 
 export fn force_game_supervision(io: *const std.Io, options: *const std.process.SpawnOptions) void {
-    const group = GameGroup.init() catch return;
+    var group = GameGroup.init() catch return;
     defer group.deinit();
     var child = group.spawn(io.*, options.*) catch return;
     _ = GameGroup.pollRoot(&child, io.*) catch return;

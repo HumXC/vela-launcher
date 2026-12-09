@@ -100,9 +100,22 @@ pub const Runtime = struct {
     /// Count outstanding work, including workers whose task is already terminal
     /// but whose resources still require a main-thread join. Used as a drain gate.
     pub fn activeCount(self: Runtime) usize {
+        return self.countActive(true);
+    }
+
+    /// Count active work that requires full-rate UI refresh, excluding steady-state
+    /// running game sessions (which are polled via a low-frequency timer instead).
+    pub fn activeRefreshCount(self: Runtime) usize {
+        return self.countActive(false);
+    }
+
+    fn countActive(self: Runtime, include_playing_games: bool) usize {
         var count: usize = 0;
         for (self.tasks.tasks()) |task| switch (task.state) {
-            .queued, .running, .canceling => count += 1,
+            .queued, .running, .canceling => {
+                if (!include_playing_games and task.kind == .game_launch and task.state == .running and task.progress().stage == .playing) continue;
+                count += 1;
+            },
             else => {},
         };
         if (self.library.isBusy()) count += 1;
