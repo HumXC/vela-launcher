@@ -97,6 +97,7 @@ pub const WizardState = struct {
     name_focus: NameFocus = .idle,
     java_choice: @import("../java_creation_picker.zig").State = .{},
     favorites_choice: @import("../favorites_install_picker.zig").State = .{},
+    settings_expanded: bool = false,
 };
 pub const Draft = struct {
     id: ?[]u8 = null,

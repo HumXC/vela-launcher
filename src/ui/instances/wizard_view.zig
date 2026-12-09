@@ -8,6 +8,7 @@ const library = @import("../../application/game_library.zig");
 const java_module = @import("../../application/java_manager.zig");
 const java_picker = @import("../java_creation_picker.zig");
 const favorites_picker = @import("../favorites_install_picker.zig");
+const forge_wayland = @import("../../core/forge_wayland.zig");
 const inst_state = @import("state.zig");
 const R = dvui.Rect;
 const metrics = inst_state.metrics;
@@ -212,7 +213,8 @@ fn drawWizardFooter(ui: *Ui, doc: *const config.Document, locked: bool) void {
         validateName(doc, text(&ui.draft.name), null) catch break :valid false;
         break :valid true;
     };
-    const ready = !locked and ui.draft.base != null and (ui.draft.loader == .vanilla or ui.draft.loader_version != null) and (ui.wizard.step != .confirm or valid_name);
+    const valid_memory = wizardMemoryValid(&ui.draft, doc);
+    const ready = !locked and ui.draft.base != null and (ui.draft.loader == .vanilla or ui.draft.loader_version != null) and (ui.wizard.step != .confirm or (valid_name and valid_memory));
     var confirm_label_buf: [64]u8 = undefined;
     const label = switch (ui.wizard.step) {
         .version => "下一步",
@@ -357,7 +359,178 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
             }
             java_picker.draw(@src(), &ui.wizard.java_choice, ui.java_preview, ui.draft.base, registered_java, !locked, "instance-wizard");
             favorites_picker.draw(@src(), ui.allocator, &ui.wizard.favorites_choice, ui.favorites_store, ui.favorites_batch, ui.favorites_icons, ui.draft.base, ui.draft.loader, !locked, "instance-wizard");
+            drawWizardSettings(ui, doc, !locked);
         },
+    }
+}
+
+fn wizardMemoryValid(draft: *const inst_state.Draft, doc: *const config.Document) bool {
+    const min_memory = inst_state.parseMemory(text(&draft.min_memory)) catch return false;
+    const max_memory = inst_state.parseMemory(text(&draft.memory)) catch return false;
+    if (min_memory) |minimum| if (minimum > (max_memory orelse doc.settings.default_memory_mb)) return false;
+    return true;
+}
+
+fn wizardSettingsCustomized(draft: *const inst_state.Draft) bool {
+    return text(&draft.min_memory).len > 0 or
+        text(&draft.memory).len > 0 or
+        draft.debug_launch or
+        (forge_wayland.shouldShowOption(draft.loader) and !draft.disable_forge_early_window);
+}
+
+fn wizardNumericEntry(src: std.builtin.SourceLocation, name: []const u8, tag: []const u8, buffer: []u8, enabled: bool) void {
+    const label = dvui.textLayout(src, .{}, .{
+        .tag = fmt("{s}-label", .{tag}),
+        .role = .label,
+        .tab_index = 0,
+        .font = theme.bodyFont(),
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .background = false,
+        .padding = R.all(0),
+        .margin = .{ .h = settingsLabelGap() },
+    });
+    label.addText(name, .{});
+    label.deinit();
+    var input: dvui.TextEntryWidget = undefined;
+    input.init(src, .{ .text = .{ .buffer = buffer } }, components.entryOptions(name, .{ .tag = tag, .gap_after = 0 }).override(.{
+        .id_extra = 1,
+        .tab_index = if (enabled) null else 0,
+        .color_text = if (enabled) null else .{ .color = theme.colors.muted },
+    }));
+    defer theme.deinitEntry(&input);
+    if (!enabled) if (input.data().accesskit_node()) |node| dvui.AccessKit.nodeSetDisabled(node);
+    if (enabled) input.processEvents();
+    if (enabled) input.filterIn("0123456789");
+    theme.drawEntry(&input, false);
+}
+
+fn wizardToggleRow(src: std.builtin.SourceLocation, label_text: []const u8, tag: []const u8, value: *bool, enabled: bool) void {
+    const row_height = @max(theme.sizing.switch_height, theme.bodyFont().lineHeight());
+    var control: dvui.ButtonWidget = undefined;
+    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{
+        .tag = tag,
+        .label = .{ .text = label_text },
+        .role = .ak_switch,
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .min_size_content = .{ .h = row_height },
+        .padding = R.all(0),
+        .border = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+        .tab_index = if (enabled) null else 0,
+    });
+    defer control.deinit();
+    components.buttonState(&control, enabled, false);
+    if (enabled and control.clicked()) value.* = !value.*;
+    if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (value.*) .ak_true else .ak_false);
+    dvui.labelNoFmt(@src(), label_text, .{}, .{
+        .tag = fmt("{s}-label", .{tag}),
+        .font = theme.bodyFont(),
+        .expand = .horizontal,
+        .gravity_y = 0.5,
+        .max_size_content = .width(0),
+        .padding = R.all(0),
+        .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap },
+        .color_text = if (enabled) null else .{ .color = theme.colors.muted },
+        .role = .none,
+        .tab_index = 0,
+    });
+    const track = dvui.box(@src(), .{}, .{
+        .tag = fmt("{s}-switch", .{tag}),
+        .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (row_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .corners = .all(theme.sizing.switch_height / 2),
+        .border = R.all(0),
+        .background = true,
+        .color_fill = .{ .color = if (value.*) theme.colors.accent else theme.colors.muted },
+        .role = .none,
+        .tab_index = 0,
+    });
+    const knob = dvui.box(@src(), .{}, .{
+        .tag = fmt("{s}-knob", .{tag}),
+        .rect = .{ .x = if (value.*) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset, .y = theme.sizing.switch_inset, .w = theme.sizing.switch_knob, .h = theme.sizing.switch_knob },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = true,
+        .border = R.all(0),
+        .corners = .all(theme.sizing.switch_knob / 2),
+        .color_fill = .{ .color = theme.colors.foreground },
+        .role = .none,
+        .tab_index = 0,
+    });
+    knob.deinit();
+    track.deinit();
+}
+
+fn drawWizardSettings(ui: *Ui, doc: *const config.Document, enabled: bool) void {
+    const title = if (wizardSettingsCustomized(&ui.draft)) "实例设置（已自定义）" else "实例设置";
+    const panel = components.disclosurePanel(@src(), "instance-wizard-settings", title, &ui.wizard.settings_expanded, .{
+        .tag = "instance-wizard-settings-panel",
+        .margin = .{ .h = theme.spacing.group_gap },
+    });
+    defer panel.deinit();
+    if (!ui.wizard.settings_expanded) return;
+
+    const side_by_side = panel.data().contentRect().w >= 360;
+    {
+        const fields = dvui.box(@src(), .{ .dir = if (side_by_side) .horizontal else .vertical, .equal_space = side_by_side }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = .{ .h = theme.spacing.row_gap },
+            .background = false,
+        });
+        defer fields.deinit();
+        {
+            const field = dvui.box(@src(), .{}, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = if (side_by_side) .{ .w = theme.spacing.field_gap / 2 } else .{ .h = theme.spacing.field_gap },
+                .background = false,
+            });
+            defer field.deinit();
+            wizardNumericEntry(@src(), "最小内存（MiB）", "instance-wizard-min-memory", &ui.draft.min_memory, enabled);
+        }
+        {
+            const field = dvui.box(@src(), .{}, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = .{ .x = if (side_by_side) theme.spacing.field_gap / 2 else 0 },
+                .background = false,
+            });
+            defer field.deinit();
+            wizardNumericEntry(@src(), "最大内存（MiB）", "instance-wizard-max-memory", &ui.draft.memory, enabled);
+        }
+    }
+    if (!wizardMemoryValid(&ui.draft, doc)) {
+        components.textBlock(@src(), "内存必须为 256–1048576 MiB，且最小内存不能大于最大内存（留空时使用默认值）。", .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.danger },
+            .margin = .{ .h = theme.spacing.field_gap },
+        });
+    } else {
+        components.textBlock(@src(), fmt("留空将使用默认最大内存（{d} MiB）。", .{doc.settings.default_memory_mb}), .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .margin = .{ .h = theme.spacing.field_gap },
+        });
+    }
+
+    wizardToggleRow(@src(), "调试启动", "instance-wizard-debug", &ui.draft.debug_launch, enabled);
+
+    if (forge_wayland.shouldShowOption(ui.draft.loader)) {
+        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+        wizardToggleRow(@src(), "禁用 Forge 早期加载窗口", "instance-wizard-forge-wayland", &ui.draft.disable_forge_early_window, enabled);
+        components.textBlock(@src(), "将 config/fml.toml 的 earlyWindowControl 设为 false，避免 Linux Wayland 下 GLFW 初始化崩溃。", .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .margin = .{ .y = theme.spacing.detail_gap },
+        });
     }
 }
 
