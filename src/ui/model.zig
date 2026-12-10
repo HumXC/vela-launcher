@@ -3,6 +3,7 @@ const i18n = @import("i18n.zig");
 
 pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, mods, favorites, game_options };
 pub const Category = enum { game, settings, theme };
+pub const PickerOverlay = enum { none, account, game, world };
 
 pub const GameName = struct {
     bytes: [256]u8 = undefined,
@@ -49,6 +50,7 @@ pub const Model = struct {
     instance_sidebar_width: f32 = @import("style.zig").layout.sidebar_width,
     instance_leave: ?Msg = null,
     category: Category = .game,
+    active_picker: PickerOverlay = .none,
     game_instances_expanded: bool = true,
     game_servers_expanded: bool = true,
     mods_instance: GameName = .{},

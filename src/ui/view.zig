@@ -6,6 +6,7 @@ const i18n = @import("i18n.zig");
 const components = @import("components.zig");
 const games = @import("../application/game_library.zig");
 const game_selection_view = @import("game_selection_view.zig");
+const picker_overlays = @import("picker_overlays.zig");
 const tools = @import("tools_view.zig");
 const java = @import("../application/java_manager.zig");
 const java_view = @import("java_view.zig");
@@ -266,6 +267,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     appearance_view.drawBackground(services.appearance, services.configuration, canvas_bounds);
     discardInactivePickers(model, java_ui, services);
     if (model.panel == .world_picker and quickPlayInstance(services.configuration.snapshot()) == null) model.panel = .home;
+    if (model.active_picker == .world and quickPlayInstance(services.configuration.snapshot()) == null) model.active_picker = .none;
     if (services.allow_mutations) services.worlds_ui.setPageActive(model.panel == .worlds);
     const snapshot = library.snapshot();
     const java_preview = library.previewSnapshot();
@@ -278,12 +280,12 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     }
     if (java_preview.phase == .loading) dvui.timer(dvui.parentGet().data().id.update("instance-java-preview-poll"), 100_000);
     if (services.avatars) |avatars| {
-        avatars.beginPicker(model.panel == .players);
+        avatars.beginPicker(model.panel == .players or model.active_picker == .account);
         const delay_ms = avatars.retryDelayMilliseconds();
         if (delay_ms != std.math.maxInt(u32)) dvui.timer(dvui.parentGet().data().id.update("player-avatar-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
     }
     try services.servers.updateSelected(services.configuration.snapshot(), services.allow_mutations);
-    const server_cards_open = model.panel == .versions or model.panel == .servers;
+    const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game;
     try services.servers.updatePicker(services.configuration.snapshot().servers, server_cards_open and services.allow_mutations);
     if (services.allow_mutations and services.configuration.snapshot().selected_server != null) {
         const delay_ms = services.servers.selectedRefreshDelay();
@@ -465,6 +467,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.instances_ui) |ui| guardInstanceLeave(model, ui, &pending);
     appearance_view.guardNavigation(services.appearance, &pending, services.configuration);
     try appearance_view.dialogs(services.appearance, services.configuration);
+    drawActivePickerOverlay(model, services, gates);
     if (pending) |msg| {
         const selection_allowed = !gates.instances and model.panel == .versions;
         const transition_allowed = switch (msg) {
@@ -668,7 +671,7 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
     _ = dvui.spacer(src, .{ .min_size_content = .{ .h = height } });
 }
 
-fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, worlds: *worlds_manager.Manager, avatars: ?*avatar_manager.Manager) void {
+fn sidebar(model: *state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, worlds: *worlds_manager.Manager, avatars: ?*avatar_manager.Manager) void {
     const account = selectedAccount(document);
     const name = if (account) |value| value.name else i18n.t().home.choose_player;
     const kind: ?[]const u8 = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else i18n.t().home.offline_account) else null;
@@ -711,33 +714,39 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
             }
         }
         theme.drawCardOutline(player.data(), player.focused());
-        if (player.clicked()) pending.* = if (model.panel == .players) .back else .open_players;
+        if (player.clicked()) model.active_picker = if (model.active_picker == .account) .none else .account;
     }
     gap(@src(), theme.style.cards.sidebar_identity_gap);
     const body = components.scrollBody(@src());
     defer body.deinit();
     const width = dvui.parentGet().data().contentRect().w;
-    const game_action: state.Msg = if (model.panel == .versions) .back else .open_versions;
     if (document.selected_server) |id| {
         for (document.servers) |server| {
             if (!std.mem.eql(u8, server.id, id)) continue;
             const query = manager.pickerSnapshot(id);
-            if (game_selection_view.serverCard(@src(), server, document, query, false, true, width, "sidebar-game-target")) pending.* = game_action;
+            if (game_selection_view.serverCard(@src(), server, document, query, false, true, width, "sidebar-game-target")) {
+                model.active_picker = if (model.active_picker == .game) .none else .game;
+            }
             return;
         }
     }
     if (document.selected_instance) |id| {
         if (instances.findById(document, id)) |instance| {
-            if (components.sidebarInstanceItem(@src(), instance.*, .{ .tag = "sidebar-game-target", .gap_after = 0 })) pending.* = game_action;
+            if (components.sidebarInstanceItem(@src(), instance.*, .{ .tag = "sidebar-game-target", .gap_after = 0 })) {
+                model.active_picker = if (model.active_picker == .game) .none else .game;
+            }
             if (launch_core.supportsQuickPlaySingleplayer(instance.minecraft_version)) {
                 gap(@src(), theme.spacing.row_gap);
-                const world_action: state.Msg = if (model.panel == .world_picker) .back else .open_world_picker;
-                if (worlds_view.drawSidebarTarget(@src(), document, instance.*, worlds, width, model.panel == .world_picker)) pending.* = world_action;
+                if (worlds_view.drawSidebarTarget(@src(), document, instance.*, worlds, width, model.active_picker == .world)) {
+                    model.active_picker = if (model.active_picker == .world) .none else .world;
+                }
             }
             return;
         }
     }
-    if (components.selectionCard(@src(), "choose-game", configuredGameName(model, document), .{ .width = width, .tag = "sidebar-game-target", .nested = true })) pending.* = game_action;
+    if (components.selectionCard(@src(), "choose-game", configuredGameName(model, document), .{ .width = width, .tag = "sidebar-game-target", .nested = true })) {
+        model.active_picker = if (model.active_picker == .game) .none else .game;
+    }
 }
 
 fn quickPlayInstance(document: *const config.Document) ?config.Instance {
@@ -955,6 +964,91 @@ fn selectedInstanceSnapshot(launcher: *const launch.Controller, doc: *const conf
         if (instances.findById(doc, id)) |inst| return launcher.snapshotForInstance(inst.id, inst.name);
     }
     return .{ .phase = .idle, .failure = null, .exit_code = null, .version = null, .version_id = null, .debug = false, .attempt_id = 0 };
+}
+
+fn drawActivePickerOverlay(model: *state.Model, services: Services, gates: anytype) void {
+    if (model.active_picker == .none) return;
+    if (model.panel != .home) {
+        model.active_picker = .none;
+        return;
+    }
+    const doc = services.configuration.snapshot();
+    const selection_enabled = !gates.instances;
+    var open = true;
+    switch (model.active_picker) {
+        .none => return,
+        .account => {
+            if (picker_overlays.drawAccountPicker(
+                &open,
+                doc.selected_account,
+                services.accounts_ui,
+                services.configuration,
+                services.accounts,
+                services.avatars,
+                selection_enabled,
+                true,
+            )) |picked_id| {
+                if (services.accounts_ui) |ui| ui.queueSelect(picked_id);
+                dvui.refresh(null, @src(), null);
+            }
+        },
+        .game => {
+            switch (picker_overlays.drawGamePicker(
+                &open,
+                doc.selected_instance,
+                doc.selected_server,
+                &model.game_instances_expanded,
+                &model.game_servers_expanded,
+                doc,
+                services.servers,
+                selection_enabled,
+                model.launch_error,
+            )) {
+                .instance => |id| if (selection_enabled) {
+                    model.launch_error = null;
+                    game_selection_view.selectInstance(services.configuration, services.servers, id) catch |err| {
+                        model.launch_error = err;
+                    };
+                    syncSelectedGame(model, services.configuration.snapshot());
+                    dvui.refresh(null, @src(), null);
+                },
+                .server => |id| if (selection_enabled) {
+                    model.launch_error = null;
+                    game_selection_view.selectServer(services.configuration, services.servers, id) catch |err| {
+                        model.launch_error = err;
+                    };
+                    syncSelectedGame(model, services.configuration.snapshot());
+                    dvui.refresh(null, @src(), null);
+                },
+                .none => {},
+            }
+        },
+        .world => {
+            switch (picker_overlays.drawWorldPicker(
+                &open,
+                doc.selected_world,
+                quickPlayInstance(doc),
+                services.worlds,
+                selection_enabled,
+                model.launch_error,
+            )) {
+                .select => |folder| if (selection_enabled) {
+                    model.launch_error = null;
+                    var document = services.configuration.snapshot().*;
+                    document.selected_world = folder;
+                    services.configuration.update(document) catch |err| {
+                        model.launch_error = err;
+                    };
+                    dvui.refresh(null, @src(), null);
+                },
+                .none => {},
+            }
+        },
+    }
+    if (!open) {
+        model.active_picker = .none;
+        dvui.refresh(null, @src(), null);
+    }
 }
 
 pub fn drawHome(process: launch.Snapshot, pending: *?state.Msg, services: Services) !void {

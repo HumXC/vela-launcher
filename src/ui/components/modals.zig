@@ -192,3 +192,107 @@ fn fixedModalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_
     }
     return window;
 }
+
+pub const FullscreenModalOptions = struct {
+    id_extra: usize = 0,
+    tag: ?[]const u8 = null,
+    allow_dismiss: bool = true,
+};
+
+/// Large centered overlay modal with dimmed backdrop, title bar, close button,
+/// Escape key dismiss, and click-outside dismiss.
+pub fn fullscreenModal(
+    src: std.builtin.SourceLocation,
+    name: []const u8,
+    open_flag: *bool,
+    options: FullscreenModalOptions,
+) *dvui.FloatingWindowWidget {
+    const viewport = dvui.windowRect();
+    const margin: f32 = if (viewport.w < 760 or viewport.h < 480) 16 else 28;
+    const width = @max(0, @min(1040, viewport.w - 2 * margin));
+    const height = @max(0, @min(740, viewport.h - 2 * margin));
+    const inset = if (viewport.h < style.layout.compact_height) style.layout.compact_modal_padding else style.spacing.modal_padding;
+    const rect = dvui.currentWindow().arena().create(R) catch @panic("OOM");
+    rect.* = .{
+        .x = viewport.x + (viewport.w - width) / 2,
+        .y = viewport.y + (viewport.h - height) / 2,
+        .w = width,
+        .h = height,
+    };
+    const window = dvui.widgetAlloc(dvui.FloatingWindowWidget);
+    window.init(src, .{
+        .rect = rect,
+        .modal = true,
+        .modal_alpha = 140,
+        .open_flag = open_flag,
+        .resize = .none,
+        .window_avoid = .none,
+        .stay_above_parent_window = true,
+    }, .{
+        .id_extra = options.id_extra,
+        .tag = options.tag,
+        .min_size_content = .{ .w = @max(0, width - 2 * inset), .h = @max(0, height - 2 * inset) },
+        .max_size_content = .{ .w = @max(0, width - 2 * inset), .h = @max(0, height - 2 * inset) },
+        .padding = R.all(@max(0, inset - 1)),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.modalRadius()),
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_text = .{ .color = dvui.Color.black },
+        .color_border = .{ .color = theme.colors.control_outline },
+        .label = .{ .text = name },
+    });
+    window.processEventsBefore();
+    theme.modalBackdrop(window.data().rectScale(), window.options.cornersGet());
+    window.drawBackground();
+    window.dragAreaSet(.{});
+
+    const first = dvui.firstFrame(window.data().id);
+    if (options.allow_dismiss) {
+        const panel_phys = window.data().borderRectScale().r;
+        for (dvui.events()) |*event| {
+            if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                if (dvui.eventMatch(event, .{ .id = window.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = panel_phys })) {
+                    event.handle(@src(), window.data());
+                    open_flag.* = false;
+                    break;
+                }
+            }
+            if (!first and event.evt == .mouse and event.evt.mouse.action == .press) {
+                if (!panel_phys.contains(event.evt.mouse.p)) {
+                    event.handle(@src(), window.data());
+                    open_flag.* = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    {
+        const header = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .min_size_content = .height(theme.sizing.control_height),
+            .padding = R.all(0),
+            .margin = .{ .h = style.spacing.card_gap },
+            .background = false,
+        });
+        defer header.deinit();
+        dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = theme.titleFont(),
+            .color_text = .{ .color = theme.colors.foreground },
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        if (controls.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
+            .standalone = true,
+            .tag = "fullscreen-modal-close",
+        })) {
+            open_flag.* = false;
+        }
+    }
+    return window;
+}

@@ -70,6 +70,8 @@ pub const modal = modals.modal;
 pub const modalWithClose = modals.modalWithClose;
 pub const modalTitle = modals.modalTitle;
 pub const modalPanel = modals.modalPanel;
+pub const FullscreenModalOptions = modals.FullscreenModalOptions;
+pub const fullscreenModal = modals.fullscreenModal;
 
 // Sidebar and navigation
 pub const ItemOptions = sidebar.ItemOptions;

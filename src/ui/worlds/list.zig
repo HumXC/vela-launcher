@@ -599,18 +599,29 @@ pub fn drawPicker(
     enabled: bool,
     failure: ?anyerror,
 ) PickerAction {
+    components.title(@src(), i18n.t().worlds.choose_world);
+    return drawPickerBody(doc.selected_world, instance, manager, enabled, failure);
+}
+
+/// Reusable world picker body for both the legacy panel and full-screen overlay modals.
+pub fn drawPickerBody(
+    selected_world: ?[]const u8,
+    instance: config.Instance,
+    manager: *worlds_manager.Manager,
+    enabled: bool,
+    failure: ?anyerror,
+) PickerAction {
     const snapshot = manager.snapshot();
     const matched = if (snapshot.instance) |current| sameInstance(current, instance) else false;
-    components.title(@src(), i18n.t().worlds.choose_world);
     components.hint(@src(), i18n.fmt(i18n.t().worlds.picker_hint_fmt, .{ .instance = instance.name }));
     if (failure) |err| components.hint(@src(), i18n.fmt(i18n.t().worlds.select_failed_fmt, .{ .err = @errorName(err) }));
-    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.page_title_gap } });
+    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
     var action: PickerAction = .none;
     const width = dvui.parentGet().data().contentRect().w;
     if (components.selectionCard(@src(), "world-picker-none", i18n.t().worlds.no_auto_join, .{
-        .selected = doc.selected_world == null,
+        .selected = selected_world == null,
         .enabled = enabled,
         .width = width,
         .description = i18n.t().worlds.stay_main_menu_desc,
@@ -637,7 +648,7 @@ pub fn drawPicker(
         for (snapshot.worlds, 0..) |world, index| {
             const slot = grid.cell(@src(), index, world.folder);
             defer slot.deinit();
-            const selected = sameId(doc.selected_world, world.folder);
+            const selected = sameId(selected_world, world.folder);
             if (drawWorldCard(@src(), world, snapshot.previews, &budget, grid.cardWidth(index), minimum_width, selected, enabled, true)) {
                 action = .{ .select = world.folder };
             }

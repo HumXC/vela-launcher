@@ -61,6 +61,10 @@ pub const Ui = struct {
         self.confirmation = null;
     }
     // Event text may belong to the frame arena or Store's old document.
+    pub fn queueSelect(self: *Ui, id: []const u8) void {
+        self.queue(.select, id, null);
+    }
+
     fn queue(self: *Ui, action: Action, id: ?[]const u8, text: ?[]const u8) void {
         if (self.pending != null) return;
         var p: Pending = .{ .action = action };
@@ -208,6 +212,114 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
     }
     const now_ms: u64 = @intCast(@max(0, std.Io.Clock.awake.now(manager.io).toMilliseconds()));
     if (enabled) drawDialogs(ui, doc, snapshot, now_ms);
+}
+
+
+pub fn hasOpenDialog(ui: *const Ui) bool {
+    return ui.editor_open or ui.login_open or ui.confirmation != null;
+}
+
+/// Reusable account picker grid for full-screen overlay modals and quick-launch editors.
+/// Highlights `selected_account_id` and returns the clicked account ID without mutating global selection.
+pub fn drawPickerBody(
+    ui: *Ui,
+    store: *config.Store,
+    manager: *Manager,
+    avatars: ?*avatar_manager.Manager,
+    selected_account_id: ?[]const u8,
+    enabled: bool,
+    allow_manage: bool,
+) ?[]const u8 {
+    const ac = i18n.t().accounts;
+    const doc = store.snapshot();
+    const snapshot = manager.snapshot();
+    const controls_busy = !enabled or snapshot.busy or snapshot.publication_pending;
+    if (allow_manage) {
+        const actions = components.toolbar(@src());
+        defer actions.deinit();
+        if (selected_account_id) |id| {
+            if (findAccount(doc, id)) |account| {
+                if (components.button(@src(), ac.edit_account, .{
+                    .icon = dvui.entypo.edit,
+                    .standalone = true,
+                    .enabled = !controls_busy,
+                    .tag = "account-edit",
+                })) ui.queue(.edit, account.id, null);
+            }
+        }
+        if (components.button(@src(), ac.add_account, .{
+            .icon = dvui.entypo.plus,
+            .primary = doc.accounts.len == 0,
+            .standalone = true,
+            .enabled = !controls_busy,
+            .tag = "account-add",
+        })) ui.queue(.add, null, null);
+    }
+
+    var picked: ?[]const u8 = null;
+    {
+        const scroll = components.scrollBody(@src());
+        defer scroll.deinit();
+        if (!hasOpenDialog(ui)) {
+            if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), ac.op_failed_title, errorText(err));
+        }
+        if (snapshot.busy) {
+            components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
+            if (components.button(@src(), ac.cancel_op, .{
+                .standalone = true,
+                .enabled = enabled,
+            })) ui.queue(.cancel, null, null);
+        }
+        if (doc.accounts.len == 0) components.emptyState(@src(), ac.empty);
+        var cards = @import("card_grid.zig").init(@src(), doc.accounts.len, .{
+            .min_width = theme.style.layout.account_min_width,
+            .max_columns = theme.style.layout.account_columns,
+            .tag = "account-cards",
+        });
+        for (doc.accounts, 0..) |account, index| {
+            const cell = cards.cell(@src(), index, account.id);
+            defer cell.deinit();
+            const initial = account.name[0..@min(account.name.len, std.unicode.utf8ByteSequenceLength(if (account.name.len > 0) account.name[0] else ' ') catch 1)];
+            var fallback: ?avatar_image.Face = if (avatars == null) avatar_image.defaultFace(dvui.currentWindow().arena(), account.uuid) catch null else null;
+            const face = if (avatars) |cache| cache.face(account) else if (fallback) |*local| local else null;
+            var visible = false;
+            const is_selected = if (selected_account_id) |id| std.mem.eql(u8, id, account.id) else false;
+            if (components.selectionCard(@src(), account.id, account.name, .{
+                .selected = is_selected,
+                .enabled = enabled and !snapshot.busy,
+                .width = cards.cardWidth(index),
+                .height = theme.style.cards.account_height,
+                .stretch = true,
+                .bounded_text = true,
+                .description = if (account.kind == .offline) ac.kind_offline else ac.kind_microsoft,
+                .avatar_text = initial,
+                .avatar_size = theme.style.cards.avatar,
+                .avatar_source = if (face) |pixels| avatar_image.source(pixels) else null,
+                .avatar_tag = fmt("account-avatar-{s}", .{account.id}),
+                .visible = &visible,
+                .tag = fmt("account-card-{s}", .{account.id}),
+            })) picked = account.id;
+            if (visible) if (avatars) |cache| cache.request(account) catch {};
+        }
+        cards.deinit();
+        if (allow_manage and snapshot.cleanup_count != 0) {
+            components.text(@src(), i18n.fmt(ac.cleanup_pending, .{ .count = snapshot.cleanup_count }), theme.colors.muted);
+            if (components.button(@src(), ac.retry_cleanup, .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_cleanup, null, null);
+        }
+        if (allow_manage and snapshot.publication_pending) {
+            components.text(@src(), ac.save_incomplete, theme.colors.danger);
+            if (components.button(@src(), ac.retry_save, .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_publication, null, null);
+        }
+    }
+    if (avatars) |cache| {
+        const delay_ms = cache.retryDelayMilliseconds();
+        if (delay_ms != std.math.maxInt(u32)) dvui.timer(dvui.parentGet().data().id.update("account-avatar-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
+    }
+    if (enabled and allow_manage) {
+        const now_ms: u64 = @intCast(@max(0, std.Io.Clock.awake.now(manager.io).toMilliseconds()));
+        drawDialogs(ui, doc, snapshot, now_ms);
+    }
+    return picked;
 }
 
 /// Presentation only: queues user intent; callers decide whether to execute it.
