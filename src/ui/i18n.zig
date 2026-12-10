@@ -111,6 +111,15 @@ pub const Home = struct {
     move_next_page: []const u8,
     edit_quick_launch: []const u8,
     already_on_page: []const u8,
+    ql_editor_title: []const u8,
+    ql_label: []const u8,
+    ql_label_placeholder: []const u8,
+    ql_account: []const u8,
+    ql_game: []const u8,
+    ql_world: []const u8,
+    ql_unconfigured: []const u8,
+    prev_page: []const u8,
+    next_page: []const u8,
 };
 
 pub const Settings = struct {

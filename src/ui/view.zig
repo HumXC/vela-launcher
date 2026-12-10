@@ -7,6 +7,7 @@ const components = @import("components.zig");
 const games = @import("../application/game_library.zig");
 const game_selection_view = @import("game_selection_view.zig");
 const picker_overlays = @import("picker_overlays.zig");
+const home_tiles_view = @import("home_tiles_view.zig");
 const tools = @import("tools_view.zig");
 const java = @import("../application/java_manager.zig");
 const java_view = @import("java_view.zig");
@@ -279,13 +280,14 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         ui.game_presets = services.game_presets;
     }
     if (java_preview.phase == .loading) dvui.timer(dvui.parentGet().data().id.update("instance-java-preview-poll"), 100_000);
+    const home_ui = dvui.dataGetPtrDefault(null, dvui.Id.zero, "_vela_home_tiles_ui", home_tiles_view.Ui, .{});
     if (services.avatars) |avatars| {
-        avatars.beginPicker(model.panel == .players or model.active_picker == .account);
+        avatars.beginPicker(model.panel == .players or model.active_picker == .account or home_ui.isAccountPickerOpen());
         const delay_ms = avatars.retryDelayMilliseconds();
         if (delay_ms != std.math.maxInt(u32)) dvui.timer(dvui.parentGet().data().id.update("player-avatar-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
     }
     try services.servers.updateSelected(services.configuration.snapshot(), services.allow_mutations);
-    const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game;
+    const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game or home_ui.isGamePickerOpen();
     try services.servers.updatePicker(services.configuration.snapshot().servers, server_cards_open and services.allow_mutations);
     if (services.allow_mutations and services.configuration.snapshot().selected_server != null) {
         const delay_ms = services.servers.selectedRefreshDelay();
@@ -304,7 +306,25 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (gates.java) discardJavaIntents(java_ui, services.java_download_ui);
     var pending: ?state.Msg = null;
     var command: ?tools.Command = null;
-    {
+    var requested_launch: ?home_tiles_view.OwnedLaunchTarget = null;
+    if (model.panel == .home) {
+        const launch_disabled = gates.instances or gates.content or services.java_download.isDeleting();
+        home_tiles_view.draw(home_ui, .{
+            .model = model,
+            .pending = &pending,
+            .store = services.configuration,
+            .launcher = launcher,
+            .accounts = services.accounts,
+            .accounts_ui = services.accounts_ui,
+            .avatars = services.avatars,
+            .servers = services.servers,
+            .worlds = services.worlds,
+            .allow_mutations = services.allow_mutations,
+            .launch_disabled = launch_disabled,
+            .selection_enabled = !gates.instances,
+            .launch_target_out = &requested_launch,
+        });
+    } else {
         const available = @max(1, dvui.windowRect().w - 8);
         const instance_panel = model.panel == .instances;
         const sidebar_width = if (instance_panel) &model.instance_sidebar_width else &model.sidebar_width;
@@ -467,6 +487,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.instances_ui) |ui| guardInstanceLeave(model, ui, &pending);
     appearance_view.guardNavigation(services.appearance, &pending, services.configuration);
     try appearance_view.dialogs(services.appearance, services.configuration);
+    handleHomeLaunch(model, home_ui, requested_launch, manager, launcher, services, gates);
     drawActivePickerOverlay(model, services, gates);
     if (pending) |msg| {
         const selection_allowed = !gates.instances and model.panel == .versions;
@@ -665,6 +686,99 @@ fn startGame(model: *state.Model, manager: *java.Manager, launcher: *launch.Cont
     selection.start(main_init.gpa, main_init.io, launcher) catch |err| {
         model.launch_error = err;
     };
+}
+
+fn startTarget(model: *state.Model, manager: *java.Manager, launcher: *launch.Controller, services: Services, target: home_tiles_view.LaunchTarget) void {
+    var document = services.configuration.snapshot().*;
+    if (target.account_id) |aid| document.selected_account = aid;
+    if (target.server_id) |sid| {
+        document.selected_server = sid;
+        document.selected_world = null;
+        for (document.servers) |srv| if (std.mem.eql(u8, srv.id, sid)) {
+            if (srv.instance_id) |inst_id| document.selected_instance = inst_id;
+            break;
+        };
+    } else {
+        document.selected_server = null;
+        if (target.instance_id) |iid| document.selected_instance = iid;
+        document.selected_world = target.world_folder;
+    }
+    model.launch_error = null;
+    if (services.java_download.isDeleting()) {
+        model.launch_error = error.JavaDeleteBusy;
+        return;
+    }
+    if (servers_view.requestLaunchBinding(services.servers_ui, &document) catch |err| {
+        model.launch_error = err;
+        return;
+    }) {
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+    const selection = launch_instance.prepare(&document, manager, services.accounts) catch |err| {
+        model.launch_error = err;
+        return;
+    };
+    const main_init = dvui.App.main_init orelse return;
+    selection.start(main_init.gpa, main_init.io, launcher) catch |err| {
+        model.launch_error = err;
+    };
+}
+
+fn handleHomeLaunch(
+    model: *state.Model,
+    home_ui: *home_tiles_view.Ui,
+    requested: ?home_tiles_view.OwnedLaunchTarget,
+    manager: *java.Manager,
+    launcher: *launch.Controller,
+    services: Services,
+    gates: anytype,
+) void {
+    if (gates.instances or gates.content or services.java_download.isDeleting()) return;
+    const doc = services.configuration.snapshot();
+
+    if (requested) |req| {
+        const target = req.slice();
+        const needs_switch = if (target.account_id) |aid|
+            (doc.selected_account == null or !std.mem.eql(u8, doc.selected_account.?, aid))
+        else
+            false;
+        if (needs_switch) {
+            if (services.accounts_ui) |aui| {
+                home_ui.pending_launch = req;
+                home_ui.waiting_account_switch = true;
+                aui.queueSelect(target.account_id.?);
+                dvui.refresh(null, @src(), null);
+                return;
+            }
+        }
+        startTarget(model, manager, launcher, services, target);
+        if (model.launch_error) |err| components.alert(@src(), i18n.t().home.launch_failed_title, launchFailureMessage(err));
+        return;
+    }
+
+    if (home_ui.pending_launch) |pending_req| {
+        if (services.accounts) |acct_mgr| {
+            const snap = acct_mgr.snapshot();
+            if (snap.busy) return;
+            if (snap.failure != null) {
+                home_ui.pending_launch = null;
+                home_ui.waiting_account_switch = false;
+                return;
+            }
+        }
+        const target = pending_req.slice();
+        const matched = if (target.account_id) |aid|
+            (doc.selected_account != null and std.mem.eql(u8, doc.selected_account.?, aid))
+        else
+            true;
+        if (matched) {
+            home_ui.pending_launch = null;
+            home_ui.waiting_account_switch = false;
+            startTarget(model, manager, launcher, services, target);
+            if (model.launch_error) |err| components.alert(@src(), i18n.t().home.launch_failed_title, launchFailureMessage(err));
+        }
+    }
 }
 
 fn gap(src: std.builtin.SourceLocation, height: f32) void {
