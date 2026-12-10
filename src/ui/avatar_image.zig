@@ -1,5 +1,6 @@
 //! Local Minecraft face extraction; no network or window state while decoding.
 const std = @import("std");
+const i18n = @import("i18n.zig");
 const dvui = @import("dvui");
 const avatar = @import("../core/avatar.zig");
 
@@ -117,7 +118,7 @@ pub fn source(face: *Face) dvui.ImageSource {
 }
 
 pub fn draw(src: std.builtin.SourceLocation, face: *Face) void {
-    _ = @import("surface.zig").image(src, .{ .source = source(face) }, .{ .tag = "player-avatar", .label = .{ .text = "玩家头像" }, .min_size_content = .{ .w = 48, .h = 48 }, .max_size_content = .{ .w = 48, .h = 48 }, .gravity_y = 0.5, .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
+    _ = @import("surface.zig").image(src, .{ .source = source(face) }, .{ .tag = "player-avatar", .label = .{ .text = i18n.t().common.player_avatar }, .min_size_content = .{ .w = 48, .h = 48 }, .max_size_content = .{ .w = 48, .h = 48 }, .gravity_y = 0.5, .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
 }
 
 fn fixtureChunk(a: std.mem.Allocator, output: *std.ArrayList(u8), kind: *const [4]u8, data: []const u8) !void {

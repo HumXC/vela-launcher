@@ -2,6 +2,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const theme = @import("../theme.zig");
+const i18n = @import("../i18n.zig");
 const style = @import("../style.zig");
 const controls = @import("controls.zig");
 const resource_icons = @import("../resource_icons.zig");
@@ -492,11 +493,11 @@ fn cardTitle(name: []const u8, font: dvui.Font, width: f32) []const u8 {
 
 fn signalDescription(signal: Signal) []const u8 {
     return switch (signal) {
-        .unknown => "信号未知",
-        .good => "信号良好",
-        .fair => "信号一般",
-        .poor => "信号较弱",
-        .offline => "离线",
+        .unknown => i18n.t().common.signal_unknown,
+        .good => i18n.t().common.signal_good,
+        .fair => i18n.t().common.signal_fair,
+        .poor => i18n.t().common.signal_poor,
+        .offline => i18n.t().common.offline,
     };
 }
 
@@ -603,7 +604,7 @@ pub const CatalogCardOptions = struct {
     title: []const u8,
     summary: []const u8,
     badge: ?[]const u8 = null,
-    action_label: []const u8 = "查看详情",
+    action_label: ?[]const u8 = null,
     enabled: bool = true,
     narrow: bool = false,
     icon_cache: ?*resource_icons.Manager = null,
@@ -667,7 +668,7 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
             });
             defer action_box.deinit();
             if (options.favorite_button) {
-                if (iconButton(@src(), if (options.favorited) "取消收藏" else "收藏", if (options.favorited) dvui.entypo.star else dvui.entypo.star_outlined, .{
+                if (iconButton(@src(), if (options.favorited) i18n.t().common.unfavorite else i18n.t().common.favorite, if (options.favorited) dvui.entypo.star else dvui.entypo.star_outlined, .{
                     .enabled = options.enabled,
                     .selected = options.favorited,
                     .tag = options.favorite_tag,
@@ -675,7 +676,7 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
                     if (options.favorite_toggled) |out| out.* = true;
                 }
             }
-            if (button(@src(), options.action_label, .{
+            if (button(@src(), (options.action_label orelse i18n.t().common.view_details), .{
                 .enabled = options.enabled,
                 .min_width = 116,
                 .placement = .footer,
@@ -744,7 +745,7 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
         });
         defer narrow_actions.deinit();
         if (options.favorite_button) {
-            if (iconButton(@src(), if (options.favorited) "取消收藏" else "收藏", if (options.favorited) dvui.entypo.star else dvui.entypo.star_outlined, .{
+            if (iconButton(@src(), if (options.favorited) i18n.t().common.unfavorite else i18n.t().common.favorite, if (options.favorited) dvui.entypo.star else dvui.entypo.star_outlined, .{
                 .enabled = options.enabled,
                 .selected = options.favorited,
                 .tag = options.favorite_tag,
@@ -752,7 +753,7 @@ pub fn catalogCard(src: std.builtin.SourceLocation, options: CatalogCardOptions)
                 if (options.favorite_toggled) |out| out.* = true;
             }
         }
-        if (button(@src(), options.action_label, .{
+        if (button(@src(), (options.action_label orelse i18n.t().common.view_details), .{
             .enabled = options.enabled,
             .expand = true,
             .placement = .footer,

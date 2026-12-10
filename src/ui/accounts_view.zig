@@ -7,6 +7,7 @@ const avatar_manager = @import("avatar_manager.zig");
 const avatar_image = @import("avatar_image.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const Allocator = std.mem.Allocator;
 const Manager = accounts_manager.Manager;
 const R = dvui.Rect;
@@ -98,17 +99,17 @@ fn validVerificationUri(uri: []const u8) bool {
 const fmt = components.fmt;
 fn phaseText(phase: accounts_manager.Phase) []const u8 {
     return switch (phase) {
-        .idle => "未登录",
-        .starting => "正在连接",
-        .device_pending => "等待 Microsoft 授权",
-        .slow_down => "等待下一次验证",
-        .refreshing => "正在刷新登录",
-        .authenticated => "已登录",
-        .signing_out => "正在退出登录",
-        .cleanup => "正在清理凭据",
-        .cancelled => "已取消",
-        .expired => "验证码已过期",
-        .failed => "登录失败",
+        .idle => i18n.t().accounts.phase_idle,
+        .starting => i18n.t().accounts.phase_starting,
+        .device_pending => i18n.t().accounts.phase_device_pending,
+        .slow_down => i18n.t().accounts.phase_slow_down,
+        .refreshing => i18n.t().accounts.phase_refreshing,
+        .authenticated => i18n.t().accounts.phase_authenticated,
+        .signing_out => i18n.t().accounts.phase_signing_out,
+        .cleanup => i18n.t().accounts.phase_cleanup,
+        .cancelled => i18n.t().accounts.phase_cancelled,
+        .expired => i18n.t().accounts.phase_expired,
+        .failed => i18n.t().accounts.phase_failed,
     };
 }
 fn activeFailure(primary: ?anyerror, fallback: ?anyerror) ?anyerror {
@@ -118,16 +119,16 @@ fn activeFailure(primary: ?anyerror, fallback: ?anyerror) ?anyerror {
 fn errorText(failure: anyerror) []const u8 {
     const shared = @import("error_text.zig");
     return switch (failure) {
-        error.SelectionChanged => "所选账户已更改，请关闭后重新编辑",
-        error.EditorRequired => "请先打开所选账户的编辑窗口",
-        error.Busy => "账户操作尚未完成，请稍后重试",
-        error.InvalidAccountName => "用户名须为 3–16 位字母、数字或下划线",
-        error.DuplicateUuid => "此账户已存在，请直接选择已有账户",
-        error.AccountNotFound => "账户不存在，请重新选择",
-        error.Unconfigured => "请在设置中配置 Microsoft 客户端 ID，然后重试登录",
-        error.OpenVerificationFailed => "无法打开浏览器，请手动访问下方验证网址并输入验证码",
-        error.LoginRequired, error.CredentialNotFound, error.RefreshRejected => "本机需重新登录。请通过「添加账户」登录此微软账户。",
-        error.CredentialStoreUnavailable => "无法访问本机凭据库，请解锁后重试。",
+        error.SelectionChanged => i18n.t().accounts.err_selection_changed,
+        error.EditorRequired => i18n.t().accounts.err_editor_required,
+        error.Busy => i18n.t().accounts.err_busy,
+        error.InvalidAccountName => i18n.t().accounts.err_invalid_name,
+        error.DuplicateUuid => i18n.t().accounts.err_duplicate_uuid,
+        error.AccountNotFound => i18n.t().accounts.err_not_found,
+        error.Unconfigured => i18n.t().accounts.err_unconfigured,
+        error.OpenVerificationFailed => i18n.t().accounts.err_open_verification,
+        error.LoginRequired, error.CredentialNotFound, error.RefreshRejected => i18n.t().accounts.err_relogin_required,
+        error.CredentialStoreUnavailable => i18n.t().accounts.err_cred_store_unavailable,
         else => shared.common(failure) orelse shared.formatFallback(dvui.currentWindow().arena(), failure),
     };
 }
@@ -137,34 +138,35 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_
 }
 
 pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars: ?*avatar_manager.Manager, enabled: bool) void {
+    const ac = i18n.t().accounts;
     const doc = store.snapshot();
     const snapshot = manager.snapshot();
     const controls_busy = !enabled or snapshot.busy or snapshot.publication_pending;
     {
         const header = components.toolbar(@src());
         defer header.deinit();
-        components.title(@src(), "选择账户");
+        components.title(@src(), ac.title);
         if (doc.selected_account) |id| {
             if (findAccount(doc, id)) |account| {
-                if (components.iconButton(@src(), "编辑账户", dvui.entypo.edit, .{ .standalone = true, .enabled = !controls_busy, .tag = "account-edit" })) ui.queue(.edit, account.id, null);
+                if (components.iconButton(@src(), ac.edit_account, dvui.entypo.edit, .{ .standalone = true, .enabled = !controls_busy, .tag = "account-edit" })) ui.queue(.edit, account.id, null);
             }
         }
-        if (components.iconButton(@src(), "添加账户", dvui.entypo.plus, .{ .standalone = true, .enabled = !controls_busy, .tag = "account-add" })) ui.queue(.add, null, null);
+        if (components.iconButton(@src(), ac.add_account, dvui.entypo.plus, .{ .standalone = true, .enabled = !controls_busy, .tag = "account-add" })) ui.queue(.add, null, null);
     }
     {
         const scroll = components.scrollBody(@src());
         defer scroll.deinit();
         if (!ui.editor_open and !ui.login_open and ui.confirmation == null) {
-            if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), "账户操作失败", errorText(err));
+            if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), ac.op_failed_title, errorText(err));
         }
         if (snapshot.busy) {
             components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
-            if (components.button(@src(), "取消操作", .{
+            if (components.button(@src(), ac.cancel_op, .{
                 .standalone = true,
                 .enabled = enabled,
             })) ui.queue(.cancel, null, null);
         }
-        if (doc.accounts.len == 0) components.emptyState(@src(), "暂无账户，点击右上角 ＋ 添加");
+        if (doc.accounts.len == 0) components.emptyState(@src(), ac.empty);
         var cards = @import("card_grid.zig").init(@src(), doc.accounts.len, .{ .min_width = theme.style.layout.account_min_width, .max_columns = theme.style.layout.account_columns, .tag = "account-cards" });
         for (doc.accounts, 0..) |account, index| {
             const cell = cards.cell(@src(), index, account.id);
@@ -180,7 +182,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
                 .height = theme.style.cards.account_height,
                 .stretch = true,
                 .bounded_text = true,
-                .description = if (account.kind == .offline) "离线账户" else "微软账户",
+                .description = if (account.kind == .offline) ac.kind_offline else ac.kind_microsoft,
                 .avatar_text = initial,
                 .avatar_size = theme.style.cards.avatar,
                 .avatar_source = if (face) |pixels| avatar_image.source(pixels) else null,
@@ -192,12 +194,12 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *Manager, avatars
         }
         cards.deinit();
         if (snapshot.cleanup_count != 0) {
-            components.text(@src(), fmt("待清理凭据：{d}", .{snapshot.cleanup_count}), theme.colors.muted);
-            if (components.button(@src(), "重试清理", .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_cleanup, null, null);
+            components.text(@src(), i18n.fmt(ac.cleanup_pending, .{ .count = snapshot.cleanup_count }), theme.colors.muted);
+            if (components.button(@src(), ac.retry_cleanup, .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_cleanup, null, null);
         }
         if (snapshot.publication_pending) {
-            components.text(@src(), "账户保存未完成", theme.colors.danger);
-            if (components.button(@src(), "重试保存", .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_publication, null, null);
+            components.text(@src(), ac.save_incomplete, theme.colors.danger);
+            if (components.button(@src(), ac.retry_save, .{ .standalone = true, .enabled = enabled and !snapshot.busy })) ui.queue(.retry_publication, null, null);
         }
     }
     if (avatars) |cache| {
@@ -226,34 +228,35 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
     const displayed_failure = activeFailure(ui.failure, if (microsoft) snapshot.failure else null);
     const base_height = if (microsoft) theme.style.dialogs.microsoft_account_height else theme.style.dialogs.account_height;
     const height = base_height + (if (displayed_failure != null) theme.style.dialogs.error_height else @as(f32, 0));
-    const window = components.modal(@src(), if (adding) "添加账户" else if (microsoft) "编辑微软账户" else "编辑离线账户", height);
+    const ac = i18n.t().accounts;
+    const window = components.modal(@src(), if (adding) ac.modal_add else if (microsoft) ac.modal_edit_ms else ac.modal_edit_offline, height);
     defer window.deinit();
     var save_clicked = false;
     {
         const actions = components.modalActions(@src(), 3);
         defer actions.deinit();
-        if (actions.action(@src(), 0, "取消", .{ .tag = "account-cancel" })) ui.queue(.close_editor, null, null);
+        if (actions.action(@src(), 0, i18n.t().common.cancel, .{ .tag = "account-cancel" })) ui.queue(.close_editor, null, null);
         if (!adding) {
-            if (actions.action(@src(), 1, "删除", .{ .enabled = enabled, .destructive = true, .tag = "account-delete" })) ui.queue(.ask_delete, ui.draft.id, null);
+            if (actions.action(@src(), 1, i18n.t().common.delete, .{ .enabled = enabled, .destructive = true, .tag = "account-delete" })) ui.queue(.ask_delete, ui.draft.id, null);
         }
         if (microsoft) {
-            if (actions.action(@src(), 2, "退出登录", .{ .enabled = enabled, .tag = "account-sign-out" })) ui.queue(.ask_sign_out, ui.draft.id, null);
+            if (actions.action(@src(), 2, ac.sign_out, .{ .enabled = enabled, .tag = "account-sign-out" })) ui.queue(.ask_sign_out, ui.draft.id, null);
         } else {
-            save_clicked = actions.action(@src(), if (adding) 1 else 2, if (adding) "离线登录" else "保存", .{ .enabled = !busy and (adding or current), .primary = !adding, .tag = "account-offline-login" });
+            save_clicked = actions.action(@src(), if (adding) 1 else 2, if (adding) ac.offline_login else i18n.t().common.save, .{ .enabled = !busy and (adding or current), .primary = !adding, .tag = "account-offline-login" });
         }
         if (adding) {
-            if (actions.action(@src(), 2, "微软登录", .{ .enabled = !busy, .primary = true, .tag = "account-microsoft-login" })) ui.queue(.start, null, null);
+            if (actions.action(@src(), 2, ac.microsoft_login, .{ .enabled = !busy, .primary = true, .tag = "account-microsoft-login" })) ui.queue(.start, null, null);
         }
     }
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
     if (adding) {
-        _ = components.field(@src(), "用户名或者邮箱", &ui.draft.name, .{ .tag = "account-name", .gap_after = 0 });
+        _ = components.field(@src(), ac.username_or_email, &ui.draft.name, .{ .tag = "account-name", .gap_after = 0 });
     } else if (account) |value| {
         if (microsoft) {
             const information = components.modalSection(@src(), .{ .min_height = 248, .gap_after = 0, .tag = "account-microsoft-details" });
             defer information.deinit();
-            components.text(@src(), "用户名", theme.colors.muted);
+            components.text(@src(), ac.username, theme.colors.muted);
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
             dvui.labelNoFmt(@src(), value.name, .{ .ellipsize = true }, .{ .font = theme.headingFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.card_gap } });
             components.text(@src(), "UUID", theme.colors.muted);
@@ -262,23 +265,24 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, snapshot: accounts_manager.S
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
             const refreshable = value.credential_ref != null;
             if (!refreshable and current) components.hint(@src(), errorText(error.LoginRequired));
-            if (components.button(@src(), "刷新登录", .{ .enabled = enabled and refreshable, .tag = "account-refresh" })) ui.queue(.refresh, value.id, null);
+            if (components.button(@src(), ac.refresh_login, .{ .enabled = enabled and refreshable, .tag = "account-refresh" })) ui.queue(.refresh, value.id, null);
             if (snapshot.phase == .refreshing) components.text(@src(), phaseText(snapshot.phase), theme.colors.accent);
         } else {
-            _ = components.field(@src(), "用户名", &ui.draft.name, .{ .tag = "account-name", .gap_after = 0 });
+            _ = components.field(@src(), ac.username, &ui.draft.name, .{ .tag = "account-name", .gap_after = 0 });
         }
-        if (!current) components.text(@src(), "所选账户已更改，请关闭后重新编辑", theme.colors.danger);
-    } else components.text(@src(), "账户不存在，请关闭后重新选择", theme.colors.danger);
+        if (!current) components.text(@src(), ac.selection_changed_hint, theme.colors.danger);
+    } else components.text(@src(), ac.account_missing_hint, theme.colors.danger);
     // Footer layout runs first; copy only after the field handles this frame’s events.
     if (save_clicked) ui.queue(.save, ui.draft.id, std.mem.sliceTo(&ui.draft.name, 0));
-    if (components.shouldAlert(displayed_failure, &ui.alerted_failure)) |err| components.alert(@src(), "账户操作失败", errorText(err));
+    if (components.shouldAlert(displayed_failure, &ui.alerted_failure)) |err| components.alert(@src(), ac.op_failed_title, errorText(err));
 }
 fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
     const confirmation = ui.confirmation.?;
-    const window = components.modal(@src(), if (confirmation.sign_out) "微软账户退出登录确认" else "删除账户确认", if (confirmation.sign_out) theme.style.dialogs.sign_out_height else theme.style.dialogs.account_confirm_height);
+    const ac = i18n.t().accounts;
+    const window = components.modal(@src(), if (confirmation.sign_out) ac.confirm_sign_out_title else ac.confirm_delete_title, if (confirmation.sign_out) theme.style.dialogs.sign_out_height else theme.style.dialogs.account_confirm_height);
     defer window.deinit();
     const account = findAccount(doc, confirmation.id);
-    switch (components.modalFormActions(@src(), .{ .save_label = "确认", .save_enabled = !busy and account != null and selected(doc, confirmation.id) })) {
+    switch (components.modalFormActions(@src(), .{ .save_label = i18n.t().common.confirm, .save_enabled = !busy and account != null and selected(doc, confirmation.id) })) {
         .save => ui.queue(.confirm, confirmation.id, null),
         .cancel => ui.queue(.close_confirm, null, null),
         .none => {},
@@ -288,22 +292,23 @@ fn drawConfirmation(ui: *Ui, doc: *const config.Document, busy: bool) void {
     const information = components.modalSection(@src(), .{ .min_height = if (confirmation.sign_out) 112 else 72, .gap_after = 0, .tag = "account-confirm-information" });
     defer information.deinit();
     if (account) |value| {
-        dvui.labelNoFmt(@src(), if (confirmation.sign_out) fmt("退出「{s}」的登录？", .{value.name}) else fmt("删除账户「{s}」？", .{value.name}), .{ .ellipsize = true }, .{ .font = theme.headingFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = if (value.kind == .microsoft) theme.spacing.card_gap else 0 } });
-        if (value.kind == .microsoft) components.text(@src(), if (confirmation.sign_out) "退出将清除本机登录凭据，保留账户和当前选择。" else "删除将移除本机账户和登录凭据，并清空当前选择。", theme.colors.muted);
-    } else components.text(@src(), "账户不存在", theme.colors.danger);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "账户操作失败", errorText(err));
+        dvui.labelNoFmt(@src(), if (confirmation.sign_out) i18n.fmt(ac.confirm_sign_out_prompt, .{ .name = value.name }) else i18n.fmt(ac.confirm_delete_prompt, .{ .name = value.name }), .{ .ellipsize = true }, .{ .font = theme.headingFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = if (value.kind == .microsoft) theme.spacing.card_gap else 0 } });
+        if (value.kind == .microsoft) components.text(@src(), if (confirmation.sign_out) ac.confirm_sign_out_desc else ac.confirm_delete_desc, theme.colors.muted);
+    } else components.text(@src(), ac.account_missing, theme.colors.danger);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), ac.op_failed_title, errorText(err));
 }
 fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
-    const window = components.modal(@src(), if (ui.verification_open) "微软登录 · 等待授权" else "微软登录 · 验证码", if (ui.verification_open) theme.style.dialogs.device_wait_height else theme.style.dialogs.device_code_height);
+    const ac = i18n.t().accounts;
+    const window = components.modal(@src(), if (ui.verification_open) ac.device_wait_title else ac.device_code_title, if (ui.verification_open) theme.style.dialogs.device_wait_height else theme.style.dialogs.device_code_height);
     defer window.deinit();
-    switch (components.modalFormActions(@src(), .{ .cancel_label = "返回", .save_label = "关闭" })) {
+    switch (components.modalFormActions(@src(), .{ .cancel_label = i18n.t().common.back, .save_label = i18n.t().common.close })) {
         .cancel => ui.queue(.close_login, null, null),
         .save => ui.queue(.close_editor, null, null),
         .none => {},
     }
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    components.text(@src(), "在浏览器中登录微软账户，并输入下方验证码。授权完成后将自动登录。", theme.colors.muted);
+    components.text(@src(), ac.device_instructions, theme.colors.muted);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
     const information = components.modalSection(@src(), .{ .min_height = if (ui.verification_open) 248 else 200, .gap_after = 0, .tag = "account-device-information" });
     defer information.deinit();
@@ -313,20 +318,20 @@ fn drawLogin(ui: *Ui, snapshot: accounts_manager.Snapshot, now_ms: u64) void {
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
         dvui.labelNoFmt(@src(), device.userCode(), .{}, .{ .font = theme.fontSized(24), .min_size_content = .{ .w = 184, .h = 36 }, .padding = .{ .x = 12, .y = 10, .w = 12, .h = 10 }, .border = R.all(0), .margin = .{ .h = 18 }, .background = true, .color_fill = .{ .color = theme.colors.inset }, .tag = "account-device-code" });
         components.hint(@src(), device.verificationUri());
-        components.hint(@src(), fmt("有效期剩余 {d} 秒 · 下次检查 {d} 秒后", .{ ((device.expires_at_ms -| now_ms) + 999) / 1000, ((device.next_poll_ms -| now_ms) + 999) / 1000 }));
+        components.hint(@src(), i18n.fmt(ac.device_countdown, .{ .expires = ((device.expires_at_ms -| now_ms) + 999) / 1000, .next = ((device.next_poll_ms -| now_ms) + 999) / 1000 }));
         {
             const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
             defer actions.deinit();
-            if (components.button(@src(), "复制验证码", .{ .enabled = usable, .placement = .footer, .tag = "account-copy-code" })) ui.queue(.copy_code, null, device.userCode());
+            if (components.button(@src(), ac.copy_code, .{ .enabled = usable, .placement = .footer, .tag = "account-copy-code" })) ui.queue(.copy_code, null, device.userCode());
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.style.dialogs.action_gap) });
-            if (components.button(@src(), if (ui.verification_open) "重新打开验证页" else "打开验证页", .{ .enabled = usable, .primary = true, .placement = .footer, .min_width = if (ui.verification_open) 184 else 144, .tag = "account-open-verification" })) ui.queue(.open_verification, null, null);
+            if (components.button(@src(), if (ui.verification_open) ac.reopen_verification else ac.open_verification, .{ .enabled = usable, .primary = true, .placement = .footer, .min_width = if (ui.verification_open) 184 else 144, .tag = "account-open-verification" })) ui.queue(.open_verification, null, null);
         }
     }
-    if (snapshot.publication_pending and components.button(@src(), "重试保存账户", .{ .enabled = !snapshot.busy, .tag = "account-login-retry-save" })) ui.queue(.retry_publication, null, null);
-    if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), "登录失败", errorText(err));
+    if (snapshot.publication_pending and components.button(@src(), ac.retry_save_account, .{ .enabled = !snapshot.busy, .tag = "account-login-retry-save" })) ui.queue(.retry_publication, null, null);
+    if (components.shouldAlert(activeFailure(ui.failure, snapshot.failure), &ui.alerted_failure)) |err| components.alert(@src(), ac.login_failed_title, errorText(err));
     const unconfigured = if (ui.failure) |err| err == error.Unconfigured else false;
     if (!snapshot.busy and !snapshot.publication_pending and (snapshot.phase == .failed or snapshot.phase == .expired or snapshot.phase == .cancelled or unconfigured)) {
-        if (components.button(@src(), "重试登录", .{ .primary = true, .tag = "account-login-retry" })) ui.queue(.start, null, null);
+        if (components.button(@src(), ac.retry_login, .{ .primary = true, .tag = "account-login-retry" })) ui.queue(.start, null, null);
     }
     if (snapshot.busy or snapshot.phase == .device_pending or snapshot.phase == .slow_down) dvui.timer(dvui.parentGet().data().id.update("account-login-poll"), 250_000);
 }

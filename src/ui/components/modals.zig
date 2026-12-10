@@ -2,6 +2,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const theme = @import("../theme.zig");
+const i18n = @import("../i18n.zig");
 const style = @import("../style.zig");
 const controls = @import("controls.zig");
 const R = dvui.Rect;
@@ -84,7 +85,7 @@ pub fn shouldAlert(current: ?anyerror, last_alerted: *?anyerror) ?anyerror {
 }
 
 pub fn alert(src: std.builtin.SourceLocation, heading: []const u8, message: []const u8) void {
-    dvui.dialog(src, .{}, .{ .title = heading, .message = message, .ok_label = "确认", .displayFn = alertDisplay });
+    dvui.dialog(src, .{}, .{ .title = heading, .message = message, .ok_label = i18n.t().common.confirm, .displayFn = alertDisplay });
 }
 
 fn alertDisplay(id: dvui.Id) !void {
@@ -107,7 +108,7 @@ fn alertDisplay(id: dvui.Id) !void {
     {
         const footer = modalActions(@src(), 1);
         defer footer.deinit();
-        if (footer.action(@src(), 0, "确认", .{ .tag = "alert-confirm", .primary = true })) {
+        if (footer.action(@src(), 0, i18n.t().common.confirm, .{ .tag = "alert-confirm", .primary = true })) {
             dvui.dialogRemove(id);
             return;
         }

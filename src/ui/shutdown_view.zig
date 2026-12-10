@@ -4,7 +4,43 @@ const lifecycle = @import("../core/lifecycle.zig");
 const shutdown = @import("../core/shutdown.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
+
+fn operationLabel(op: shutdown.Operation) []const u8 {
+    const s = i18n.t().shutdown;
+    return switch (op) {
+        .instance_install => s.op_instance_install,
+        .java_install => s.op_java_install,
+        .pack_install => s.op_pack_install,
+        .pack_update => s.op_pack_update,
+        .mod_install => s.op_mod_install,
+        .resourcepack_install => s.op_resourcepack_install,
+        .shader_install => s.op_shader_install,
+        .save_backup => s.op_save_backup,
+        .save_copy => s.op_save_copy,
+        .save_restore => s.op_save_restore,
+    };
+}
+
+fn cancelButtonLabel(summary: shutdown.Summary) []const u8 {
+    const s = i18n.t().shutdown;
+    if (summary.count() == 1) {
+        inline for (@typeInfo(shutdown.Operation).@"enum".field_names) |field| {
+            const op: shutdown.Operation = @field(shutdown.Operation, field);
+            if (summary.contains(op)) {
+                return switch (op) {
+                    .save_backup, .save_copy, .save_restore, .pack_update => s.cancel_ops_and_quit,
+                    else => s.cancel_install_and_quit,
+                };
+            }
+        }
+    }
+    return if (summary.contains(.save_backup) or summary.contains(.save_copy) or summary.contains(.save_restore) or summary.contains(.pack_update))
+        s.cancel_ops_and_quit
+    else
+        s.cancel_install_and_quit;
+}
 
 /// Call only while Policy.shutdown == .prompt; the caller applies the choice.
 pub fn draw(summary: shutdown.Summary, can_pause: bool) ?lifecycle.CloseChoice {
@@ -12,7 +48,8 @@ pub fn draw(summary: shutdown.Summary, can_pause: bool) ?lifecycle.CloseChoice {
     var choice: ?lifecycle.CloseChoice = null;
     {
         const dialog_height = if (can_pause) theme.style.dialogs.shutdown_height + 52 else theme.style.dialogs.shutdown_height;
-        const modal = components.modalWithClose(@src(), "确认退出启动器", dialog_height, &open);
+        const s = i18n.t().shutdown;
+        const modal = components.modalWithClose(@src(), s.title, dialog_height, &open);
         defer modal.deinit();
         const previous_clip = dvui.clip(modal.data().rectScale().r);
         defer dvui.clipSet(previous_clip);
@@ -27,16 +64,16 @@ pub fn draw(summary: shutdown.Summary, can_pause: bool) ?lifecycle.CloseChoice {
                 .background = false,
             });
             defer actions.deinit();
-            if (components.button(@src(), "不退出", .{ .tag = "shutdown-keep-open", .expand = true, .primary = true, .placement = .footer })) choice = .keep_open;
+            if (components.button(@src(), s.keep_open, .{ .tag = "shutdown-keep-open", .expand = true, .primary = true, .placement = .footer })) choice = .keep_open;
             if (dvui.firstFrame(modal.data().id)) {
                 if (dvui.tagGet("shutdown-keep-open")) |button| dvui.focusWidget(button.id, null, null);
             }
             if (can_pause) {
                 _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
-                if (components.button(@src(), "暂停任务并退出", .{ .tag = "shutdown-pause-and-quit", .expand = true, .placement = .footer })) choice = .pause_and_quit;
+                if (components.button(@src(), s.pause_and_quit, .{ .tag = "shutdown-pause-and-quit", .expand = true, .placement = .footer })) choice = .pause_and_quit;
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
-            if (components.button(@src(), summary.cancelLabel(), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .destructive = true, .placement = .footer })) choice = .cancel_and_quit;
+            if (components.button(@src(), cancelButtonLabel(summary), .{ .tag = "shutdown-cancel-and-quit", .expand = true, .destructive = true, .placement = .footer })) choice = .cancel_and_quit;
         }
         {
             const content = components.scrollArea(@src(), .{ .horizontal = .none }, .{
@@ -60,14 +97,12 @@ pub fn draw(summary: shutdown.Summary, can_pause: bool) ?lifecycle.CloseChoice {
                 });
                 defer question.deinit();
                 if (summary.count() == 1) {
-                    question.addText("当前正在", .{});
                     inline for (@typeInfo(shutdown.Operation).@"enum".field_names) |field| {
                         const operation: shutdown.Operation = @field(shutdown.Operation, field);
-                        if (summary.contains(operation)) question.addText(operation.label(), .{});
+                        if (summary.contains(operation)) question.addText(i18n.fmt(s.single_prompt, .{ .op = operationLabel(operation) }), .{});
                     }
-                    question.addText("，确认退出？", .{});
                 } else {
-                    question.addText(if (summary.any()) "以下操作正在进行，确认退出？" else "确认退出启动器？", .{});
+                    question.addText(if (summary.any()) s.multi_prompt else s.idle_prompt, .{});
                 }
             }
             {
@@ -83,13 +118,13 @@ pub fn draw(summary: shutdown.Summary, can_pause: bool) ?lifecycle.CloseChoice {
                     inline for (@typeInfo(shutdown.Operation).@"enum".field_names) |field| {
                         const operation: shutdown.Operation = @field(shutdown.Operation, field);
                         if (summary.contains(operation)) {
-                            status.addText(operation.label(), .{});
+                            status.addText(operationLabel(operation), .{});
                             status.addText("\n", .{});
                         }
                     }
                 }
                 status.addText(
-                    if (can_pause) "暂停退出将保留可恢复任务的进度，下次启动时可继续；取消退出将中止上述操作。" else "退出将取消上述操作。",
+                    if (can_pause) s.hint_can_pause else s.hint_cannot_pause,
                     .{ .color_text = .{ .color = theme.colors.muted } },
                 );
             }

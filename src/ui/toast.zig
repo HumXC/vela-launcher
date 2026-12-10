@@ -4,6 +4,7 @@ const builtin = @import("builtin");
 const dvui = @import("dvui");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 
 const R = dvui.Rect;
 
@@ -331,7 +332,7 @@ pub fn draw(right_inset: f32) void {
         var close_btn: dvui.ButtonWidget = undefined;
         close_btn.init(@src(), .{ .draw_focus = false }, .{
             .id_extra = @as(usize, @truncate(item.id)),
-            .label = .{ .text = "关闭通知" },
+            .label = .{ .text = i18n.t().common.dismiss_notice },
             .gravity_x = 1,
             .gravity_y = 0.5,
             .min_size_content = .{ .w = close_size, .h = close_size },
@@ -347,7 +348,7 @@ pub fn draw(right_inset: f32) void {
         });
         close_btn.processEvents();
         theme.surface.buttonBackground(&close_btn);
-        components.fixedIcon(@src(), "关闭通知", dvui.entypo.cross, 11, .{
+        components.fixedIcon(@src(), i18n.t().common.dismiss_notice, dvui.entypo.cross, 11, .{
             .gravity_x = 0.5,
             .gravity_y = 0.5,
             .color_text = .{ .color = theme.colors.muted },
@@ -356,7 +357,7 @@ pub fn draw(right_inset: f32) void {
         close_btn.deinit();
         if (dismissed) item.closing = true;
 
-        components.fixedIcon(@src(), "通知状态", kindIcon(item.kind), icon_size, .{
+        components.fixedIcon(@src(), i18n.t().common.notice_status, kindIcon(item.kind), icon_size, .{
             .gravity_y = 0.5,
             .margin = .{ .w = inner_gap },
             .color_text = .{ .color = kindAccent(item.kind) },

@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const launch = @import("../../application/game_launch.zig");
 const theme = @import("../theme.zig");
+const i18n = @import("../i18n.zig");
 const style = @import("../style.zig");
 const controls = @import("controls.zig");
 const R = dvui.Rect;
@@ -142,7 +143,6 @@ pub fn sidebarAction(src: std.builtin.SourceLocation, key: []const u8, name: []c
     });
 }
 
-
 pub fn sidebarPanel(src: std.builtin.SourceLocation) *dvui.BoxWidget {
     return theme.panel(src, .{}, .{ .expand = .both, .padding = R.all(theme.spacing.sidebar_padding), .margin = .{ .x = theme.spacing.page_margin, .y = theme.spacing.page_margin, .h = theme.spacing.page_margin }, .corners = .all(theme.sidebarRadius()), .background = true, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .border = R.all(1), .color_border = .{ .color = theme.colors.outline } });
 }
@@ -188,7 +188,7 @@ pub const InstanceItemOptions = struct {
 
 pub fn loaderDisplayName(loader: config.Loader) []const u8 {
     return switch (loader) {
-        .vanilla => "原版",
+        .vanilla => i18n.t().common.vanilla,
         .fabric => "Fabric",
         .forge => "Forge",
         .neoforge => "NeoForge",
@@ -243,7 +243,7 @@ pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Ins
     const running = options.running orelse if (active_launcher) |launcher| launcher.isInstanceRunning(instance.id, instance.name) else false;
     var title_width = content_width;
     if (running) {
-        const status_text = "运行中";
+        const status_text = i18n.t().common.running;
         const status_color = if (!options.enabled) theme.colors.muted else theme.colors.success;
         const dot_size: f32 = 6;
         const dot_gap: f32 = 4;
@@ -328,7 +328,7 @@ pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Ins
     }));
 
     const arena = dvui.currentWindow().arena();
-    const running_suffix = if (running) " · 运行中" else "";
+    const running_suffix = if (running) i18n.t().common.running_suffix else "";
     const tooltip_text = if (loaderBadge(instance.loader)) |badge_label|
         std.fmt.allocPrint(arena, "{s}\nMinecraft {s} · {s}{s}", .{ instance.name, instance.minecraft_version, badge_label, running_suffix }) catch instance.name
     else

@@ -308,7 +308,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         const sidebar_width = if (instance_panel) &model.instance_sidebar_width else &model.sidebar_width;
         const initial_width = if (instance_panel) boundedInstanceSidebarWidth(sidebar_width.*, available) else if (model.panel == .logs) boundedLogsSidebarWidth(sidebar_width.*, available) else boundedSidebarWidth(sidebar_width.*, available);
         var split = initial_width / available;
-        const root = dvui.paned(@src(), .{ .direction = .horizontal, .collapsed_size = 0, .split_ratio = &split, .handle_size = 8 }, .{ .expand = .both, .background = false, .margin = R.all(0), .padding = R.all(0), .label = .{ .text = "调整侧栏宽度" } });
+        const root = dvui.paned(@src(), .{ .direction = .horizontal, .collapsed_size = 0, .split_ratio = &split, .handle_size = 8 }, .{ .expand = .both, .background = false, .margin = R.all(0), .padding = R.all(0), .label = .{ .text = i18n.t().common.resize_sidebar } });
         defer root.deinit();
         const resized_width = if (instance_panel) boundedInstanceSidebarWidth(split * available, available) else if (model.panel == .logs) boundedLogsSidebarWidth(split * available, available) else boundedSidebarWidth(split * available, available);
         split = resized_width / available;
@@ -317,19 +317,19 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             switch (model.panel) {
                 .more => tools.moreMenu(model, &pending),
                 .java => {
-                    const side = tools.beginUtilityMenu("Java 管理");
+                    const side = tools.beginUtilityMenu(i18n.t().nav.java);
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     java_view.drawSidebar(java_ui, manager, !gates.java);
                 },
                 .servers => {
-                    const side = tools.beginUtilityMenu("服务器");
+                    const side = tools.beginUtilityMenu(i18n.t().nav.servers);
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     if (!gates.instances) servers_view.drawSidebar(services.servers_ui, services.configuration, services.servers);
                 },
                 .logs => {
-                    const side = tools.beginUtilityMenu("游戏日志");
+                    const side = tools.beginUtilityMenu(i18n.t().nav.game_logs);
                     defer side.deinit();
                     if (services.logs.drawNavigationFooter(launcher)) pending = .back;
                     try services.logs.drawSidebar(launcher);
@@ -345,19 +345,19 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                     if (services.mods_ui) |ui| mods_page.sidebar(model, &pending, services.configuration.snapshot(), controller, ui, !gates.content);
                 },
                 .worlds => {
-                    const side = tools.beginUtilityMenu("存档");
+                    const side = tools.beginUtilityMenu(i18n.t().nav.worlds_short);
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     worlds_view.drawSidebar(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds);
                 },
                 .favorites => {
-                    const side = tools.beginUtilityMenu("收藏");
+                    const side = tools.beginUtilityMenu(i18n.t().nav.favorites);
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawSidebar(ui, store, services.allow_mutations);
                 },
                 .game_options => {
-                    const side = tools.beginUtilityMenu("游戏设置");
+                    const side = tools.beginUtilityMenu(i18n.t().nav.game_options);
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     if (services.game_presets) |store| if (services.game_options_ui) |ui| game_options_view.drawSidebar(ui, store, services.allow_mutations);
@@ -417,7 +417,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                                     _ = services.tasks.removePaused(req.task_id);
                                     dvui.refresh(null, @src(), null);
                                 } else |err| {
-                                    components.alert(@src(), "无法继续任务", @errorName(err));
+                                    components.alert(@src(), i18n.t().home.resume_task_failed, @errorName(err));
                                 }
                             }
                         }
@@ -480,7 +480,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         switch (msg) {
             .start => if (!gates.instances and !gates.content and !services.java_download.isDeleting()) {
                 startGame(model, manager, launcher, services);
-                if (model.launch_error) |err| components.alert(@src(), "无法启动游戏", launchFailureMessage(err));
+                if (model.launch_error) |err| components.alert(@src(), i18n.t().home.launch_failed_title, launchFailureMessage(err));
             },
             .select_instance => |id| if (selection_allowed) {
                 model.launch_error = null;
@@ -628,15 +628,15 @@ fn defaultInstallerJava(runtimes: []const java.Runtime) ?[]const u8 {
 
 fn launchFailureMessage(err: anyerror) []const u8 {
     return switch (err) {
-        error.InstanceNotSelected, error.InstanceNotConfigured => "请先选择一个游戏实例。",
-        error.NoAccountSelected => "请先选择一个账户。",
-        error.LoginRequired, error.AuthorizationExpired => "账户需要重新登录，请在账户页面完成登录后再试。",
-        error.JavaDeleteBusy => "Java 正在删除，请稍后重试。",
-        error.InstallInProgress => "游戏正在安装，请等待安装完成后再启动。",
-        error.InstanceRunning => "该游戏实例已在运行中。",
-        error.Busy => "所选账户或游戏正在处理其他操作，请稍后重试。",
-        error.ServerInstanceMismatch => "所选服务器与游戏实例不匹配，请重新选择。",
-        else => std.fmt.allocPrint(dvui.currentWindow().arena(), "无法启动游戏：{s}", .{@errorName(err)}) catch "无法启动游戏，请重试。",
+        error.InstanceNotSelected, error.InstanceNotConfigured => i18n.t().home.launch_err_no_instance,
+        error.NoAccountSelected => i18n.t().home.launch_err_no_account,
+        error.LoginRequired, error.AuthorizationExpired => i18n.t().home.launch_err_login_required,
+        error.JavaDeleteBusy => i18n.t().home.launch_err_java_delete_busy,
+        error.InstallInProgress => i18n.t().home.launch_err_install_in_progress,
+        error.InstanceRunning => i18n.t().home.launch_err_instance_running,
+        error.Busy => i18n.t().home.launch_err_busy,
+        error.ServerInstanceMismatch => i18n.t().home.launch_err_server_mismatch,
+        else => i18n.fmt(i18n.t().home.launch_err_fmt, .{ .err = @errorName(err) }),
     };
 }
 
@@ -671,7 +671,7 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
 fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, worlds: *worlds_manager.Manager, avatars: ?*avatar_manager.Manager) void {
     const account = selectedAccount(document);
     const name = if (account) |value| value.name else i18n.t().home.choose_player;
-    const kind: ?[]const u8 = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else "离线账户") else null;
+    const kind: ?[]const u8 = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else i18n.t().home.offline_account) else null;
     const side = components.sidebarPanel(@src());
     defer side.deinit();
     if (model.panel == .players or model.panel == .versions or model.panel == .world_picker) {
@@ -918,8 +918,8 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
             .theme => try appearance_view.draw(services.appearance, services.configuration),
         },
 
-        .java => if (!gates.java) java_view.drawPage(java_ui, manager, services.java_download_ui, services.java_download) else components.hint(@src(), "游戏或实例创建任务进行中，Java 配置暂不可更改"),
-        .servers => if (!gates.instances) servers_view.draw(services.servers_ui, services.configuration, services.servers) else components.hint(@src(), "实例任务进行中，服务器配置暂不可更改"),
+        .java => if (!gates.java) java_view.drawPage(java_ui, manager, services.java_download_ui, services.java_download) else components.hint(@src(), i18n.t().home.java_locked_hint),
+        .servers => if (!gates.instances) servers_view.draw(services.servers_ui, services.configuration, services.servers) else components.hint(@src(), i18n.t().home.servers_locked_hint),
         .mods => if (services.mods) |controller| {
             if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.drawWithServices(model, pending, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.favorites, services.content_updater);
         },
@@ -1015,7 +1015,7 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
                     .none => {},
                     .select => |folder| pending.* = .{ .select_world = folder },
                 }
-            } else components.emptyState(@src(), "当前实例不支持自动进入存档");
+            } else components.emptyState(@src(), i18n.t().home.world_autostart_unsupported);
         },
     }
 }
@@ -1024,8 +1024,8 @@ fn drawStartFooter(process: launch.Snapshot, pending: *?state.Msg, services: Ser
     const font = theme.bodyFont();
     const running = process.phase == .preparing or process.phase == .running;
     const start_label = switch (process.phase) {
-        .preparing => "正在启动…",
-        .running => "运行中",
+        .preparing => i18n.t().home.launching,
+        .running => i18n.t().home.running,
         else => i18n.t().home.start,
     };
     const gates = serviceGates(services);
@@ -1057,7 +1057,7 @@ fn configuredGameName(model: *const state.Model, document: *const config.Documen
     if (document.selected_instance) |id| {
         if (instances.findById(document, id)) |instance| return instance.name;
     }
-    return if (model.active_game.len != 0) model.active_game.get() else "选择游戏";
+    return if (model.active_game.len != 0) model.active_game.get() else i18n.t().home.choose_game;
 }
 
 fn syncSelectedGame(model: *state.Model, document: *const config.Document) void {

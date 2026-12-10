@@ -4,6 +4,7 @@ const config = @import("../core/config.zig");
 const instances = @import("../core/instances.zig");
 const state = @import("model.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const card_grid = @import("card_grid.zig");
 const theme = @import("theme.zig");
 const server_manager = @import("../application/server_manager.zig");
@@ -32,17 +33,18 @@ pub fn selectServer(store: *config.Store, manager: *server_manager.Manager, id: 
 }
 
 pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, enabled: bool, failure: ?anyerror) void {
-    components.title(@src(), "选择游戏");
-    if (failure) |err| components.hint(@src(), fmt("选择失败：{s}", .{@errorName(err)}));
+    const g = i18n.t().game_selection;
+    components.title(@src(), g.title);
+    if (failure) |err| components.hint(@src(), i18n.fmt(g.select_failed, .{ .err = @errorName(err) }));
     _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.page_title_gap } });
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
     const minimum_width = theme.style.layout.picker_min_width;
     {
-        const panel = components.disclosurePanel(@src(), "game-instances", "游戏实例", &model.game_instances_expanded, .{ .tag = "game-instances-panel" });
+        const panel = components.disclosurePanel(@src(), "game-instances", g.instances_section, &model.game_instances_expanded, .{ .tag = "game-instances-panel" });
         defer panel.deinit();
         if (model.game_instances_expanded) {
-            if (document.instances.len == 0) components.emptyState(@src(), "暂无游戏实例，可在实例管理中新建或导入。");
+            if (document.instances.len == 0) components.emptyState(@src(), g.no_instances);
             var cards = card_grid.init(@src(), document.instances.len, .{ .min_width = minimum_width, .max_columns = theme.style.layout.picker_columns, .gap = theme.style.cards.picker_gap, .row_height = theme.style.cards.game_height, .tag = "game-instance-cards" });
             for (document.instances, 0..) |instance, index| {
                 const cell = cards.cell(@src(), index, instance.id);
@@ -63,7 +65,7 @@ pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.D
         }
     }
     {
-        const panel = components.disclosurePanel(@src(), "game-servers", "服务器", &model.game_servers_expanded, .{ .tag = "game-servers-panel" });
+        const panel = components.disclosurePanel(@src(), "game-servers", g.servers_section, &model.game_servers_expanded, .{ .tag = "game-servers-panel" });
         defer panel.deinit();
         if (model.game_servers_expanded) {
             const count = document.servers.len;
@@ -74,10 +76,10 @@ pub fn draw(model: *state.Model, pending: *?state.Msg, document: *const config.D
                 if (serverCardInGrid(@src(), server, document, manager.pickerSnapshot(server.id), sameId(document.selected_server, server.id), enabled, cards.cardWidth(index), fmt("game-server-{s}", .{server.id}))) pending.* = .{ .select_server = server.id };
             }
             cards.deinit();
-            if (count == 0) components.emptyState(@src(), "暂无服务器");
+            if (count == 0) components.emptyState(@src(), g.no_servers);
         }
     }
-    if (!enabled) components.hint(@src(), "当前任务暂时锁定游戏选择，请稍后重试。");
+    if (!enabled) components.hint(@src(), g.locked_hint);
 }
 
 pub fn instanceDescription(instance: *const config.Instance) []const u8 {

@@ -6,6 +6,7 @@ const config = @import("../core/config.zig");
 const model = @import("model.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const file_picker = @import("file_picker.zig");
 const background = @import("background_image.zig");
 const dynamic_palette = @import("dynamic_palette.zig");
@@ -228,9 +229,10 @@ pub fn draw(ui: *Ui, store: *config.Store) !void {
     ui.drawn = true;
     const page = dvui.box(@src(), .{}, .{ .expand = .both, .padding = .all(0), .margin = .all(0) });
     defer page.deinit();
-    components.title(@src(), "主题");
-    components.hint(@src(), "修改实时显示，点击保存后保留设置。");
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "主题操作失败", failureMessage(err));
+    const ap = i18n.t().appearance;
+    components.title(@src(), ap.title);
+    components.hint(@src(), ap.live_preview_hint);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), ap.failed_title, failureMessage(err));
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(24) });
     drawFooter(ui, store);
     const scroll = components.scrollBody(@src());
@@ -260,22 +262,23 @@ fn drawFooter(ui: *Ui, store: *config.Store) void {
     const compact = width < 440;
     const footer = dvui.box(@src(), .{ .dir = if (compact) .vertical else .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .min_size_content = .height(if (compact) 108 else 48), .padding = .all(0), .margin = .{ .y = 16 } });
     defer footer.deinit();
-    if (components.button(@src(), "恢复默认", .{ .tag = "theme-defaults", .enabled = !settingsEqual(ui.draft, .{}), .placement = .footer, .standalone = true, .min_width = 0 })) ui.pending = .defaults;
+    if (components.button(@src(), i18n.t().appearance.restore_defaults, .{ .tag = "theme-defaults", .enabled = !settingsEqual(ui.draft, .{}), .placement = .footer, .standalone = true, .min_width = 0 })) ui.pending = .defaults;
     const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_x = 1, .padding = .all(0), .margin = .{ .y = if (compact) 12 else 0 } });
     defer actions.deinit();
     _ = dvui.spacer(@src(), .{ .expand = .horizontal });
     const button_width = @max(0, @min(144, (actions.data().contentRect().w - 12) / 2));
-    if (components.button(@src(), "取消", .{ .tag = "theme-cancel", .placement = .footer, .standalone = true, .min_width = button_width })) ui.pending = .cancel;
+    if (components.button(@src(), i18n.t().common.cancel, .{ .tag = "theme-cancel", .placement = .footer, .standalone = true, .min_width = button_width })) ui.pending = .cancel;
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(12) });
-    if (components.button(@src(), "保存主题", .{ .tag = "theme-apply", .primary = true, .enabled = ui.dirty() and ui.canApply(store), .placement = .footer, .standalone = true, .min_width = button_width })) ui.pending = .apply;
+    if (components.button(@src(), i18n.t().appearance.save_theme, .{ .tag = "theme-apply", .primary = true, .enabled = ui.dirty() and ui.canApply(store), .placement = .footer, .standalone = true, .min_width = button_width })) ui.pending = .apply;
 }
 
 fn drawColorScheme(ui: *Ui) void {
     const panel = components.formPanel(@src(), .{ .tag = "theme-presets" });
     defer panel.deinit();
-    panelTitle(@src(), "主题配色");
+    const ap = i18n.t().appearance;
+    panelTitle(@src(), ap.color_scheme);
     const source_index: usize = if (ui.draft.color_source == .preset) 0 else 1;
-    if (selectionRow(@src(), &.{ "预设配色", "跟随背景" }, source_index)) |next| {
+    if (selectionRow(@src(), &.{ ap.source_preset, ap.source_background }, source_index)) |next| {
         ui.draft.color_source = if (next == 0) .preset else .background;
         if (ui.draft.color_source == .background) ui.syncSeedFromPreview(false);
         ui.edited();
@@ -323,7 +326,7 @@ fn drawPaletteCard(
             swatch.deinit();
         }
         dvui.labelNoFmt(@src(), label, .{}, .{ .font = theme.bodyFont(), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
-        if (selected) dvui.icon(@src(), "已选中", dvui.entypo.check, .{}, .{ .min_size_content = .{ .w = 18, .h = 18 }, .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = theme.colors.accent }, .padding = .all(0), .margin = .all(0), .role = .none });
+        if (selected) dvui.icon(@src(), i18n.t().common.selected, dvui.entypo.check, .{}, .{ .min_size_content = .{ .w = 18, .h = 18 }, .gravity_x = 1, .gravity_y = 0.5, .color_text = .{ .color = theme.colors.accent }, .padding = .all(0), .margin = .all(0), .role = .none });
     }
     return control.clicked();
 }
@@ -339,7 +342,7 @@ fn drawPresetGrid(ui: *Ui, available: f32) void {
         for (row_index..row_end) |index| {
             const preset = appearance.presets[index];
             const palette = appearance.palette(preset);
-            if (drawPaletteCard(@src(), index, cell_width, index + 1 < row_end, appearance.presetName(preset), palette, ui.draft.preset == preset)) {
+            if (drawPaletteCard(@src(), index, cell_width, index + 1 < row_end, presetLabel(preset), palette, ui.draft.preset == preset)) {
                 ui.draft.preset = preset;
                 ui.draft.background_color = palette.background;
                 ui.syncHex();
@@ -351,7 +354,8 @@ fn drawPresetGrid(ui: *Ui, available: f32) void {
 
 fn drawDynamicControls(ui: *Ui, available: f32) void {
     if (ui.draft.background_mode == .image) {
-        components.fieldLabel(@src(), "从背景提取的主体色");
+        const ap = i18n.t().appearance;
+        components.fieldLabel(@src(), ap.extracted_seed);
         const candidates = if (ui.preview_image.image) |image| image.extracted_colors.slice() else &.{};
         if (candidates.len > 0) {
             const per_row: usize = if (available >= 320) 6 else if (available >= 180) 3 else 2;
@@ -363,7 +367,7 @@ fn drawDynamicControls(ui: *Ui, available: f32) void {
                     const color = candidates[index];
                     const selected = ui.draft.dynamic_seed_color == color;
                     var hex_buf: [7]u8 = undefined;
-                    const label = std.fmt.bufPrint(&hex_buf, "#{X:0>6}", .{color}) catch "主体色";
+                    const label = std.fmt.bufPrint(&hex_buf, "#{X:0>6}", .{color}) catch ap.seed_fallback;
                     var control: dvui.ButtonWidget = undefined;
                     control.init(@src(), .{}, .{
                         .id_extra = index,
@@ -384,7 +388,7 @@ fn drawDynamicControls(ui: *Ui, available: f32) void {
                     control.processEvents();
                     theme.surface.buttonBackground(&control);
                     if (selected) {
-                        dvui.icon(@src(), "已选中", dvui.entypo.check, .{}, .{
+                        dvui.icon(@src(), i18n.t().common.selected, dvui.entypo.check, .{}, .{
                             .min_size_content = .{ .w = 18, .h = 18 },
                             .gravity_x = 0.5,
                             .gravity_y = 0.5,
@@ -401,14 +405,14 @@ fn drawDynamicControls(ui: *Ui, available: f32) void {
                 }
             }
         } else if (ui.preview_image.job != null) {
-            components.hint(@src(), "正在从背景图片提取主体色…");
+            components.hint(@src(), ap.extracting_seed);
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
         } else {
-            components.hint(@src(), "请先在下方选择背景图片，或切换为纯色背景。");
+            components.hint(@src(), ap.choose_bg_first);
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
         }
     } else {
-        components.fieldLabel(@src(), "当前主体色");
+        components.fieldLabel(@src(), i18n.t().appearance.current_seed);
         const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .{ .h = 16 } });
         defer row.deinit();
         const swatch = dvui.box(@src(), .{}, .{
@@ -422,17 +426,18 @@ fn drawDynamicControls(ui: *Ui, available: f32) void {
             .color_border = .{ .color = theme.colors.control_outline },
         });
         swatch.deinit();
-        dvui.labelNoFmt(@src(), "正跟随下方纯色背景生成动态配色", .{}, .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted }, .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
+        dvui.labelNoFmt(@src(), i18n.t().appearance.following_solid_bg, .{}, .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted }, .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
     }
 
-    components.fieldLabel(@src(), "明暗模式");
+    const ap_dyn = i18n.t().appearance;
+    components.fieldLabel(@src(), ap_dyn.tone);
     const tone_index: usize = if (ui.draft.dynamic_tone == .dark) 0 else 1;
-    if (selectionRow(@src(), &.{ "深色", "浅色" }, tone_index)) |next| {
+    if (selectionRow(@src(), &.{ ap_dyn.tone_dark, ap_dyn.tone_light }, tone_index)) |next| {
         ui.draft.dynamic_tone = if (next == 0) .dark else .light;
         ui.edited();
     }
 
-    components.fieldLabel(@src(), "取色风格");
+    components.fieldLabel(@src(), ap_dyn.dynamic_style);
     const seed = ui.draft.effectiveSeedColor();
     const dark = ui.draft.dynamic_tone == .dark;
     const count: usize = if (available >= 440) 3 else if (available >= 260) 2 else 1;
@@ -445,12 +450,39 @@ fn drawDynamicControls(ui: *Ui, available: f32) void {
         for (row_index..row_end) |index| {
             const style = appearance.dynamic_styles[index];
             const palette = dynamic_palette.generate(seed, style, dark);
-            if (drawPaletteCard(@src(), index, cell_width, index + 1 < row_end, appearance.dynamicStyleName(style), palette, ui.draft.dynamic_style == style)) {
+            if (drawPaletteCard(@src(), index, cell_width, index + 1 < row_end, dynamicStyleLabel(style), palette, ui.draft.dynamic_style == style)) {
                 ui.draft.dynamic_style = style;
                 ui.edited();
             }
         }
     }
+}
+
+fn presetLabel(preset: appearance.Preset) []const u8 {
+    const ap = i18n.t().appearance;
+    return switch (preset) {
+        .moss => ap.preset_moss,
+        .mist => ap.preset_mist,
+        .graphite => ap.preset_graphite,
+        .sunset => ap.preset_sunset,
+        .violet => ap.preset_violet,
+        .frost => ap.preset_frost,
+    };
+}
+
+fn dynamicStyleLabel(style: appearance.DynamicStyle) []const u8 {
+    const ap = i18n.t().appearance;
+    return switch (style) {
+        .tonal_spot => ap.style_tonal_spot,
+        .vibrant => ap.style_vibrant,
+        .expressive => ap.style_expressive,
+        .fidelity => ap.style_fidelity,
+        .content => ap.style_content,
+        .neutral => ap.style_neutral,
+        .monochrome => ap.style_monochrome,
+        .rainbow => ap.style_rainbow,
+        .fruit_salad => ap.style_fruit_salad,
+    };
 }
 
 fn panelTitle(src: std.builtin.SourceLocation, title: []const u8) void {
@@ -479,16 +511,17 @@ fn selectionRow(src: std.builtin.SourceLocation, labels: []const []const u8, sel
 fn drawBackgroundControls(ui: *Ui) void {
     const panel = components.formPanel(@src(), .{ .tag = "theme-background" });
     defer panel.deinit();
-    panelTitle(@src(), "背景");
+    const ap = i18n.t().appearance;
+    panelTitle(@src(), ap.background);
     const mode: usize = if (ui.draft.background_mode == .solid) 0 else 1;
-    if (selectionRow(@src(), &.{ "纯色", "图片" }, mode)) |next| {
+    if (selectionRow(@src(), &.{ ap.bg_solid, ap.bg_image }, mode)) |next| {
         ui.draft.background_mode = if (next == 0) .solid else .image;
         if (ui.draft.background_mode == .image) ui.syncSeedFromPreview(false);
         ui.syncHex();
         ui.edited();
     }
     if (ui.draft.background_mode == .solid) {
-        if (components.field(@src(), "背景颜色（#RRGGBB）", &ui.hex, .{ .tag = "theme-background-hex" })) {
+        if (components.field(@src(), ap.bg_color_hex, &ui.hex, .{ .tag = "theme-background-hex" })) {
             if (appearance.parseHex(std.mem.sliceTo(&ui.hex, 0))) |color| {
                 ui.draft.background_color = color;
                 ui.hex_valid = true;
@@ -497,7 +530,7 @@ fn drawBackgroundControls(ui: *Ui) void {
             }
             ui.edited();
         }
-        if (!ui.hex_valid) components.text(@src(), "请输入 #RRGGBB 格式的六位十六进制颜色", theme.colors.danger);
+        if (!ui.hex_valid) components.text(@src(), ap.bg_color_invalid, theme.colors.danger);
         const per_row: usize = if (panel.data().contentRect().w >= 300) 6 else if (panel.data().contentRect().w >= 150) 3 else if (panel.data().contentRect().w >= 100) 2 else 1;
         var first: usize = 0;
         while (first < appearance.presets.len) : (first += per_row) {
@@ -520,40 +553,40 @@ fn drawBackgroundControls(ui: *Ui) void {
             }
         }
     } else {
-        components.fieldLabel(@src(), "背景图片");
+        components.fieldLabel(@src(), ap.bg_image_label);
         const available = dvui.parentGet().data().contentRect().w;
         const thumbnail_width = @min(160, @max(96, available * 0.28));
         const image_area = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "theme-image-status", .expand = .horizontal, .max_size_content = .width(0), .padding = .all(12), .margin = .{ .h = 12 }, .background = true, .color_fill = .{ .color = theme.colors.inset }, .corners = .all(theme.cardRadius()) });
         {
             defer image_area.deinit();
             if (ui.preview_image.image) |image| {
-                _ = @import("surface.zig").image(@src(), .{ .source = image.source(0) }, .{ .label = .{ .text = "背景图片缩略图" }, .min_size_content = .{ .w = thumbnail_width, .h = thumbnail_width * 9 / 16 }, .max_size_content = .{ .w = thumbnail_width, .h = thumbnail_width * 9 / 16 }, .corners = .all(theme.controlRadius()), .padding = .all(0), .margin = .{ .w = 16 }, .gravity_y = 0.5 });
+                _ = @import("surface.zig").image(@src(), .{ .source = image.source(0) }, .{ .label = .{ .text = ap.bg_image_thumb }, .min_size_content = .{ .w = thumbnail_width, .h = thumbnail_width * 9 / 16 }, .max_size_content = .{ .w = thumbnail_width, .h = thumbnail_width * 9 / 16 }, .corners = .all(theme.controlRadius()), .padding = .all(0), .margin = .{ .w = 16 }, .gravity_y = 0.5 });
             } else {
                 _ = dvui.spacer(@src(), .{ .min_size_content = .{ .w = thumbnail_width, .h = thumbnail_width * 9 / 16 }, .margin = .{ .w = 16 } });
             }
             const information = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .background = false });
             defer information.deinit();
-            if (components.shouldAlert(ui.preview_image.failure, &ui.alerted_preview_failure)) |err| components.alert(@src(), "背景图片错误", failureMessage(err));
+            if (components.shouldAlert(ui.preview_image.failure, &ui.alerted_preview_failure)) |err| components.alert(@src(), ap.bg_image_error_title, failureMessage(err));
             if (ui.preview_image.job != null) {
-                components.text(@src(), "正在处理图片…", theme.colors.muted);
+                components.text(@src(), ap.bg_image_processing, theme.colors.muted);
                 _ = dvui.spacer(@src(), .{ .min_size_content = .height(8) });
             }
             const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .all(0), .background = false });
             defer actions.deinit();
             _ = dvui.spacer(@src(), .{ .expand = .horizontal });
-            if (components.button(@src(), if (ui.draft.image_path == null) "选择图片" else "替换图片", .{ .enabled = ui.ticket == null and ui.picker != null, .tag = "theme-image-choose", .placement = .footer, .min_width = 0 })) ui.pending = .choose_image;
+            if (components.button(@src(), if (ui.draft.image_path == null) ap.choose_image else ap.replace_image, .{ .enabled = ui.ticket == null and ui.picker != null, .tag = "theme-image-choose", .placement = .footer, .min_width = 0 })) ui.pending = .choose_image;
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(12) });
-            if (components.button(@src(), "移除图片", .{ .enabled = ui.draft.image_path != null, .tag = "theme-image-remove", .placement = .footer, .min_width = 0 })) ui.pending = .remove_image;
+            if (components.button(@src(), ap.remove_image, .{ .enabled = ui.draft.image_path != null, .tag = "theme-image-remove", .placement = .footer, .min_width = 0 })) ui.pending = .remove_image;
         }
-        if (ui.preview_image.failure != null and components.button(@src(), "重新读取图片", .{ .min_width = 0 })) ui.pending = .retry_image;
-        components.hint(@src(), "PNG、JPEG、WebP · 最大 32 MiB、2400 万像素");
+        if (ui.preview_image.failure != null and components.button(@src(), ap.retry_image, .{ .min_width = 0 })) ui.pending = .retry_image;
+        components.hint(@src(), ap.bg_image_limits);
         var layout: usize = switch (ui.draft.image_layout) {
             .fill => 0,
             .fit => 1,
             .stretch => 2,
         };
-        components.fieldLabel(@src(), "图片布局");
-        if (components.dropdown(@src(), "图片布局", &.{ "填充", "适应", "拉伸" }, .{ .choice = &layout }, .{}, .{})) {
+        components.fieldLabel(@src(), ap.image_layout);
+        if (components.dropdown(@src(), ap.image_layout, &.{ ap.layout_fill, ap.layout_fit, ap.layout_stretch }, .{ .choice = &layout }, .{}, .{})) {
             ui.draft.image_layout = switch (layout) {
                 1 => .fit,
                 2 => .stretch,
@@ -567,12 +600,12 @@ fn drawBackgroundControls(ui: *Ui) void {
             16 => 3,
             else => 0,
         };
-        components.fieldLabel(@src(), "背景模糊");
-        if (components.dropdown(@src(), "背景模糊", &.{ "关闭", "轻微", "中等", "明显" }, .{ .choice = &blur }, .{}, .{})) {
+        components.fieldLabel(@src(), ap.bg_blur);
+        if (components.dropdown(@src(), ap.bg_blur, &.{ ap.blur_off, ap.blur_light, ap.blur_medium, ap.blur_strong }, .{ .choice = &blur }, .{}, .{})) {
             ui.draft.image_blur = ([_]u8{ 0, 4, 8, 16 })[blur];
             ui.edited();
         }
-        percentage(@src(), ui, "背景暗化", &ui.draft.image_dimming, 0);
+        percentage(@src(), ui, ap.bg_dimming, &ui.draft.image_dimming, 0);
     }
 }
 
@@ -589,42 +622,43 @@ fn percentage(src: std.builtin.SourceLocation, ui: *Ui, name: []const u8, value:
 fn drawDetails(ui: *Ui) void {
     const panel = components.formPanel(@src(), .{ .tag = "theme-details" });
     defer panel.deinit();
-    panelTitle(@src(), "界面细节");
+    const ap = i18n.t().appearance;
+    panelTitle(@src(), ap.ui_details);
     const radius: usize = switch (ui.draft.corner_radius) {
         0 => 0,
         8 => 1,
         20 => 3,
         else => 2,
     };
-    components.fieldLabel(@src(), "圆角大小");
-    if (selectionRow(@src(), &.{ "直角", "小", "默认", "大" }, radius)) |next| {
+    components.fieldLabel(@src(), ap.corner_radius);
+    if (selectionRow(@src(), &.{ ap.radius_square, ap.radius_small, ap.radius_default, ap.radius_large }, radius)) |next| {
         ui.draft.corner_radius = ([_]u8{ 0, 8, 12, 20 })[next];
         ui.edited();
     }
-    percentage(@src(), ui, "面板不透明度", &ui.draft.panel_opacity, 10);
-    components.fieldLabel(@src(), "面板模糊");
+    percentage(@src(), ui, ap.panel_opacity, &ui.draft.panel_opacity, 10);
+    components.fieldLabel(@src(), ap.panel_blur);
     const strength: usize = switch (ui.draft.panel_blur) {
         4 => 1,
         8 => 2,
         16 => 3,
         else => 0,
     };
-    if (selectionRow(@src(), &.{ "关闭", "轻微", "中等", "明显" }, strength)) |next| {
+    if (selectionRow(@src(), &.{ ap.blur_off, ap.blur_light, ap.blur_medium, ap.blur_strong }, strength)) |next| {
         ui.draft.panel_blur = ([_]u8{ 0, 4, 8, 16 })[next];
         ui.edited();
     }
-    if (ui.draft.panel_blur > 0 and ui.draft.panel_opacity == 100) components.hint(@src(), "降低面板不透明度可显示模糊效果。");
+    if (ui.draft.panel_blur > 0 and ui.draft.panel_opacity == 100) components.hint(@src(), ap.panel_blur_hint);
 }
 
 fn failureMessage(err: anyerror) []const u8 {
     return switch (err) {
-        error.BackgroundImageTooLarge, error.StreamTooLong => "图片过大：请使用不超过 32 MiB、2400 万像素、单边 8192 像素的图片",
-        error.InvalidBackgroundImage, error.UnsupportedBackgroundFormat => "无法读取图片，请选择有效的 PNG、JPEG 或 WebP 文件",
-        error.FileNotFound => "图片文件不存在，请重新选择",
-        error.AccessDenied => "无法保存，请检查启动器目录的写入权限",
-        error.NoSpaceLeft, error.DiskQuota => "磁盘空间不足，草稿已保留",
-        error.ShutdownInProgress => "正在关闭启动器，暂时不能保存主题",
-        else => "操作未完成，草稿已保留",
+        error.BackgroundImageTooLarge, error.StreamTooLong => i18n.t().appearance.err_too_large,
+        error.InvalidBackgroundImage, error.UnsupportedBackgroundFormat => i18n.t().appearance.err_invalid_image,
+        error.FileNotFound => i18n.t().appearance.err_not_found,
+        error.AccessDenied => i18n.t().appearance.err_access_denied,
+        error.NoSpaceLeft, error.DiskQuota => i18n.t().appearance.err_no_space,
+        error.ShutdownInProgress => i18n.t().appearance.err_shutdown,
+        else => i18n.t().appearance.err_generic,
     };
 }
 
@@ -654,7 +688,7 @@ fn execute(ui: *Ui, store: *config.Store, command: Command) !void {
         .choose_image => {
             const picker = ui.picker orelse return error.FilePickerUnavailable;
             if (ui.ticket != null) return;
-            ui.ticket = try picker.request(.{ .kind = .file, .title = "选择背景图片", .default_path = pickerDefaultDir(ui), .extensions = background.extensions });
+            ui.ticket = try picker.request(.{ .kind = .file, .title = i18n.t().appearance.picker_title, .default_path = pickerDefaultDir(ui), .extensions = background.extensions });
             ui.edited();
         },
         .remove_image => {
@@ -771,7 +805,8 @@ pub fn guardNavigation(ui: *Ui, pending: *?model.Msg, store: *config.Store) void
 
 pub fn dialogs(ui: *Ui, store: *config.Store) !void {
     if (ui.navigation == null and !ui.close_requested) return;
-    const dialog = components.modal(@src(), "保存主题更改？", 420);
+    const ap = i18n.t().appearance;
+    const dialog = components.modal(@src(), ap.unsaved_title, 420);
     defer dialog.deinit();
     for (dvui.events()) |*event| {
         if (!dvui.eventMatch(event, .{ .id = dialog.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = dialog.data().rectScale().r })) continue;
@@ -780,15 +815,15 @@ pub fn dialogs(ui: *Ui, store: *config.Store) !void {
             ui.pending = .cancel_navigation;
         }
     }
-    components.text(@src(), "主题草稿尚未保存。保存后离开，或放弃本次更改。", theme.colors.foreground);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "主题操作失败", failureMessage(err));
+    components.text(@src(), ap.unsaved_body, theme.colors.foreground);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), ap.failed_title, failureMessage(err));
     const actions = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .all(0), .margin = .{ .y = 16 }, .background = false });
     defer actions.deinit();
-    if (components.button(@src(), "保存并离开", .{ .enabled = ui.canApply(store), .primary = true, .expand = true, .placement = .footer, .tag = "theme-navigation-save" })) ui.pending = .save_navigation;
+    if (components.button(@src(), ap.save_and_leave, .{ .enabled = ui.canApply(store), .primary = true, .expand = true, .placement = .footer, .tag = "theme-navigation-save" })) ui.pending = .save_navigation;
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
-    if (components.button(@src(), "放弃更改", .{ .expand = true, .destructive = true, .placement = .footer, .tag = "theme-navigation-discard" })) ui.pending = .discard_navigation;
+    if (components.button(@src(), ap.discard_changes, .{ .expand = true, .destructive = true, .placement = .footer, .tag = "theme-navigation-discard" })) ui.pending = .discard_navigation;
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(12) });
-    if (components.button(@src(), "取消", .{ .expand = true, .placement = .footer, .tag = "theme-navigation-cancel" })) ui.pending = .cancel_navigation;
+    if (components.button(@src(), i18n.t().common.cancel, .{ .expand = true, .placement = .footer, .tag = "theme-navigation-cancel" })) ui.pending = .cancel_navigation;
 }
 
 test "dirty theme navigation preserves drafts and permits discard during shutdown" {

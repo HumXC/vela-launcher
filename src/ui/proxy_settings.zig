@@ -5,6 +5,7 @@ const config = @import("../core/config.zig");
 const proxy = @import("../core/proxy_config.zig");
 const controller = @import("../application/proxy_settings_controller.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const error_text = @import("error_text.zig");
 
@@ -230,12 +231,15 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
     }
     const panel = components.formPanel(@src(), .{ .tag = "settings-proxy" });
     defer panel.deinit();
-    components.fieldLabel(@src(), "启动器网络代理");
+    const p = i18n.t().proxy;
+    components.fieldLabel(@src(), p.title);
     const busy = if (active) |worker| worker.isBusy() else false;
     {
-        const modes = selectorRow(@src(), &.{ "直连", "跟随系统", "手动" });
+        const mode_labels = [_][]const u8{ p.mode_direct, p.mode_system, p.mode_manual };
+        const modes = selectorRow(@src(), &mode_labels);
         defer modes.deinit();
-        inline for (.{ proxy.Mode.direct, proxy.Mode.system, proxy.Mode.manual }, .{ "直连", "跟随系统", "手动" }) |mode, label| {
+        inline for (.{ proxy.Mode.direct, proxy.Mode.system, proxy.Mode.manual }, 0..) |mode, idx| {
+            const label = mode_labels[idx];
             const choice = dvui.box(@src(), .{}, .{ .id_extra = @backingInt(mode), .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
             defer choice.deinit();
             if (components.button(@src(), label, .{ .primary = draft.mode == mode, .min_width = 0 })) {
@@ -247,7 +251,7 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
     switch (draft.mode) {
         .direct, .system => {},
         .manual => {
-            components.fieldLabel(@src(), "代理协议");
+            components.fieldLabel(@src(), p.protocol);
             {
                 const protocols = selectorRow(@src(), &.{ "HTTP", "HTTPS", "SOCKS5" });
                 defer protocols.deinit();
@@ -260,10 +264,10 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
                     }
                 }
             }
-            if (components.field(@src(), "主机（不含协议或账号）", &draft.host, .{ .tag = "代理主机" })) draft.edited();
-            if (components.field(@src(), "端口", &draft.port, .{ .digits_only = true, .tag = "代理端口" })) draft.edited();
-            if (components.field(@src(), "用户名（可选）", &draft.username, .{ .tag = "代理用户名" })) draft.edited();
-            components.fieldLabel(@src(), "代理密码（可选）");
+            if (components.field(@src(), p.host, &draft.host, .{ .tag = "代理主机" })) draft.edited();
+            if (components.field(@src(), p.port, &draft.port, .{ .digits_only = true, .tag = "代理端口" })) draft.edited();
+            if (components.field(@src(), p.username, &draft.username, .{ .tag = "代理用户名" })) draft.edited();
+            components.fieldLabel(@src(), p.password);
             const has_saved_password = settings.proxy.credential_ref != null;
             if (has_saved_password and !draft.remove_password and !draft.password_pending and draft.password.len == 0 and !draft.password.placeholder_saved) {
                 draft.password.showSavedMask();
@@ -288,8 +292,8 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
                     }
                 },
             }
-            if (draft.password.invalid) components.text(@src(), "密码须为有效文本，最多 512 字节，不含控制字符。", theme.colors.danger);
-            if (components.field(@src(), "绕过代理（逗号分隔，支持域名与 IP）", &draft.bypass, .{ .tag = "代理绕过列表" })) draft.edited();
+            if (draft.password.invalid) components.text(@src(), p.password_invalid, theme.colors.danger);
+            if (components.field(@src(), p.bypass, &draft.bypass, .{ .tag = "代理绕过列表" })) draft.edited();
         },
     }
     const secret_pending = draft.mode == .manual and draft.secretPending();
@@ -298,28 +302,28 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
         const feedback = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = dvui.Rect.all(0), .margin = .{ .h = theme.spacing.row_gap } });
         defer feedback.deinit();
         if (secret_pending) {
-            if (components.button(@src(), if (draft.remove_password) "移除密码" else "更新密码", .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .save;
+            if (components.button(@src(), if (draft.remove_password) p.remove_password else p.update_password, .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .save;
         } else if (retry_needed) {
-            if (components.button(@src(), "重试保存代理设置", .{ .enabled = !busy, .expand = true })) draft.command = .retry;
+            if (components.button(@src(), p.retry_save, .{ .enabled = !busy, .expand = true })) draft.command = .retry;
         }
         if (draft.failure) |failure| components.text(@src(), failureText(failure), theme.colors.danger);
     }
     {
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
         defer actions.deinit();
-        if (components.button(@src(), "测试连接", .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .test_connection;
+        if (components.button(@src(), p.test_connection, .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .test_connection;
         if (draft.mode == .system) {
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-            if (components.button(@src(), "重新检测", .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .detect;
+            if (components.button(@src(), p.redetect, .{ .enabled = !busy and active != null, .expand = true, .placement = .footer })) draft.command = .detect;
         }
         if (busy) {
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-            if (components.button(@src(), "取消代理操作", .{ .expand = true, .placement = .footer })) draft.command = .cancel;
+            if (components.button(@src(), p.cancel_op, .{ .expand = true, .placement = .footer })) draft.command = .cancel;
         }
     }
     if (settings.proxy_pending_credential_ref != null) {
-        components.text(@src(), "凭据更新尚待确认；恢复会保留当前密码并清理未使用的凭据。", theme.colors.danger);
-        if (components.button(@src(), "恢复代理凭据状态", .{ .enabled = !busy and active != null, .expand = true })) draft.command = .recover;
+        components.text(@src(), p.recovery_hint, theme.colors.danger);
+        if (components.button(@src(), p.recover_btn, .{ .enabled = !busy and active != null, .expand = true })) draft.command = .recover;
     }
     if (active) |worker| {
         const snapshot = worker.snapshot();
@@ -330,9 +334,9 @@ pub fn draw(draft: *Draft, active: ?*controller.Controller, settings: config.Set
         }
         if (snapshot.phase == .connected or snapshot.phase == .detected) {
             components.text(@src(), sourceText(snapshot.result.source), theme.colors.muted);
-            components.text(@src(), if (snapshot.result.proxied) "测试目标使用代理" else "测试目标使用直连（可能命中绕过规则）", theme.colors.muted);
+            components.text(@src(), if (snapshot.result.proxied) p.test_proxied else p.test_direct, theme.colors.muted);
         }
-        if (draft.result_stale and (snapshot.phase == .connected or snapshot.phase == .detected or snapshot.phase == .no_system_proxy)) components.text(@src(), "草稿已更改，请重新测试。", theme.colors.muted);
+        if (draft.result_stale and (snapshot.phase == .connected or snapshot.phase == .detected or snapshot.phase == .no_system_proxy)) components.text(@src(), p.draft_stale, theme.colors.muted);
     }
 }
 
@@ -344,49 +348,49 @@ fn selectorRow(src: std.builtin.SourceLocation, labels: []const []const u8) *dvu
 }
 pub fn failureText(failure: anyerror) []const u8 {
     return switch (failure) {
-        error.InvalidProxyPort => "端口必须为 1 至 65535 的整数。",
-        error.InvalidProxyAddress => "请检查代理主机、端口和绕过列表。",
-        error.InvalidProxyUsername => "使用代理密码时必须填写用户名。",
-        error.ProxyAuthenticationIncomplete => "认证信息尚未完整；请输入密码并点击更新密码，或清空用户名。",
-        error.ProxyCredentialsNeedUpdate => "代理端点或用户名已更改；请重新输入并更新密码，或清空密码框后点击移除密码。",
-        error.InvalidProxyPassword => "密码无效或超过 512 字节，请重新输入。",
-        error.Busy => "代理操作进行中，请稍候或取消。",
-        error.RecoveryRequired => "请先恢复代理凭据状态，再保存设置。",
-        error.Unavailable, error.ProxyControllerUnavailable => "系统凭据库或代理服务不可用，密码未保存。",
-        error.Denied => "系统凭据库拒绝访问，密码未保存。",
-        error.NotFound => "已保存的代理密码不存在，请重新输入。",
-        else => "代理操作失败；设置或密码可能尚未保存，请检查后重试。",
+        error.InvalidProxyPort => i18n.t().proxy.err_port,
+        error.InvalidProxyAddress => i18n.t().proxy.err_address,
+        error.InvalidProxyUsername => i18n.t().proxy.err_username,
+        error.ProxyAuthenticationIncomplete => i18n.t().proxy.err_auth_incomplete,
+        error.ProxyCredentialsNeedUpdate => i18n.t().proxy.err_creds_need_update,
+        error.InvalidProxyPassword => i18n.t().proxy.err_password,
+        error.Busy => i18n.t().proxy.err_busy,
+        error.RecoveryRequired => i18n.t().proxy.err_recovery_required,
+        error.Unavailable, error.ProxyControllerUnavailable => i18n.t().proxy.err_unavailable,
+        error.Denied => i18n.t().proxy.err_denied,
+        error.NotFound => i18n.t().proxy.err_not_found,
+        else => i18n.t().proxy.err_generic,
     };
 }
 fn statusText(snapshot: controller.Snapshot) []const u8 {
     return switch (snapshot.phase) {
         .idle, .saving, .saved => "",
-        .testing => "正在测试 HTTPS 连接（网络超时 30 秒）…",
-        .detecting => "正在检测系统代理…",
-        .cleaning => "正在等待旧任务结束并清理旧凭据…",
-        .connected => "HTTPS 连接测试成功（使用当前草稿）。",
-        .detected => "代理检测完成（尚未测试网络连接）。",
-        .no_system_proxy => "未检测到系统代理，测试目标将直连。",
-        .cancelled => "代理操作已取消。",
-        .recovery_required => if (snapshot.committed) "代理设置已保存，旧凭据清理失败；请恢复。" else "代理保存未确认，请恢复凭据状态。",
+        .testing => i18n.t().proxy.phase_testing,
+        .detecting => i18n.t().proxy.phase_detecting,
+        .cleaning => i18n.t().proxy.phase_cleaning,
+        .connected => i18n.t().proxy.phase_connected,
+        .detected => i18n.t().proxy.phase_detected,
+        .no_system_proxy => i18n.t().proxy.phase_no_system_proxy,
+        .cancelled => i18n.t().proxy.phase_cancelled,
+        .recovery_required => if (snapshot.committed) i18n.t().proxy.phase_recovery_committed else i18n.t().proxy.phase_recovery_unconfirmed,
         .failed => switch (snapshot.stage) {
-            .detection => "代理检测失败，不能判定为未配置。",
-            .connection => "HTTPS 连接测试失败，请检查代理、认证和网络。",
-            .credentials => "系统凭据操作失败，密码未确认保存。",
-            .settings => "代理设置保存失败。",
+            .detection => i18n.t().proxy.phase_failed_detection,
+            .connection => i18n.t().proxy.phase_failed_connection,
+            .credentials => i18n.t().proxy.phase_failed_credentials,
+            .settings => i18n.t().proxy.phase_failed_settings,
         },
     };
 }
 fn sourceText(source: controller.Source) []const u8 {
     return switch (source) {
-        .none => "来源：无代理配置",
-        .environment => "来源：环境变量",
-        .windows => "来源：Windows 系统设置",
-        .macos => "来源：macOS 系统设置",
-        .gnome => "来源：GNOME 系统设置",
-        .kde => "来源：KDE 系统设置",
-        .manual => "来源：手动设置",
-        .explicit => "来源：显式代理",
+        .none => i18n.t().proxy.source_none,
+        .environment => i18n.t().proxy.source_env,
+        .windows => i18n.t().proxy.source_windows,
+        .macos => i18n.t().proxy.source_macos,
+        .gnome => i18n.t().proxy.source_gnome,
+        .kde => i18n.t().proxy.source_kde,
+        .manual => i18n.t().proxy.source_manual,
+        .explicit => i18n.t().proxy.source_explicit,
     };
 }
 fn copyText(buffer: []u8, text: []const u8) !void {
@@ -448,7 +452,7 @@ pub const PasswordEditor = struct {
     pub fn draw(self: *PasswordEditor, enabled: bool) DrawAction {
         const was_saved_mask = self.placeholder_saved;
         var entry: dvui.TextEntryWidget = undefined;
-        var opts = components.entryOptions("代理密码", .{});
+        var opts = components.entryOptions(i18n.t().proxy.password_entry, .{});
         opts.role = .password_input;
         opts.id_extra = @intFromPtr(self);
         opts.name = "ProxyPasswordEditor";
