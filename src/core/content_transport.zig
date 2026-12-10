@@ -6,6 +6,8 @@ const http = @import("http_transport.zig");
 const providers = @import("content_providers.zig");
 const install = @import("content_install.zig");
 const downloader = @import("downloader.zig");
+const download_mirror = @import("download_mirror.zig");
+const diagnostic_log = @import("diagnostic_log.zig");
 const fs = @import("content_fs.zig");
 const task_metrics = @import("tasks.zig");
 const Allocator = std.mem.Allocator;
@@ -154,8 +156,46 @@ pub const Adapter = struct {
         return .{ .status = response.status, .body = try a.dupe(u8, response.body) };
     }
 
+    fn safeMirrorHeaders(headers: []const http.Header, out: *[8]http.Header) []const http.Header {
+        var count: usize = 0;
+        for (headers) |header| {
+            if (count >= out.len) break;
+            if (std.ascii.eqlIgnoreCase(header.name, "user-agent") or
+                std.ascii.eqlIgnoreCase(header.name, "accept") or
+                std.ascii.eqlIgnoreCase(header.name, "if-none-match") or
+                std.ascii.eqlIgnoreCase(header.name, "if-modified-since"))
+            {
+                out[count] = header;
+                count += 1;
+            }
+        }
+        return out[0..count];
+    }
+
     fn executeNetwork(context: ?*anyopaque, request: http.Request) !http.Response {
         const self: *Adapter = @ptrCast(@alignCast(context.?));
+        if (request.method == .get) {
+            if (try download_mirror.rewriteContentSentinel(self.allocator, download_mirror.getDefaultContent(), request.url)) |mirror_url| {
+                defer self.allocator.free(mirror_url);
+                var safe_buf: [8]http.Header = undefined;
+                var mirror_request = request;
+                mirror_request.url = mirror_url;
+                mirror_request.headers = safeMirrorHeaders(request.headers, &safe_buf);
+                mirror_request.follow_redirects = true;
+                mirror_request.sensitive = false;
+                mirror_request.mirror = .official;
+                mirror_request.content_mirror = .official;
+                if (self.client.execute(mirror_request)) |response| {
+                    if (response.status == 200 or response.status == 304) return response;
+                    var discarded = response;
+                    discarded.deinit();
+                    diagnostic_log.write(.warn, .download, "content_mirror_fallback status={d} url={s}", .{ response.status, mirror_url });
+                } else |err| {
+                    if (err == error.Canceled) return err;
+                    diagnostic_log.write(.warn, .download, "content_mirror_fallback error={s} url={s}", .{ @errorName(err), mirror_url });
+                }
+            }
+        }
         return self.client.execute(request);
     }
     fn executeMetadata(self: *Adapter, request: http.Request) !http.Response {
@@ -550,3 +590,18 @@ test "CF transport rejects missing malformed and oversized credentials before HT
     try std.testing.expectEqual(@as(usize, 0), fixture.calls);
 }
 
+test "content mirror strips credential headers while preserving safe metadata headers" {
+    var out: [8]http.Header = undefined;
+    const headers = [_]http.Header{
+        .{ .name = "User-Agent", .value = user_agent },
+        .{ .name = "Accept", .value = "application/json" },
+        .{ .name = "x-api-key", .value = "secret-cf-key" },
+        .{ .name = "Authorization", .value = "Bearer secret" },
+        .{ .name = "If-None-Match", .value = "\"etag-1\"" },
+    };
+    const filtered = Adapter.safeMirrorHeaders(&headers, &out);
+    try std.testing.expectEqual(@as(usize, 3), filtered.len);
+    try std.testing.expectEqualStrings("User-Agent", filtered[0].name);
+    try std.testing.expectEqualStrings("Accept", filtered[1].name);
+    try std.testing.expectEqualStrings("If-None-Match", filtered[2].name);
+}

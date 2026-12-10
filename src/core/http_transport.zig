@@ -43,6 +43,8 @@ pub const Request = struct {
     require_public_address: bool = false,
     /// Null captures launcher defaults; explicit overrides the global mirror mode.
     mirror: ?download_mirror.Mode = null,
+    /// Null captures launcher defaults; explicit overrides the global content mirror mode.
+    content_mirror: ?download_mirror.ContentMode = null,
 };
 pub const Options = struct {
     /// Null captures launcher defaults; empty forces direct; explicit ignores bypass.
@@ -158,8 +160,11 @@ pub const Client = struct {
     fn executeBounded(self: *const Client, request: Request, response_limit: usize) anyerror!Response {
         try validateRequestBounded(request, response_limit);
         const mirror_mode = download_mirror.resolveMode(request.mirror);
+        const content_mirror_mode = download_mirror.resolveContentMode(request.content_mirror);
         if (request.method == .get and !request.sensitive and request.headers.len == 0) {
-            if (try download_mirror.rewriteSentinel(self.allocator, mirror_mode, request.url)) |mirror_url| {
+            const rewritten = (try download_mirror.rewriteSentinel(self.allocator, mirror_mode, request.url)) orelse
+                try download_mirror.rewriteContentSentinel(self.allocator, content_mirror_mode, request.url);
+            if (rewritten) |mirror_url| {
                 defer self.allocator.free(mirror_url);
                 var mirror_request = request;
                 mirror_request.url = mirror_url;

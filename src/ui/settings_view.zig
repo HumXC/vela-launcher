@@ -16,7 +16,7 @@ const R = dvui.Rect;
 const max_auto_retries: u8 = 3;
 const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
-const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language, download_mirror };
+const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language, download_mirror, content_mirror };
 const field_count = @typeInfo(Field).@"enum".field_names.len;
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
 fn now() i128 {
@@ -46,6 +46,7 @@ pub const Ui = struct {
     curseforge_terms_approved: bool,
     language: config.Language,
     download_mirror: config.DownloadMirror,
+    content_mirror: config.ContentMirror,
     edits: [field_count]EditState = @splat(.{}),
     last_focus: ?dvui.Id = null,
     restore_field: ?Field = null,
@@ -65,7 +66,7 @@ pub const Ui = struct {
     proxy_controller: ?*proxy_controller.Controller = null,
 
     pub fn init(a: std.mem.Allocator, initial_settings: config.Settings) !Ui {
-        var self: Ui = .{ .a = a, .game_launch_behavior = initial_settings.game_launch_behavior, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .language = initial_settings.language, .download_mirror = initial_settings.download_mirror, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
+        var self: Ui = .{ .a = a, .game_launch_behavior = initial_settings.game_launch_behavior, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .language = initial_settings.language, .download_mirror = initial_settings.download_mirror, .content_mirror = initial_settings.content_mirror, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
         errdefer self.client_id.deinit(a);
         try self.client_id.appendSlice(a, initial_settings.microsoft_client_id);
         _ = try std.fmt.bufPrint(&self.memory_buffer, "{d}", .{initial_settings.default_memory_mb});
@@ -155,7 +156,7 @@ pub const Ui = struct {
         if (client_id.len > 4096 or !std.unicode.utf8ValidateSlice(client_id)) return error.InvalidClientId;
         var it = std.unicode.Utf8View.initUnchecked(client_id).iterator();
         while (it.nextCodepoint()) |cp| if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) return error.InvalidClientId;
-        return .{ .default_memory_mb = memory, .download_connections = connections, .download_mirror = self.download_mirror, .microsoft_client_id = client_id, .game_launch_behavior = self.game_launch_behavior, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved, .language = self.language };
+        return .{ .default_memory_mb = memory, .download_connections = connections, .download_mirror = self.download_mirror, .content_mirror = self.content_mirror, .microsoft_client_id = client_id, .game_launch_behavior = self.game_launch_behavior, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved, .language = self.language };
     }
 };
 
@@ -373,6 +374,28 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             }
         }
         {
+            const panel = components.formPanel(@src(), .{ .tag = "settings-content-mirror" });
+            defer panel.deinit();
+            components.fieldLabel(@src(), s.content_mirror);
+            {
+                const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
+                defer modes.deinit();
+                if (components.button(@src(), s.content_mirror_official, .{ .primary = ui.content_mirror == .official, .placement = .footer })) {
+                    ui.content_mirror = .official;
+                    ui.edited(.content_mirror, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.content_mirror_mcim, .{ .primary = ui.content_mirror == .mcim, .placement = .footer })) {
+                    ui.content_mirror = .mcim;
+                    ui.edited(.content_mirror, false);
+                }
+            }
+            if (ui.content_mirror == .mcim) {
+                _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+                components.text(@src(), s.content_mirror_mcim_hint, theme.colors.muted);
+            }
+        }
+        {
             const panel = components.formPanel(@src(), .{ .tag = "settings-game-launch" });
             defer panel.deinit();
             components.fieldLabel(@src(), s.after_launch);
@@ -551,6 +574,10 @@ fn mergeField(ui: *const Ui, field: Field, value: *config.Settings) !bool {
             if (value.download_mirror == ui.download_mirror) return false;
             value.download_mirror = ui.download_mirror;
         },
+        .content_mirror => {
+            if (value.content_mirror == ui.content_mirror) return false;
+            value.content_mirror = ui.content_mirror;
+        },
     }
     return true;
 }
@@ -577,6 +604,7 @@ fn restoreField(ui: *Ui, field: Field, value: config.Settings) !void {
         .cf_terms => ui.curseforge_terms_approved = value.curseforge_terms_approved,
         .language => ui.language = value.language,
         .download_mirror => ui.download_mirror = value.download_mirror,
+        .content_mirror => ui.content_mirror = value.content_mirror,
     }
     ui.edits[@backingInt(field)] = .{};
 }

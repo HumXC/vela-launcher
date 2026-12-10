@@ -134,6 +134,8 @@ pub const Request = struct {
     require_public_address: bool = false,
     /// Null captures launcher defaults; explicit overrides the global mirror mode.
     mirror: ?download_mirror.Mode = null,
+    /// Null captures launcher defaults; explicit overrides the global content mirror mode.
+    content_mirror: ?download_mirror.ContentMode = null,
 };
 pub const Result = union(enum) { file: []const u8, bytes: []const u8, json: std.json.Value };
 pub const Snapshot = struct { progress: Progress, result: ?Result, failure: ?anyerror, source: Source, http_status: u16, cache_policy: CachePolicy = .{} };
@@ -358,10 +360,11 @@ pub const Service = struct {
         const t = try a.create(Task);
         errdefer a.destroy(t);
         const mirror_mode = download_mirror.resolveMode(request.mirror);
-        const mirrored_url: ?[:0]u8 = if (request.curseforge_download_key == null)
+        const content_mirror_mode = download_mirror.resolveContentMode(request.content_mirror);
+        const mirrored_url: ?[:0]u8 = (if (request.curseforge_download_key == null)
             try download_mirror.rewriteSentinel(a, mirror_mode, request.url)
         else
-            null;
+            null) orelse try download_mirror.rewriteContentSentinel(a, content_mirror_mode, request.url);
         const active_url = mirrored_url orelse try a.dupeSentinel(u8, request.url, 0);
         t.* = .{ .service = self, .request = request, .url = active_url, .using_mirror = mirrored_url != null, .temp = undefined, .diagnostic_id = diagnostic_sequence.fetchAdd(1, .monotonic), .diagnostic_started = std.Io.Clock.awake.now(self.io).nanoseconds };
         errdefer a.free(t.url);
@@ -800,7 +803,7 @@ pub const Service = struct {
                 try set(e, c.CURLOPT_HTTPHEADER, t.headers);
             }
         };
-        if (t.curseforge_download_key) |key| {
+        if (!t.using_mirror) if (t.curseforge_download_key) |key| {
             var scoped = t.request;
             scoped.url = t.url;
             scoped.curseforge_download_key = key;
@@ -812,7 +815,7 @@ pub const Service = struct {
             }
             t.headers = c.curl_slist_append(null, header.ptr) orelse return error.OutOfMemory;
             try set(e, c.CURLOPT_HTTPHEADER, t.headers);
-        }
+        };
         if (c.curl_multi_add_handle(self.multi, e) != c.CURLM_OK) return error.CurlMulti;
         self.mutex.lockUncancelable(self.io);
         t.progress = .{ .phase = .downloading };
@@ -1219,4 +1222,34 @@ test "downloader rewrites official url under bmclapi mirror and falls back to ca
     try std.testing.expect(!task.using_mirror);
     try std.testing.expectEqualStrings(official, task.url);
     try std.testing.expect(!service.fallbackToOfficial(task, "second_fallback_disallowed"));
+}
+
+test "downloader strips curseforge key on mcim mirror and restores it on official fallback" {
+    try curl.globalInit();
+    defer curl.globalDeinit();
+    const multi = c.curl_multi_init() orelse return error.CurlInit;
+    defer _ = c.curl_multi_cleanup(multi);
+    var budget = try Budget.init(std.testing.io, 1);
+    defer budget.deinit();
+    var service: Service = .{ .allocator = std.testing.allocator, .io = std.testing.io, .multi = multi, .max_active = 1, .budget = &budget };
+    var request = credentialFixtureRequest();
+    request.ca_bundle = "fixture-ca-never-opened";
+    request.proxy = "";
+    request.content_mirror = .mcim;
+    const task = try service.submit(request);
+    defer service.destroyTask(task);
+    try std.testing.expect(task.using_mirror);
+    try std.testing.expectEqualStrings("https://mod.mcimirror.top/files/1234/56/Example%20Mod.jar", task.url);
+    try service.prepare(task);
+    try service.start(task);
+    // CurseForge API key must never be sent to third-party mirrors.
+    try std.testing.expect(task.headers == null);
+    // Falling back to official restores the canonical URL and attaches the scoped key.
+    try std.testing.expect(service.fallbackToOfficial(task, "mirror_unavailable"));
+    try std.testing.expect(!task.using_mirror);
+    try std.testing.expectEqualStrings(request.url, task.url);
+    try service.prepare(task);
+    try service.start(task);
+    try std.testing.expectEqualStrings("x-api-key: fixture-only-key", std.mem.span(task.headers.?.data));
+    try std.testing.expect(task.headers.?.next == null);
 }

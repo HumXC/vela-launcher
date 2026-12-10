@@ -405,6 +405,8 @@ const AppState = struct {
         errdefer @import("core/proxy_policy.zig").clearDefault(main_init.io);
         @import("core/download_mirror.zig").setDefault(self.configuration.snapshot().settings.download_mirror);
         errdefer @import("core/download_mirror.zig").setDefault(.official);
+        @import("core/download_mirror.zig").setDefaultContent(self.configuration.snapshot().settings.content_mirror);
+        errdefer @import("core/download_mirror.zig").setDefaultContent(.official);
         self.download_budget = try @import("core/downloader.zig").Budget.init(main_init.io, self.configuration.snapshot().settings.download_connections);
         errdefer self.download_budget.deinit();
         if (@import("builtin").os.tag == .windows) try self.configuration.prepareStorage();
@@ -576,6 +578,7 @@ const AppState = struct {
         self.task_store.deinit();
         self.tasks.deinit();
         @import("core/download_mirror.zig").setDefault(.official);
+        @import("core/download_mirror.zig").setDefaultContent(.official);
         @import("core/proxy_policy.zig").clearDefault((dvui.App.main_init orelse unreachable).io);
         diagnostic_log.write(.info, .launcher, "shutdown workers_joined=true", .{});
         diagnostic_log.stop();
@@ -657,6 +660,7 @@ const AppState = struct {
             if (instance_paths.findById(self.configuration.snapshot(), id)) |instance| _ = self.model.active_game.set(instance.name);
         }
         @import("core/download_mirror.zig").setDefault(self.configuration.snapshot().settings.download_mirror);
+        @import("core/download_mirror.zig").setDefaultContent(self.configuration.snapshot().settings.content_mirror);
         try self.download_budget.setLimit(self.configuration.snapshot().settings.download_connections);
         try self.library.setDownloadConnections(self.configuration.snapshot().settings.download_connections);
         if (!self.ordinary_creation.ownership().pinned) {

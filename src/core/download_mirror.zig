@@ -1,10 +1,10 @@
-//! Download mirror policy and URL rewriting for Minecraft and mod loaders.
+//! Download mirror policy and URL rewriting for Minecraft, mod loaders, and content platforms.
 //!
 //! Callers always validate, persist, and key caches by canonical official URLs.
 //! Transports rewrite only the wire URL when a mirror is enabled and fall back
 //! to the canonical official URL on transport, HTTP, redirect, or integrity errors.
-//! Authentication, Xbox/Minecraft services, textures, and credentialed requests
-//! are never rewritten.
+//! Authentication, Xbox/Minecraft services, textures, and credential headers
+//! are never sent to third-party mirrors.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -13,7 +13,13 @@ pub const Mode = enum {
     bmclapi,
 };
 
+pub const ContentMode = enum {
+    official,
+    mcim,
+};
+
 pub const bmclapi_origin = "https://bmclapi2.bangbang93.com";
+pub const mcim_origin = "https://mod.mcimirror.top";
 
 const Rule = struct {
     from: []const u8,
@@ -41,7 +47,18 @@ const bmclapi_rules = [_]Rule{
     .{ .from = "https://maven.neoforged.net/releases/", .to = bmclapi_origin ++ "/maven/" },
 };
 
+const mcim_rules = [_]Rule{
+    // Modrinth API & CDN
+    .{ .from = "https://api.modrinth.com/", .to = mcim_origin ++ "/modrinth/" },
+    .{ .from = "https://cdn.modrinth.com/", .to = mcim_origin ++ "/" },
+    // CurseForge API & CDN
+    .{ .from = "https://api.curseforge.com/", .to = mcim_origin ++ "/curseforge/" },
+    .{ .from = "https://edge.forgecdn.net/", .to = mcim_origin ++ "/" },
+    .{ .from = "https://mediafilez.forgecdn.net/", .to = mcim_origin ++ "/" },
+};
+
 var default_mode: std.atomic.Value(u8) = .init(@intFromEnum(Mode.official));
+var default_content_mode: std.atomic.Value(u8) = .init(@intFromEnum(ContentMode.official));
 
 pub fn setDefault(mode: Mode) void {
     default_mode.store(@intFromEnum(mode), .release);
@@ -55,24 +72,48 @@ pub fn resolveMode(override: ?Mode) Mode {
     return override orelse getDefault();
 }
 
+pub fn setDefaultContent(mode: ContentMode) void {
+    default_content_mode.store(@intFromEnum(mode), .release);
+}
+
+pub fn getDefaultContent() ContentMode {
+    return @enumFromInt(default_content_mode.load(.acquire));
+}
+
+pub fn resolveContentMode(override: ?ContentMode) ContentMode {
+    return override orelse getDefaultContent();
+}
+
+fn applyRules(a: Allocator, rules: []const Rule, url: []const u8) Allocator.Error!?[:0]u8 {
+    for (rules) |rule| {
+        if (!std.mem.startsWith(u8, url, rule.from)) continue;
+        const suffix = url[rule.from.len..];
+        if (suffix.len == 0) return null;
+        for (suffix) |byte| {
+            if (byte < 32 or byte == 127 or byte == '\\') return null;
+        }
+        return try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ rule.to, suffix }, 0);
+    }
+    return null;
+}
+
 /// Returns a null-terminated mirrored URL when `mode` has a mapping for `url`,
 /// or `null` when the request should go directly to the canonical URL.
 pub fn rewriteSentinel(a: Allocator, mode: Mode, url: []const u8) Allocator.Error!?[:0]u8 {
-    switch (mode) {
-        .official => return null,
-        .bmclapi => {
-            for (bmclapi_rules) |rule| {
-                if (!std.mem.startsWith(u8, url, rule.from)) continue;
-                const suffix = url[rule.from.len..];
-                if (suffix.len == 0) return null;
-                for (suffix) |byte| {
-                    if (byte < 32 or byte == 127 or byte == '\\') return null;
-                }
-                return try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ rule.to, suffix }, 0);
-            }
-            return null;
-        },
-    }
+    return switch (mode) {
+        .official => null,
+        .bmclapi => applyRules(a, &bmclapi_rules, url),
+    };
+}
+
+/// Returns a null-terminated mirrored URL for Modrinth/CurseForge when `mode` is enabled,
+/// or `null` when the request should go directly to the canonical URL.
+/// Callers must strip credential headers (such as x-api-key) before sending to mirrors.
+pub fn rewriteContentSentinel(a: Allocator, mode: ContentMode, url: []const u8) Allocator.Error!?[:0]u8 {
+    return switch (mode) {
+        .official => null,
+        .mcim => applyRules(a, &mcim_rules, url),
+    };
 }
 
 test "bmclapi rewrites official minecraft and loader urls" {
@@ -163,13 +204,70 @@ test "bmclapi never rewrites auth textures mods or incompatible index urls" {
     }
 }
 
+test "mcim rewrites modrinth and curseforge api and cdn urls" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { input: []const u8, expected: []const u8 }{
+        .{
+            .input = "https://api.modrinth.com/v2/search?query=sodium",
+            .expected = "https://mod.mcimirror.top/modrinth/v2/search?query=sodium",
+        },
+        .{
+            .input = "https://cdn.modrinth.com/data/AANobbMI/versions/1/sodium.jar",
+            .expected = "https://mod.mcimirror.top/data/AANobbMI/versions/1/sodium.jar",
+        },
+        .{
+            .input = "https://api.curseforge.com/v1/mods/394468/files",
+            .expected = "https://mod.mcimirror.top/curseforge/v1/mods/394468/files",
+        },
+        .{
+            .input = "https://edge.forgecdn.net/files/1234/56/Example%20Mod.jar",
+            .expected = "https://mod.mcimirror.top/files/1234/56/Example%20Mod.jar",
+        },
+        .{
+            .input = "https://mediafilez.forgecdn.net/files/1234/56/Example%20Mod.jar",
+            .expected = "https://mod.mcimirror.top/files/1234/56/Example%20Mod.jar",
+        },
+    };
+    for (cases) |case| {
+        const rewritten = (try rewriteContentSentinel(a, .mcim, case.input)) orelse return error.ExpectedRewrite;
+        defer a.free(rewritten);
+        try std.testing.expectEqualStrings(case.expected, rewritten);
+        try std.testing.expectEqual(@as(?[:0]u8, null), try rewriteContentSentinel(a, .official, case.input));
+    }
+}
+
+test "mcim never rewrites auth mojang loader or malformed urls" {
+    const a = std.testing.allocator;
+    const untouched = [_][]const u8{
+        "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+        "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+        "https://libraries.minecraft.net/com/mojang/brigadier/1.0/brigadier-1.0.jar",
+        "https://meta.fabricmc.net/v2/versions/loader/1.21.1",
+        "https://mod.mcimirror.top/modrinth/v2/search",
+        "http://api.modrinth.com/v2/search",
+        "https://api.modrinth.com/",
+        "https://cdn.modrinth.com/bad\\path",
+    };
+    for (untouched) |url| {
+        try std.testing.expectEqual(@as(?[:0]u8, null), try rewriteContentSentinel(a, .mcim, url));
+    }
+}
+
 test "default mode updates atomically and respects explicit override" {
     const previous = getDefault();
+    const previous_content = getDefaultContent();
     defer setDefault(previous);
+    defer setDefaultContent(previous_content);
     setDefault(.official);
     try std.testing.expectEqual(Mode.official, getDefault());
     try std.testing.expectEqual(Mode.bmclapi, resolveMode(.bmclapi));
     setDefault(.bmclapi);
     try std.testing.expectEqual(Mode.bmclapi, getDefault());
     try std.testing.expectEqual(Mode.official, resolveMode(.official));
+    setDefaultContent(.official);
+    try std.testing.expectEqual(ContentMode.official, getDefaultContent());
+    try std.testing.expectEqual(ContentMode.mcim, resolveContentMode(.mcim));
+    setDefaultContent(.mcim);
+    try std.testing.expectEqual(ContentMode.mcim, getDefaultContent());
+    try std.testing.expectEqual(ContentMode.official, resolveContentMode(.official));
 }
