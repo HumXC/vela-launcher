@@ -7,6 +7,8 @@ const std = @import("std");
 const curl = @import("curl");
 const support = @import("curl_support.zig");
 const network_proxy = @import("proxy_policy.zig");
+const download_mirror = @import("download_mirror.zig");
+const diagnostic_log = @import("diagnostic_log.zig");
 const c = curl.libcurl;
 const Allocator = std.mem.Allocator;
 const max_url_bytes = 16 * 1024;
@@ -39,6 +41,8 @@ pub const Request = struct {
     sensitive: bool = false,
     /// Direct routes guard resolved sockets; proxies retain target URL checks.
     require_public_address: bool = false,
+    /// Null captures launcher defaults; explicit overrides the global mirror mode.
+    mirror: ?download_mirror.Mode = null,
 };
 pub const Options = struct {
     /// Null captures launcher defaults; empty forces direct; explicit ignores bypass.
@@ -153,14 +157,45 @@ pub const Client = struct {
 
     fn executeBounded(self: *const Client, request: Request, response_limit: usize) anyerror!Response {
         try validateRequestBounded(request, response_limit);
+        const mirror_mode = download_mirror.resolveMode(request.mirror);
+        if (request.method == .get and !request.sensitive and request.headers.len == 0) {
+            if (try download_mirror.rewriteSentinel(self.allocator, mirror_mode, request.url)) |mirror_url| {
+                defer self.allocator.free(mirror_url);
+                var mirror_request = request;
+                mirror_request.url = mirror_url;
+                mirror_request.follow_redirects = true;
+                mirror_request.allow_http_loopback = false;
+                const m_start = std.Io.Clock.awake.now(self.io).nanoseconds;
+                const m_deadline = @min(request.deadline_ns orelse std.math.maxInt(i96), m_start + @as(i96, request.timeout_ms) * std.time.ns_per_ms);
+                var m_state: Transfer = .{ .allocator = self.allocator, .io = self.io, .request = mirror_request, .deadline = m_deadline, .sample_ns = m_start };
+                defer m_state.deinit();
+                if (self.executeTransfer(mirror_request, &m_state)) |resp| {
+                    if (resp.status == 200) {
+                        m_state.publishTerminal(null);
+                        return resp;
+                    }
+                    var discarded = resp;
+                    discarded.deinit();
+                    diagnostic_log.write(.warn, .download, "http_mirror_fallback status={d} url={s}", .{ resp.status, mirror_url });
+                } else |err| {
+                    if (err == error.Canceled) {
+                        m_state.publishTerminal(err);
+                        return err;
+                    }
+                    diagnostic_log.write(.warn, .download, "http_mirror_fallback error={s} url={s}", .{ @errorName(err), mirror_url });
+                }
+            }
+        }
         const start = std.Io.Clock.awake.now(self.io).nanoseconds;
         const deadline = @min(request.deadline_ns orelse std.math.maxInt(i96), start + @as(i96, request.timeout_ms) * std.time.ns_per_ms);
         var state: Transfer = .{ .allocator = self.allocator, .io = self.io, .request = request, .deadline = deadline, .sample_ns = start };
         defer state.deinit();
-        return self.executeTransfer(request, &state) catch |err| {
+        const response = self.executeTransfer(request, &state) catch |err| {
             state.publishTerminal(err);
             return err;
         };
+        state.publishTerminal(null);
+        return response;
     }
 
     fn executeTransfer(self: *const Client, request: Request, state: *Transfer) anyerror!Response {
@@ -238,7 +273,6 @@ pub const Client = struct {
                 redirects += 1;
                 continue;
             }
-            state.publishTerminal(null);
             var response = state.body.takeResponse(self.allocator, @intCast(status));
             response.cache_headers = state.cache_headers;
             state.cache_headers = .{};

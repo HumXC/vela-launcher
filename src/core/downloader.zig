@@ -13,6 +13,7 @@ const cache_user_agent = "Vela/1";
 pub const CacheMode = enum { prefer_cache, revalidate, bypass };
 pub const CachePolicy = struct { store: bool = false, fresh_until: i64 = 0 };
 const network_proxy = @import("proxy_policy.zig");
+const download_mirror = @import("download_mirror.zig");
 pub const Budget = @import("download_budget.zig").Budget;
 const c = curl.libcurl;
 const Allocator = std.mem.Allocator;
@@ -131,6 +132,8 @@ pub const Request = struct {
     /// Direct routes guard resolved sockets; proxies retain target URL checks.
     /// Public-only downloads do not follow redirects.
     require_public_address: bool = false,
+    /// Null captures launcher defaults; explicit overrides the global mirror mode.
+    mirror: ?download_mirror.Mode = null,
 };
 pub const Result = union(enum) { file: []const u8, bytes: []const u8, json: std.json.Value };
 pub const Snapshot = struct { progress: Progress, result: ?Result, failure: ?anyerror, source: Source, http_status: u16, cache_policy: CachePolicy = .{} };
@@ -154,6 +157,7 @@ pub const Task = struct {
     policy: ?network_proxy.Policy = null,
     route: ?network_proxy.Route = null,
     initial_url: ?[:0]u8 = null,
+    using_mirror: bool = false,
     location: std.ArrayList(u8) = .empty,
     redirects: u8 = 0,
     network_retries: u8 = 0,
@@ -353,7 +357,13 @@ pub const Service = struct {
         const a = self.allocator;
         const t = try a.create(Task);
         errdefer a.destroy(t);
-        t.* = .{ .service = self, .request = request, .url = try a.dupeSentinel(u8, request.url, 0), .temp = undefined, .diagnostic_id = diagnostic_sequence.fetchAdd(1, .monotonic), .diagnostic_started = std.Io.Clock.awake.now(self.io).nanoseconds };
+        const mirror_mode = download_mirror.resolveMode(request.mirror);
+        const mirrored_url: ?[:0]u8 = if (request.curseforge_download_key == null)
+            try download_mirror.rewriteSentinel(a, mirror_mode, request.url)
+        else
+            null;
+        const active_url = mirrored_url orelse try a.dupeSentinel(u8, request.url, 0);
+        t.* = .{ .service = self, .request = request, .url = active_url, .using_mirror = mirrored_url != null, .temp = undefined, .diagnostic_id = diagnostic_sequence.fetchAdd(1, .monotonic), .diagnostic_started = std.Io.Clock.awake.now(self.io).nanoseconds };
         errdefer a.free(t.url);
         // Do not retain the borrowed secret even in the copied Request.
         t.request.curseforge_download_key = null;
@@ -453,6 +463,7 @@ pub const Service = struct {
             const t = selected.?;
             if (preparing) {
                 self.prepare(t) catch |err| {
+                    if (err != error.Canceled and self.fallbackToOfficial(t, @errorName(err))) continue;
                     self.cleanup(t);
                     t.finish(err, null);
                     continue;
@@ -463,6 +474,7 @@ pub const Service = struct {
                 _ = c.curl_multi_wakeup(self.multi);
             } else {
                 const result = self.process(t) catch |err| {
+                    if (err != error.Canceled and self.fallbackToOfficial(t, @errorName(err))) continue;
                     self.cleanup(t);
                     t.finish(err, null);
                     continue;
@@ -519,13 +531,14 @@ pub const Service = struct {
         if (t.deadline_ns) |deadline| if (std.Io.Clock.awake.now(self.io).nanoseconds >= deadline) return error.TimedOut;
     }
     fn loadCache(self: *Service, t: *Task) !void {
-        if (t.request.https_only and !std.mem.startsWith(u8, t.url, "https://")) return;
+        const cache_url = t.initial_url orelse t.url;
+        if (t.request.https_only and !std.mem.startsWith(u8, cache_url, "https://")) return;
         const path = t.meta_path orelse return;
         const data = std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(64 * 1024)) catch return;
         defer self.allocator.free(data);
         const parsed = std.json.parseFromSlice(CacheMeta, self.allocator, data, .{ .allocate = .alloc_always }) catch return;
         const meta = parsed.value;
-        if (meta.version != cache_meta_version or !std.mem.eql(u8, meta.url, t.url) or
+        if (meta.version != cache_meta_version or !std.mem.eql(u8, meta.url, cache_url) or
             !validValidator(meta.headers.etag orelse "") or !validValidator(meta.headers.last_modified orelse "") or
             !std.mem.eql(u8, meta.user_agent, cache_user_agent) or !std.mem.eql(u8, meta.accept_encoding, "identity") or
             !supportedVary(meta.headers.vary) or !http_cache_policy.evaluate(meta.headers, meta.request_time, meta.response_time, unixSeconds(self.io)).store)
@@ -540,7 +553,7 @@ pub const Service = struct {
     }
     fn followRedirect(self: *Service, t: *Task) !void {
         if (t.redirects >= 10) return error.TooManyRedirects;
-        const next = try resolveRedirect(self.allocator, t.url, t.location.items, t.request.https_only);
+        const next = try resolveRedirect(self.allocator, t.url, t.location.items, t.request.https_only or t.using_mirror);
         self.cleanup(t);
         self.allocator.free(t.url);
         t.url = next;
@@ -595,6 +608,7 @@ pub const Service = struct {
                 if (!self.budget.tryAcquire()) continue;
                 t.budget_held = true;
                 self.start(t) catch |err| {
+                    if (err != error.Canceled and self.fallbackToOfficial(t, @errorName(err))) continue;
                     self.cleanup(t);
                     t.finish(err, null);
                     continue;
@@ -638,18 +652,22 @@ pub const Service = struct {
                             } else self.invalidateCache(t);
                         }
                         if (t.callback_error) |err| {
+                            if (err != error.Canceled and self.fallbackToOfficial(t, @errorName(err))) break;
                             self.cleanup(t);
                             t.finish(err, null);
                         } else if (code != c.CURLE_OK) {
+                            if (self.fallbackToOfficial(t, std.mem.span(c.curl_easy_strerror(code)))) break;
                             if (retryableTransport(code) and self.scheduleRetry(t)) break;
                             self.cleanup(t);
                             t.finish(transportFailure(code), null);
-                        } else if (t.request.follow_redirects and !t.request.require_public_address and isRedirect(t.status) and t.location.items.len != 0) {
+                        } else if (((t.request.follow_redirects and !t.request.require_public_address) or t.using_mirror) and isRedirect(t.status) and t.location.items.len != 0) {
                             self.followRedirect(t) catch |err| {
+                                if (err != error.Canceled and self.fallbackToOfficial(t, @errorName(err))) break;
                                 self.cleanup(t);
                                 t.finish(err, null);
                             };
                         } else if (t.status != 200 and t.status != 304) {
+                            if (self.fallbackToOfficial(t, "http_status")) break;
                             if (retryableStatus(t.status) and self.scheduleRetry(t)) break;
                             self.cleanup(t);
                             t.finish(error.HttpStatus, null);
@@ -670,6 +688,40 @@ pub const Service = struct {
     }
     fn set(e: *c.CURL, option: c_uint, value: anytype) !void {
         if (c.curl_easy_setopt(e, option, value) != c.CURLE_OK) return error.CurlOption;
+    }
+    fn fallbackToOfficial(self: *Service, t: *Task, reason: []const u8) bool {
+        if (!t.using_mirror or t.canceled.load(.acquire) or self.stopping.load(.acquire)) return false;
+        const official = t.initial_url orelse return false;
+        const next = self.allocator.dupeSentinel(u8, official, 0) catch return false;
+        diagnostic_log.write(.warn, .download, "mirror_fallback id={d} reason={s} http={d} url={s}", .{ t.diagnostic_id, reason, t.status, t.url });
+        self.cleanup(t);
+        self.allocator.free(t.url);
+        t.url = next;
+        t.using_mirror = false;
+        t.redirects = 0;
+        t.network_retries = 0;
+        t.retry_at_ns = null;
+        t.deadline_ns = null;
+        t.retry_unconditional = true;
+        t.fresh_hit = false;
+        t.artifact_hit = false;
+        t.callback_error = null;
+        t.body.clearRetainingCapacity();
+        t.location.clearRetainingCapacity();
+        if (t.parsed) |parsed_doc| parsed_doc.deinit();
+        t.parsed = null;
+        if (t.cache_meta) |meta| meta.deinit();
+        t.cache_meta = null;
+        if (t.route) |*route| route.deinit();
+        t.route = null;
+        self.mutex.lockUncancelable(self.io);
+        t.source = .network;
+        t.http_status = 0;
+        t.progress = .{ .phase = .queued };
+        self.condition.signal(self.io);
+        self.mutex.unlock(self.io);
+        _ = c.curl_multi_wakeup(self.multi);
+        return true;
     }
     // Network-thread only. Publish readiness only after old output is discarded.
     // The preparation worker recreates the temporary file before the next attempt.
@@ -717,7 +769,7 @@ pub const Service = struct {
         try set(e, c.CURLOPT_FORBID_REUSE, @as(c_long, 1));
         try set(e, c.CURLOPT_FOLLOWLOCATION, @as(c_long, 0));
         try set(e, c.CURLOPT_MAXREDIRS, @as(c_long, 10));
-        const protocols: [*:0]const u8 = if (t.request.https_only) "https" else "http,https";
+        const protocols: [*:0]const u8 = if (t.request.https_only or t.using_mirror) "https" else "http,https";
         try set(e, c.CURLOPT_PROTOCOLS_STR, protocols);
         try set(e, c.CURLOPT_REDIR_PROTOCOLS_STR, protocols);
         var remaining = t.request.timeout_ms;
@@ -912,7 +964,7 @@ pub const Service = struct {
             return;
         }
         if (t.fresh_hit) return;
-        const meta: CacheMeta = .{ .url = t.url, .sha1 = digest, .version = cache_meta_version, .headers = headers, .request_time = request_time, .response_time = response_time, .user_agent = cache_user_agent, .accept_encoding = "identity" };
+        const meta: CacheMeta = .{ .url = t.initial_url orelse t.url, .sha1 = digest, .version = cache_meta_version, .headers = headers, .request_time = request_time, .response_time = response_time, .user_agent = cache_user_agent, .accept_encoding = "identity" };
         const encoded = try std.json.Stringify.valueAlloc(self.allocator, meta, .{});
         defer self.allocator.free(encoded);
         // Two atomic replacements; digest binds the pair across crash windows.
@@ -1140,3 +1192,31 @@ test "credential submit and curl header construction clean up every allocator fa
     try std.testing.checkAllAllocationFailures(std.testing.allocator, credentialAllocationFixture, .{});
 }
 
+test {
+    _ = download_mirror;
+}
+
+test "downloader rewrites official url under bmclapi mirror and falls back to canonical official url" {
+    try curl.globalInit();
+    defer curl.globalDeinit();
+    const multi = c.curl_multi_init() orelse return error.CurlInit;
+    defer _ = c.curl_multi_cleanup(multi);
+    var budget = try Budget.init(std.testing.io, 1);
+    defer budget.deinit();
+    var service: Service = .{ .allocator = std.testing.allocator, .io = std.testing.io, .multi = multi, .max_active = 1, .budget = &budget };
+    const official = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+    const task = try service.submit(.{
+        .url = official,
+        .mirror = .bmclapi,
+        .proxy = "",
+        .ca_bundle = "fixture-ca-never-opened",
+    });
+    defer service.destroyTask(task);
+    try std.testing.expect(task.using_mirror);
+    try std.testing.expectEqualStrings("https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json", task.url);
+    try std.testing.expectEqualStrings(official, task.initial_url.?);
+    try std.testing.expect(service.fallbackToOfficial(task, "fixture_error"));
+    try std.testing.expect(!task.using_mirror);
+    try std.testing.expectEqualStrings(official, task.url);
+    try std.testing.expect(!service.fallbackToOfficial(task, "second_fallback_disallowed"));
+}

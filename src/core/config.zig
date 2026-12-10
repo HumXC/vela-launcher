@@ -13,6 +13,7 @@ const min_memory_mb = 256;
 const max_memory_mb = 1024 * 1024;
 
 pub const Language = enum { system, zh_cn, en_us };
+pub const DownloadMirror = @import("download_mirror.zig").Mode;
 pub const GameLaunchBehavior = enum { hide_launcher, keep_open };
 pub const GameExitBehavior = enum { restore_launcher, exit_launcher };
 pub const Loader = enum { vanilla, fabric, forge, neoforge, quilt };
@@ -59,6 +60,7 @@ pub const Settings = struct {
     game_exit_behavior: GameExitBehavior = .restore_launcher,
     default_memory_mb: u32 = 2048,
     download_connections: u16 = 8,
+    download_mirror: DownloadMirror = .official,
     microsoft_client_id: []const u8 = "",
     curseforge_enabled: bool = false,
     curseforge_credential_ref: ?[]const u8 = null,
