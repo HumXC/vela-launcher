@@ -8,6 +8,41 @@ const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 const recent_limit = 3;
 
+pub fn localizeTitleAlloc(a: std.mem.Allocator, raw: []const u8) []const u8 {
+    const tr = i18n.t().tasks;
+    if (std.mem.startsWith(u8, raw, "安装资源 · ")) {
+        return i18n.fmtAlloc(a, tr.title_install_content_fmt, .{ .target = raw["安装资源 · ".len..] });
+    }
+    if (std.mem.eql(u8, raw, "导入整合包")) return tr.title_import_pack;
+    if (std.mem.startsWith(u8, raw, "恢复资源安装 · ")) {
+        return i18n.fmtAlloc(a, tr.title_recover_content_fmt, .{ .target = raw["恢复资源安装 · ".len..] });
+    }
+    if (std.mem.startsWith(u8, raw, "运行游戏 · ")) {
+        return i18n.fmtAlloc(a, tr.title_launch_game_fmt, .{ .target = raw["运行游戏 · ".len..] });
+    }
+    if (std.mem.eql(u8, raw, "运行游戏")) return tr.title_launch_game;
+    if (std.mem.startsWith(u8, raw, "创建实例 · ")) {
+        return i18n.fmtAlloc(a, tr.title_create_instance_fmt, .{ .target = raw["创建实例 · ".len..] });
+    }
+    if (std.mem.startsWith(u8, raw, "删除实例 · ")) {
+        return i18n.fmtAlloc(a, tr.title_delete_instance_fmt, .{ .target = raw["删除实例 · ".len..] });
+    }
+    if (std.mem.startsWith(u8, raw, "下载 Java ")) {
+        return i18n.fmtAlloc(a, tr.title_download_java_fmt, .{ .rest = raw["下载 Java ".len..] });
+    }
+    if (std.mem.eql(u8, raw, "备份存档")) return tr.title_backup_world;
+    if (std.mem.eql(u8, raw, "复制存档")) return tr.title_copy_world;
+    if (std.mem.eql(u8, raw, "修改存档名称")) return tr.title_rename_world_display;
+    if (std.mem.eql(u8, raw, "重命名存档目录")) return tr.title_rename_world_folder;
+    if (std.mem.eql(u8, raw, "恢复存档")) return tr.title_restore_world;
+    if (std.mem.eql(u8, raw, "备份并删除存档")) return tr.title_delete_world;
+    return raw;
+}
+
+fn localizeTitle(raw: []const u8) []const u8 {
+    return localizeTitleAlloc(dvui.currentWindow().arena(), raw);
+}
+
 pub const Options = struct {
     max_visible_rows: u8 = 2,
     compact: bool = false,
@@ -110,14 +145,15 @@ fn drawRow(task: *tasks.Task, options: Options) !bool {
     const details_width = @max(0, width - theme.sizing.task_icon_button - theme.spacing.list_row_padding);
     // Explicit tracks keep wrapped titles from taking space reserved for status and controls.
     {
-        var end: usize = task.title.len;
-        _ = body.textSizeEx(task.title, .{ .max_width = details_width, .end_idx = &end, .end_metric = .before });
-        const text = if (end > 0 and end < task.title.len and task.title[end - 1] != '\n') blk: {
-            const space = std.mem.lastIndexOfScalar(u8, task.title[0..end], ' ');
+        const display_title = localizeTitleAlloc(arena, task.title);
+        var end: usize = display_title.len;
+        _ = body.textSizeEx(display_title, .{ .max_width = details_width, .end_idx = &end, .end_metric = .before });
+        const text = if (end > 0 and end < display_title.len and display_title[end - 1] != '\n') blk: {
+            const space = std.mem.lastIndexOfScalar(u8, display_title[0..end], ' ');
             const split = if (space) |index| if (index > 0) index else end else end;
-            const next = split + @intFromBool(task.title[split] == ' ');
-            break :blk try std.fmt.allocPrint(arena, "{s}\n{s}", .{ task.title[0..split], task.title[next..] });
-        } else task.title;
+            const next = split + @intFromBool(display_title[split] == ' ');
+            break :blk try std.fmt.allocPrint(arena, "{s}\n{s}", .{ display_title[0..split], display_title[next..] });
+        } else display_title;
         dvui.labelNoFmt(@src(), text, .{}, .{ .tag = try std.fmt.allocPrint(arena, "task-{d}-title", .{task.id}), .rect = .{ .x = 0, .y = theme.spacing.list_row_padding / 2, .w = details_width, .h = title_height }, .font = body, .padding = R.all(0), .margin = R.all(0) });
     }
     const progress = task.progress();
@@ -625,7 +661,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                     if (!entry.primary or !active(entry.state)) continue;
                     switch (drawDrawerCard(.{
                         .id = entry.id,
-                        .title = entry.title,
+                        .title = localizeTitle(entry.title),
                         .state = entry.state,
                         .progress = entry.progress(),
                         .capabilities = entry.capabilities,
@@ -672,7 +708,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                     if (!entry.primary or active(entry.state)) continue;
                     switch (drawDrawerCard(.{
                         .id = entry.id,
-                        .title = entry.title,
+                        .title = localizeTitle(entry.title),
                         .state = entry.state,
                         .progress = entry.progress(),
                         .capabilities = entry.capabilities,
@@ -865,4 +901,23 @@ test "compact task viewport preserves every active row and stable dimensions" {
     const single = viewportSize(1, 90, .{});
     try std.testing.expectEqual(@as(f32, 90), single.min);
     try std.testing.expectEqual(@as(f32, 180), single.max);
+}
+
+test "tasks_view localizes canonical background task titles in zh_cn and en_us" {
+    const prev = i18n.configured();
+    defer i18n.set(prev);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    i18n.set(.en_us);
+    try std.testing.expectEqualStrings("Create instance · Fabric 1.21", localizeTitleAlloc(a, "创建实例 · Fabric 1.21"));
+    try std.testing.expectEqualStrings("Download Java 21 · Azul Zulu CA", localizeTitleAlloc(a, "下载 Java 21 · Azul Zulu CA"));
+    try std.testing.expectEqualStrings("Backup world", localizeTitleAlloc(a, "备份存档"));
+    try std.testing.expectEqualStrings("Custom task", localizeTitleAlloc(a, "Custom task"));
+
+    i18n.set(.zh_cn);
+    try std.testing.expectEqualStrings("创建实例 · Fabric 1.21", localizeTitleAlloc(a, "创建实例 · Fabric 1.21"));
+    try std.testing.expectEqualStrings("备份存档", localizeTitleAlloc(a, "备份存档"));
 }

@@ -10,6 +10,7 @@ const resource_icons = @import("resource_icons.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
 const i18n = @import("i18n.zig");
+const favorites_view = @import("favorites_view.zig");
 
 const A = std.mem.Allocator;
 const R = dvui.Rect;
@@ -513,7 +514,7 @@ fn drawGroupSection(
                 });
             }
 
-            dvui.labelNoFmt(@src(), item.kind.label(), .{ .align_y = 0.5 }, .{
+            dvui.labelNoFmt(@src(), favorites_view.kindLabel(item.kind), .{ .align_y = 0.5 }, .{
                 .font = theme.captionFont(),
                 .color_text = .{ .color = theme.colors.muted },
                 .gravity_y = 0.5,

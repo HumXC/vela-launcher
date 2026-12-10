@@ -192,6 +192,20 @@ pub const Tasks = struct {
     unknown_error: []const u8,
     section_heading: []const u8,
     no_tasks: []const u8,
+    title_install_content_fmt: []const u8,
+    title_import_pack: []const u8,
+    title_recover_content_fmt: []const u8,
+    title_launch_game_fmt: []const u8,
+    title_launch_game: []const u8,
+    title_create_instance_fmt: []const u8,
+    title_delete_instance_fmt: []const u8,
+    title_download_java_fmt: []const u8,
+    title_backup_world: []const u8,
+    title_copy_world: []const u8,
+    title_rename_world_display: []const u8,
+    title_rename_world_folder: []const u8,
+    title_restore_world: []const u8,
+    title_delete_world: []const u8,
 };
 
 pub const Errors = struct {
@@ -1037,6 +1051,10 @@ pub const Favorites = struct {
     err_too_many_items: []const u8,
     err_grouping_unsupported: []const u8,
     err_generic_fmt: []const u8,
+    kind_modpack: []const u8,
+    kind_mod: []const u8,
+    kind_resourcepack: []const u8,
+    kind_shader: []const u8,
 };
 
 pub const Updates = struct {

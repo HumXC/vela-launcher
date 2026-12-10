@@ -11,6 +11,16 @@ const transport = @import("../core/content_transport.zig");
 const R = dvui.Rect;
 const fmt = components.fmt;
 
+pub fn kindLabel(kind: favorites.Kind) []const u8 {
+    const f = i18n.t().favorites;
+    return switch (kind) {
+        .modpack => f.kind_modpack,
+        .mod => f.kind_mod,
+        .resourcepack => f.kind_resourcepack,
+        .shader => f.kind_shader,
+    };
+}
+
 pub const FilterMode = enum {
     all,
     kind,
@@ -256,7 +266,7 @@ pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
     };
     inline for (kind_entries) |entry| {
         const kind = entry[0];
-        if (components.sidebarItem(@src(), entry[1], fmt("{s} ({d})", .{ kind.label(), countKind(doc, kind) }), .{
+        if (components.sidebarItem(@src(), entry[1], fmt("{s} ({d})", .{ kindLabel(kind), countKind(doc, kind) }), .{
             .icon = entry[2],
             .selected = ui.filter_mode == .kind and ui.filter_kind == kind,
             .enabled = enabled,
@@ -325,7 +335,7 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     const active_group: ?favorites.Group = if (ui.filter_mode == .group) store.findGroup(ui.selectedGroupId()) else null;
     const heading_text = switch (ui.filter_mode) {
         .all => i18n.t().favorites.all_favorites,
-        .kind => ui.filter_kind.label(),
+        .kind => kindLabel(ui.filter_kind),
         .ungrouped => i18n.t().favorites.ungrouped,
         .group => if (active_group) |g| g.name else i18n.t().favorites.default_title,
     };
@@ -454,7 +464,7 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 .margin = .{ .h = 4 },
             });
 
-            var meta_line = fmt("{s} · {s}", .{ item.kind.label(), providerName(item.provider) });
+            var meta_line = fmt("{s} · {s}", .{ kindLabel(item.kind), providerName(item.provider) });
             if (item.group_ids.len > 0) {
                 var group_names_joined: []const u8 = "";
                 for (doc.groups) |group| {

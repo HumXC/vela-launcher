@@ -615,8 +615,8 @@ const AppState = struct {
                     try self.window.hide();
                 } else {
                     try self.window.showForPrompt();
-                    components.title(@src(), "正在退出启动器");
-                    components.hint(@src(), "请先关闭系统文件选择窗口，其他任务正在安全收尾。");
+                    components.title(@src(), i18n.t().app.quitting_title);
+                    components.hint(@src(), i18n.t().app.quitting_picker_hint);
                 }
             }
             const remaining = self.activeBackgroundCount();
