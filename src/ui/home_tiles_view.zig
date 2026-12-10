@@ -1286,8 +1286,10 @@ fn drawBlankAreaContextMenu(
     }
 }
 
-fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R) void {
+fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R, compact: bool) void {
     if (page_count == 0) return;
+    const dot_h: f32 = if (compact) 5.0 else 6.0;
+    const active_w: f32 = if (compact) 15.0 else 18.0;
     const bar = dvui.box(@src(), .{ .dir = .horizontal }, .{
         .tag = "home-pagination-bar",
         .rect = rect,
@@ -1308,16 +1310,17 @@ fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R) void {
 
     for (0..page_count) |p| {
         const active = p == ui.current_page;
+        const dot_w: f32 = if (active) active_w else dot_h;
         var dot: dvui.ButtonWidget = undefined;
         dot.init(@src(), .{ .draw_focus = false }, .{
             .id_extra = p,
             .tag = fmt("home-page-dot-{d}", .{p}),
-            .min_size_content = .{ .w = if (active) 18 else 6, .h = 6 },
-            .max_size_content = .size(.{ .w = if (active) 18 else 6, .h = 6 }),
+            .min_size_content = .{ .w = dot_w, .h = dot_h },
+            .max_size_content = .size(.{ .w = dot_w, .h = dot_h }),
             .padding = R.all(0),
             .margin = .{ .x = 4, .w = 4, .y = 0, .h = 0 },
             .gravity_y = 0.5,
-            .corners = .all(3),
+            .corners = .all(dot_h / 2.0),
             .background = true,
             .color_fill = .{ .color = if (active) theme.colors.accent else theme.colors.control_outline },
             .label = .{ .text = fmt("{d}", .{p + 1}) },
@@ -1919,7 +1922,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         .w = total_grid_w,
         .h = total_grid_h,
     };
-    const bar_h: f32 = 14.0;
+    const bar_h: f32 = if (compact) 10.0 else 14.0;
     const grid_bottom = grid_rect.y + grid_rect.h;
     const bottom_space = @max(0.0, bounds.h - grid_bottom);
     const bar_rect: R = .{
@@ -2087,7 +2090,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         }
     }
 
-    drawPaginationBar(ui, current_pages_len, bar_rect);
+    drawPaginationBar(ui, current_pages_len, bar_rect, compact);
     drawQuickLaunchEditorModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

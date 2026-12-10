@@ -1,3 +1,4 @@
+const std = @import("std");
 const dvui = @import("dvui");
 const fonts = @import("fonts.zig");
 const appearance = @import("../core/appearance.zig");
@@ -32,6 +33,18 @@ pub const BackdropCache = struct {
     generation: u32,
     capture_region: dvui.Rect.Physical,
 };
+
+pub fn backdropSignature() u64 {
+    var h = std.hash.Wyhash.init(0);
+    const img_addr: usize = if (backdrop_image) |img| @intFromPtr(img) else 0;
+    h.update(std.mem.asBytes(&img_addr));
+    h.update(std.mem.asBytes(&backdrop_settings.panel_blur));
+    h.update(std.mem.asBytes(&backdrop_settings.panel_opacity));
+    const mode_val: u8 = @intFromEnum(backdrop_settings.background_mode);
+    h.update(&.{mode_val});
+    h.update(std.mem.asBytes(&colors.surface));
+    return h.final();
+}
 
 pub fn modalBackdrop(region: dvui.RectScale, corners: dvui.CornerRect) void {
     modalBackdropCached(region, corners, null);

@@ -156,12 +156,15 @@ pub fn modalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_h
 const ModalBackdropState = struct {
     generation: u32 = 1,
     last_region: dvui.Rect.Physical = .{},
+    last_sig: u64 = 0,
 };
 
 fn drawCachedModalBackdrop(window: *dvui.FloatingWindowWidget) void {
     const region = window.data().rectScale();
+    const sig = theme.backdropSignature();
     const state = dvui.dataGetPtrDefault(null, window.data().id, "_vela_modal_bg_cache", ModalBackdropState, .{});
     const changed = dvui.firstFrame(window.data().id) or
+        state.last_sig != sig or
         @abs(state.last_region.x - region.r.x) > 0.5 or
         @abs(state.last_region.y - region.r.y) > 0.5 or
         @abs(state.last_region.w - region.r.w) > 0.5 or
@@ -170,6 +173,7 @@ fn drawCachedModalBackdrop(window: *dvui.FloatingWindowWidget) void {
         state.generation +%= 1;
         if (state.generation == 0) state.generation = 1;
         state.last_region = region.r;
+        state.last_sig = sig;
     }
     theme.modalBackdropCached(region, window.options.cornersGet(), .{
         .id = window.data().id,

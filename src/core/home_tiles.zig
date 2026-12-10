@@ -1,6 +1,6 @@
 //! Full-home fixed-grid paged tile workspace model and pure layout helpers.
 //!
-//! Each page is a fixed `grid_cols x grid_rows` (6x4) grid with its own bound
+//! Each page is a fixed `grid_cols x grid_rows` (12x8) grid with its own bound
 //! launch context `(account_id, instance_id / server_id, world_folder)` and up to
 //! one page-scoped launch combo (`select_account`, `select_game`, `launch_game`),
 //! plus any number of independent `quick_launch` tiles and feature shortcut tiles.
@@ -236,10 +236,36 @@ pub fn addTileAt(
     if (preferred_col != null and preferred_row != null) {
         const col = preferred_col.?;
         const row = preferred_row.?;
-        const candidate: Tile = .{ .id = id, .kind = kind, .col = col, .row = row, .col_span = span.col_span, .row_span = span.row_span, .quick_launch = ql };
-        if (canPlace(base_pages[start_page].tiles, candidate, null)) {
+        // Prefer full default span covering (col, row), trying the exact anchor first and then
+        // shifting left/up near grid edges or neighbors before degrading to 1x1.
+        const max_c: u8 = grid_cols - span.col_span;
+        const max_r: u8 = grid_rows - span.row_span;
+        const min_c: u8 = col -| (span.col_span - 1);
+        const min_r: u8 = row -| (span.row_span - 1);
+        const start_c: u8 = @min(col, max_c);
+        const start_r: u8 = @min(row, max_r);
+
+        var best_slot: ?Slot = null;
+        var best_dist: u16 = std.math.maxInt(u16);
+        var r_try: u8 = min_r;
+        while (r_try <= start_r) : (r_try += 1) {
+            var c_try: u8 = min_c;
+            while (c_try <= start_c) : (c_try += 1) {
+                const candidate: Tile = .{ .id = id, .kind = kind, .col = c_try, .row = r_try, .col_span = span.col_span, .row_span = span.row_span, .quick_launch = ql };
+                if (canPlace(base_pages[start_page].tiles, candidate, null)) {
+                    const dc: u16 = @as(u16, col - c_try);
+                    const dr: u16 = @as(u16, row - r_try);
+                    const dist = dc + dr;
+                    if (dist < best_dist) {
+                        best_dist = dist;
+                        best_slot = .{ .col = c_try, .row = r_try, .col_span = span.col_span, .row_span = span.row_span };
+                    }
+                }
+            }
+        }
+        if (best_slot) |slot| {
             target_page = start_page;
-            chosen_slot = .{ .col = col, .row = row, .col_span = span.col_span, .row_span = span.row_span };
+            chosen_slot = slot;
         } else {
             const single: Tile = .{ .id = id, .kind = kind, .col = col, .row = row, .col_span = 1, .row_span = 1, .quick_launch = ql };
             if (canPlace(base_pages[start_page].tiles, single, null)) {
@@ -532,4 +558,19 @@ test "drag move resize and cross-page move enforce bounds and collision checks" 
     const trimmed = try removeTileById(a, on_page1, 7);
     try validate(trimmed);
     try std.testing.expectEqual(@as(usize, 1), trimmed.len);
+}
+
+test "addTileAt clamps near grid edges to preserve default span before degrading to 1x1" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Right-clicking bottom-right corner (11, 7) for a 2x2 feature tile shifts to (10, 6) with full 2x2 span.
+    const added = try addTileAt(a, &default_pages, 0, .java, 11, 7, null);
+    try validate(added);
+    const tile = added[0].tiles[added[0].tiles.len - 1];
+    try std.testing.expectEqual(@as(u8, 10), tile.col);
+    try std.testing.expectEqual(@as(u8, 6), tile.row);
+    try std.testing.expectEqual(@as(u8, 2), tile.col_span);
+    try std.testing.expectEqual(@as(u8, 2), tile.row_span);
 }
