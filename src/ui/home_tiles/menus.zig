@@ -1,0 +1,488 @@
+//! Context menus, bottom pagination bar, Quick Launch editor modal, and fullscreen pickers.
+const std = @import("std");
+const dvui = @import("dvui");
+const config = @import("../../core/config.zig");
+const home_tiles = config.home_tiles;
+const picker_overlays = @import("../picker_overlays.zig");
+const components = @import("../components.zig");
+const theme = @import("../theme.zig");
+const i18n = @import("../i18n.zig");
+const tiles_state = @import("state.zig");
+const R = dvui.Rect;
+
+const fmt = components.fmt;
+const LaunchTarget = tiles_state.LaunchTarget;
+const Ui = tiles_state.Ui;
+const Context = tiles_state.Context;
+const copyOpt = tiles_state.copyOpt;
+const findAccount = tiles_state.findAccount;
+const findServer = tiles_state.findServer;
+const findInstance = tiles_state.findInstance;
+const resolvePageTarget = tiles_state.resolvePageTarget;
+const resolveQuickPlayInstance = tiles_state.resolveQuickPlayInstance;
+const featureMeta = tiles_state.featureMeta;
+const persistPages = tiles_state.persistPages;
+const updatePageBinding = tiles_state.updatePageBinding;
+const saveQuickLaunchTile = tiles_state.saveQuickLaunchTile;
+
+const add_tile_kinds = [_]home_tiles.Kind{
+    .select_account,
+    .select_game,
+    .launch_game,
+    .quick_launch,
+    .instances,
+    .mods,
+    .worlds,
+    .java,
+    .servers,
+    .favorites,
+    .game_options,
+    .logs,
+    .settings,
+    .appearance,
+    .more,
+};
+
+pub fn drawBlankAreaContextMenu(
+    ui: *Ui,
+    ctx: Context,
+    pages: []const home_tiles.Page,
+    target_phys: dvui.Rect.Physical,
+    grid_phys: dvui.Rect.Physical,
+    cell_w: f32,
+    cell_h: f32,
+    gap: f32,
+) void {
+    const page = pages[ui.current_page];
+    const home_t = i18n.t().home;
+    var items: [add_tile_kinds.len + 1]components.ContextMenuItem = undefined;
+    for (add_tile_kinds, 0..) |kind, i| {
+        const meta = featureMeta(kind);
+        const blocked = home_tiles.isPageCombo(kind) and home_tiles.pageHasKind(page, kind);
+        const label = if (blocked)
+            fmt("{s}{s}", .{ meta.label, home_t.already_on_page })
+        else
+            meta.label;
+        items[i] = .{
+            .label = label,
+            .icon = meta.icon,
+            .enabled = ctx.allow_mutations and !blocked,
+            .separator_before = (i == 3 or i == 4),
+        };
+    }
+    items[add_tile_kinds.len] = .{
+        .label = home_t.new_page,
+        .icon = dvui.entypo.plus,
+        .enabled = ctx.allow_mutations and pages.len < home_tiles.max_pages,
+        .separator_before = true,
+    };
+
+    const res = components.contextMenuEx(@src(), 700, target_phys, &items);
+    const picked = res.picked orelse return;
+    if (!ctx.allow_mutations) return;
+
+    var pref_col: ?u8 = null;
+    var pref_row: ?u8 = null;
+    if (res.anchor_phys) |anchor_phys| {
+        const scale = dvui.windowRectScale();
+        const anchor = scale.pointFromPhysical(anchor_phys);
+        const grid_nat = scale.rectFromPhysical(grid_phys);
+        const rel_x = anchor.x - grid_nat.x;
+        const rel_y = anchor.y - grid_nat.y;
+        const step_x = @max(1.0, cell_w + gap);
+        const step_y = @max(1.0, cell_h + gap);
+        const col_f = @floor(@max(0.0, rel_x) / step_x);
+        const row_f = @floor(@max(0.0, rel_y) / step_y);
+        pref_col = @intFromFloat(std.math.clamp(col_f, 0.0, @as(f32, @floatFromInt(home_tiles.grid_cols - 1))));
+        pref_row = @intFromFloat(std.math.clamp(row_f, 0.0, @as(f32, @floatFromInt(home_tiles.grid_rows - 1))));
+    }
+
+    const arena = dvui.currentWindow().arena();
+    if (picked == add_tile_kinds.len) {
+        const next_pages = home_tiles.addEmptyPage(arena, pages) catch return;
+        persistPages(ctx.store, next_pages);
+        ui.goToPage(next_pages.len - 1, next_pages.len);
+        return;
+    }
+
+    const kind = add_tile_kinds[picked];
+    if (kind == .quick_launch) {
+        const defaults = resolvePageTarget(ctx.store.snapshot(), page, ui.current_page);
+        ui.ql_editor.openNew(ui.current_page, pref_col, pref_row, defaults);
+        return;
+    }
+
+    const next_pages = home_tiles.addTileAt(arena, pages, ui.current_page, kind, pref_col, pref_row, null) catch return;
+    persistPages(ctx.store, next_pages);
+    if (next_pages.len > pages.len) {
+        ui.goToPage(next_pages.len - 1, next_pages.len);
+    }
+}
+
+pub fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R, compact: bool) void {
+    if (page_count == 0) return;
+    const dot_h: f32 = if (compact) 5.0 else 6.0;
+    const active_w: f32 = if (compact) 15.0 else 18.0;
+    const bar = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .tag = "home-pagination-bar",
+        .rect = rect,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer bar.deinit();
+
+    const dots_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer dots_row.deinit();
+
+    for (0..page_count) |p| {
+        const active = p == ui.current_page;
+        const dot_w: f32 = if (active) active_w else dot_h;
+        var dot: dvui.ButtonWidget = undefined;
+        dot.init(@src(), .{ .draw_focus = false }, .{
+            .id_extra = p,
+            .tag = fmt("home-page-dot-{d}", .{p}),
+            .min_size_content = .{ .w = dot_w, .h = dot_h },
+            .max_size_content = .size(.{ .w = dot_w, .h = dot_h }),
+            .padding = R.all(0),
+            .margin = .{ .x = 4, .w = 4, .y = 0, .h = 0 },
+            .gravity_y = 0.5,
+            .corners = .all(dot_h / 2.0),
+            .background = true,
+            .color_fill = .{ .color = if (active) theme.colors.accent else theme.colors.control_outline },
+            .label = .{ .text = fmt("{d}", .{p + 1}) },
+        });
+        dot.processEvents();
+        dot.drawBackground();
+        if (dot.clicked()) ui.goToPage(p, page_count);
+        dot.deinit();
+    }
+}
+
+pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
+    if (!ui.ql_editor.open) return;
+    const home_t = i18n.t().home;
+    const doc = ctx.store.snapshot();
+    var open = ui.ql_editor.open;
+    const window = components.modalWithClose(@src(), home_t.ql_editor_title, 430, &open);
+    defer window.deinit();
+
+    const footer_action = components.modalFormActions(@src(), .{
+        .save_enabled = ctx.allow_mutations and ui.ql_editor.accountId() != null and (ui.ql_editor.instanceId() != null or ui.ql_editor.serverId() != null),
+    });
+
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+
+    components.fieldLabel(@src(), home_t.ql_label);
+    var te = dvui.textEntry(@src(), .{
+        .text = .{ .buffer = &ui.ql_editor.label_buf },
+        .placeholder = home_t.ql_label_placeholder,
+    }, components.entryOptions(home_t.ql_label, .{}));
+    ui.ql_editor.label_len = te.getText().len;
+    te.deinit();
+
+    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
+    components.fieldLabel(@src(), home_t.ql_account);
+    const acc_name = if (findAccount(doc, ui.ql_editor.accountId())) |a| a.name else home_t.choose_player;
+    if (components.button(@src(), acc_name, .{
+        .icon = dvui.entypo.user,
+        .expand = true,
+        .label_alignment = 0.0,
+        .tag = "ql-pick-account",
+    })) {
+        ui.active_picker = .ql_account;
+    }
+
+    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
+    components.fieldLabel(@src(), home_t.ql_game);
+    const game_name: []const u8 = if (findServer(doc, ui.ql_editor.serverId())) |s|
+        s.name
+    else if (findInstance(doc, ui.ql_editor.instanceId())) |i|
+        i.name
+    else
+        home_t.choose_game;
+    if (components.button(@src(), game_name, .{
+        .icon = if (ui.ql_editor.serverId() != null) dvui.entypo.network else dvui.entypo.game_controller,
+        .expand = true,
+        .label_alignment = 0.0,
+        .tag = "ql-pick-game",
+    })) {
+        ui.active_picker = .ql_game;
+    }
+
+    const ql_target: LaunchTarget = .{
+        .account_id = ui.ql_editor.accountId(),
+        .instance_id = ui.ql_editor.instanceId(),
+        .server_id = ui.ql_editor.serverId(),
+        .world_folder = ui.ql_editor.worldFolder(),
+    };
+    if (resolveQuickPlayInstance(doc, ql_target) != null) {
+        _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
+        components.fieldLabel(@src(), home_t.ql_world);
+        const world_name = ui.ql_editor.worldFolder() orelse i18n.t().worlds.no_auto_join;
+        if (components.button(@src(), world_name, .{
+            .icon = dvui.entypo.folder,
+            .expand = true,
+            .label_alignment = 0.0,
+            .tag = "ql-pick-world",
+        })) {
+            ui.active_picker = .ql_world;
+        }
+    }
+
+    switch (footer_action) {
+        .save => {
+            saveQuickLaunchTile(ctx.store, &ui.ql_editor);
+            ui.ql_editor.open = false;
+        },
+        .cancel => ui.ql_editor.open = false,
+        .none => {
+            if (!open and ui.active_picker == .none) ui.ql_editor.open = false;
+        },
+    }
+}
+
+pub fn drawOverlays(ui: *Ui, ctx: Context) void {
+    const doc = ctx.store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    var open = true;
+    switch (ui.active_picker) {
+        .none => return,
+        .page_account => |page_idx| {
+            const p = @min(page_idx, pages.len - 1);
+            const target = resolvePageTarget(doc, pages[p], p);
+            if (picker_overlays.drawAccountPicker(
+                &open,
+                target.account_id,
+                ctx.accounts_ui,
+                ctx.store,
+                ctx.accounts,
+                ctx.avatars,
+                ctx.selection_enabled,
+                true,
+            )) |picked_id| {
+                if (p == 0) {
+                    if (ctx.accounts_ui) |aui| aui.queueSelect(picked_id);
+                }
+                updatePageBinding(ctx.store, p, .account, picked_id);
+                dvui.refresh(null, @src(), null);
+            }
+        },
+        .page_game => |page_idx| {
+            const p = @min(page_idx, pages.len - 1);
+            const target = resolvePageTarget(doc, pages[p], p);
+            switch (picker_overlays.drawGamePicker(
+                &open,
+                target.instance_id,
+                target.server_id,
+                &ui.instances_expanded,
+                &ui.servers_expanded,
+                doc,
+                ctx.servers,
+                ctx.selection_enabled,
+                ctx.model.launch_error,
+            )) {
+                .instance => |id| if (ctx.selection_enabled) {
+                    ctx.model.launch_error = null;
+                    updatePageBinding(ctx.store, p, .instance, id);
+                    ctx.servers.clear();
+                    dvui.refresh(null, @src(), null);
+                },
+                .server => |id| if (ctx.selection_enabled) {
+                    ctx.model.launch_error = null;
+                    updatePageBinding(ctx.store, p, .server, id);
+                    dvui.refresh(null, @src(), null);
+                },
+                .none => {},
+            }
+        },
+        .page_world => |page_idx| {
+            const p = @min(page_idx, pages.len - 1);
+            const target = resolvePageTarget(doc, pages[p], p);
+            const inst = resolveQuickPlayInstance(doc, target);
+            if (inst) |i| {
+                const snap = ctx.worlds.snapshot();
+                const matched = if (snap.instance) |cur| std.mem.eql(u8, cur.id, i.id) and std.mem.eql(u8, cur.name, i.name) else false;
+                if (!matched and !ctx.worlds.hasBackgroundWork()) ctx.worlds.select(i) catch {};
+            }
+            switch (picker_overlays.drawWorldPicker(
+                &open,
+                target.world_folder,
+                inst,
+                ctx.worlds,
+                ctx.selection_enabled,
+                ctx.model.launch_error,
+            )) {
+                .select => |folder| if (ctx.selection_enabled) {
+                    ctx.model.launch_error = null;
+                    updatePageBinding(ctx.store, p, .world, folder);
+                    dvui.refresh(null, @src(), null);
+                },
+                .none => {},
+            }
+        },
+        .ql_account => {
+            if (picker_overlays.drawAccountPicker(
+                &open,
+                ui.ql_editor.accountId(),
+                ctx.accounts_ui,
+                ctx.store,
+                ctx.accounts,
+                ctx.avatars,
+                ctx.selection_enabled,
+                true,
+            )) |picked_id| {
+                ui.ql_editor.account_len = copyOpt(&ui.ql_editor.account_buf, picked_id);
+                dvui.refresh(null, @src(), null);
+            }
+        },
+        .ql_game => {
+            switch (picker_overlays.drawGamePicker(
+                &open,
+                ui.ql_editor.instanceId(),
+                ui.ql_editor.serverId(),
+                &ui.instances_expanded,
+                &ui.servers_expanded,
+                doc,
+                ctx.servers,
+                ctx.selection_enabled,
+                null,
+            )) {
+                .instance => |id| {
+                    ui.ql_editor.instance_len = copyOpt(&ui.ql_editor.instance_buf, id);
+                    ui.ql_editor.server_len = 0;
+                    ui.ql_editor.world_len = 0;
+                    dvui.refresh(null, @src(), null);
+                },
+                .server => |id| {
+                    ui.ql_editor.server_len = copyOpt(&ui.ql_editor.server_buf, id);
+                    ui.ql_editor.world_len = 0;
+                    if (findServer(doc, id)) |srv| {
+                        if (srv.instance_id) |inst_id| ui.ql_editor.instance_len = copyOpt(&ui.ql_editor.instance_buf, inst_id);
+                    }
+                    dvui.refresh(null, @src(), null);
+                },
+                .none => {},
+            }
+        },
+        .ql_world => {
+            const ql_target: LaunchTarget = .{
+                .account_id = ui.ql_editor.accountId(),
+                .instance_id = ui.ql_editor.instanceId(),
+                .server_id = ui.ql_editor.serverId(),
+                .world_folder = ui.ql_editor.worldFolder(),
+            };
+            const inst = resolveQuickPlayInstance(doc, ql_target);
+            if (inst) |i| {
+                const snap = ctx.worlds.snapshot();
+                const matched = if (snap.instance) |cur| std.mem.eql(u8, cur.id, i.id) and std.mem.eql(u8, cur.name, i.name) else false;
+                if (!matched and !ctx.worlds.hasBackgroundWork()) ctx.worlds.select(i) catch {};
+            }
+            switch (picker_overlays.drawWorldPicker(
+                &open,
+                ui.ql_editor.worldFolder(),
+                inst,
+                ctx.worlds,
+                ctx.selection_enabled,
+                null,
+            )) {
+                .select => |folder| {
+                    ui.ql_editor.world_len = copyOpt(&ui.ql_editor.world_buf, folder);
+                    dvui.refresh(null, @src(), null);
+                },
+                .none => {},
+            }
+        },
+    }
+    if (!open) {
+        ui.active_picker = .none;
+        dvui.refresh(null, @src(), null);
+    }
+}
+
+pub fn drawTileContextMenu(
+    ui: *Ui,
+    ctx: Context,
+    pages: []const home_tiles.Page,
+    tile: home_tiles.Tile,
+    tile_phys: dvui.Rect.Physical,
+) bool {
+    const home_t = i18n.t().home;
+    const can_prev = ctx.allow_mutations and ui.current_page > 0 and !(home_tiles.isPageCombo(tile.kind) and home_tiles.pageHasKind(pages[ui.current_page - 1], tile.kind));
+    const next_exists = ui.current_page + 1 < pages.len;
+    const can_next = ctx.allow_mutations and (ui.current_page + 1 < home_tiles.max_pages) and !(next_exists and home_tiles.isPageCombo(tile.kind) and home_tiles.pageHasKind(pages[ui.current_page + 1], tile.kind));
+
+    var items_buf: [4]components.ContextMenuItem = undefined;
+    var count: usize = 0;
+    const edit_idx: ?usize = if (tile.kind == .quick_launch) blk: {
+        const idx = count;
+        items_buf[count] = .{
+            .label = home_t.edit_quick_launch,
+            .icon = dvui.entypo.edit,
+            .enabled = ctx.allow_mutations,
+        };
+        count += 1;
+        break :blk idx;
+    } else null;
+
+    const prev_idx = count;
+    items_buf[count] = .{
+        .label = home_t.move_prev_page,
+        .icon = dvui.entypo.chevron_small_left,
+        .enabled = can_prev,
+        .separator_before = edit_idx != null,
+    };
+    count += 1;
+
+    const next_idx = count;
+    items_buf[count] = .{
+        .label = home_t.move_next_page,
+        .icon = dvui.entypo.chevron_small_right,
+        .enabled = can_next,
+    };
+    count += 1;
+
+    const remove_idx = count;
+    items_buf[count] = .{
+        .label = home_t.remove_from_home,
+        .icon = dvui.entypo.cross,
+        .enabled = ctx.allow_mutations,
+        .destructive = true,
+        .separator_before = true,
+    };
+    count += 1;
+
+    const picked = components.contextMenu(@src(), @as(usize, tile.id) + 1000, tile_phys, items_buf[0..count]) orelse return false;
+    if (!ctx.allow_mutations) return false;
+    const arena = dvui.currentWindow().arena();
+
+    if (edit_idx != null and picked == edit_idx.?) {
+        ui.ql_editor.openExisting(ui.current_page, tile);
+    } else if (picked == prev_idx and can_prev) {
+        if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page - 1)) |next_pages| {
+            persistPages(ctx.store, next_pages);
+            ui.goToPage(ui.current_page - 1, next_pages.len);
+            return true;
+        } else |_| {}
+    } else if (picked == next_idx and can_next) {
+        if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page + 1)) |next_pages| {
+            persistPages(ctx.store, next_pages);
+            ui.goToPage(ui.current_page + 1, next_pages.len);
+            return true;
+        } else |_| {}
+    } else if (picked == remove_idx) {
+        if (home_tiles.removeTileById(arena, pages, tile.id)) |next_pages| {
+            persistPages(ctx.store, next_pages);
+            if (ui.current_page >= next_pages.len) ui.current_page = next_pages.len - 1;
+            return true;
+        } else |_| {}
+    }
+    return false;
+}

@@ -1,0 +1,406 @@
+//! Shared state, lookup helpers, and config.Store mutation helpers for the Home tiles workspace.
+const std = @import("std");
+const dvui = @import("dvui");
+const config = @import("../../core/config.zig");
+const home_tiles = config.home_tiles;
+const instances = @import("../../core/instances.zig");
+const launch_core = @import("../../core/minecraft/launch.zig");
+const launch = @import("../../application/game_launch.zig");
+const accounts_manager = @import("../../application/accounts_manager.zig");
+const server_manager = @import("../../application/server_manager.zig");
+const worlds_manager = @import("../../application/worlds_manager.zig");
+const avatar_manager = @import("../avatar_manager.zig");
+const accounts_view = @import("../accounts_view.zig");
+const i18n = @import("../i18n.zig");
+const state = @import("../model.zig");
+
+pub const LaunchTarget = struct {
+    account_id: ?[]const u8 = null,
+    instance_id: ?[]const u8 = null,
+    server_id: ?[]const u8 = null,
+    world_folder: ?[]const u8 = null,
+};
+
+pub const OwnedLaunchTarget = struct {
+    account_buf: [200]u8 = undefined,
+    account_len: usize = 0,
+    instance_buf: [200]u8 = undefined,
+    instance_len: usize = 0,
+    server_buf: [200]u8 = undefined,
+    server_len: usize = 0,
+    world_buf: [200]u8 = undefined,
+    world_len: usize = 0,
+
+    pub fn from(target: LaunchTarget) OwnedLaunchTarget {
+        var out: OwnedLaunchTarget = .{};
+        out.account_len = copyOpt(&out.account_buf, target.account_id);
+        out.instance_len = copyOpt(&out.instance_buf, target.instance_id);
+        out.server_len = copyOpt(&out.server_buf, target.server_id);
+        out.world_len = copyOpt(&out.world_buf, target.world_folder);
+        return out;
+    }
+
+    pub fn slice(self: *const OwnedLaunchTarget) LaunchTarget {
+        return .{
+            .account_id = if (self.account_len > 0) self.account_buf[0..self.account_len] else null,
+            .instance_id = if (self.instance_len > 0) self.instance_buf[0..self.instance_len] else null,
+            .server_id = if (self.server_len > 0) self.server_buf[0..self.server_len] else null,
+            .world_folder = if (self.world_len > 0) self.world_buf[0..self.world_len] else null,
+        };
+    }
+};
+
+pub const ActivePicker = union(enum) {
+    none,
+    page_account: usize,
+    page_game: usize,
+    page_world: usize,
+    ql_account,
+    ql_game,
+    ql_world,
+};
+
+pub const QuickLaunchEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    label_buf: [128]u8 = @splat(0),
+    label_len: usize = 0,
+    account_buf: [200]u8 = undefined,
+    account_len: usize = 0,
+    instance_buf: [200]u8 = undefined,
+    instance_len: usize = 0,
+    server_buf: [200]u8 = undefined,
+    server_len: usize = 0,
+    world_buf: [200]u8 = undefined,
+    world_len: usize = 0,
+
+    pub fn openNew(self: *QuickLaunchEditor, page: usize, col: ?u8, row: ?u8, defaults: LaunchTarget) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+        self.account_len = copyOpt(&self.account_buf, defaults.account_id);
+        self.instance_len = copyOpt(&self.instance_buf, defaults.instance_id);
+        self.server_len = copyOpt(&self.server_buf, defaults.server_id);
+        self.world_len = copyOpt(&self.world_buf, defaults.world_folder);
+    }
+
+    pub fn openExisting(self: *QuickLaunchEditor, page: usize, tile: home_tiles.Tile) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+        };
+        if (tile.quick_launch) |ql| {
+            self.label_len = copyOpt(&self.label_buf, ql.label);
+            self.account_len = copyOpt(&self.account_buf, ql.account_id);
+            self.instance_len = copyOpt(&self.instance_buf, ql.instance_id);
+            self.server_len = copyOpt(&self.server_buf, ql.server_id);
+            self.world_len = copyOpt(&self.world_buf, ql.world_folder);
+        }
+    }
+
+    pub fn accountId(self: *const QuickLaunchEditor) ?[]const u8 {
+        return if (self.account_len > 0) self.account_buf[0..self.account_len] else null;
+    }
+
+    pub fn instanceId(self: *const QuickLaunchEditor) ?[]const u8 {
+        return if (self.instance_len > 0) self.instance_buf[0..self.instance_len] else null;
+    }
+
+    pub fn serverId(self: *const QuickLaunchEditor) ?[]const u8 {
+        return if (self.server_len > 0) self.server_buf[0..self.server_len] else null;
+    }
+
+    pub fn worldFolder(self: *const QuickLaunchEditor) ?[]const u8 {
+        return if (self.world_len > 0) self.world_buf[0..self.world_len] else null;
+    }
+};
+
+pub const DragMode = enum { none, pending_move, moving, resizing };
+
+pub const TileDrag = struct {
+    mode: DragMode = .none,
+    tile_id: u32 = 0,
+    start_mouse_nat: dvui.Point = .{},
+    current_mouse_nat: dvui.Point = .{},
+    origin_col: u8 = 0,
+    origin_row: u8 = 0,
+    origin_w: u8 = 1,
+    origin_h: u8 = 1,
+    preview: ?home_tiles.PlacementPreview = null,
+    suppress_click_tile_id: ?u32 = null,
+
+    pub fn isDragging(self: *const TileDrag) bool {
+        return self.mode == .moving or self.mode == .resizing;
+    }
+
+    pub fn reset(self: *TileDrag) void {
+        self.mode = .none;
+        self.tile_id = 0;
+        self.preview = null;
+    }
+};
+
+pub const Ui = struct {
+    current_page: usize = 0,
+    anim_offset: f32 = 0,
+    active_picker: ActivePicker = .none,
+    ql_editor: QuickLaunchEditor = .{},
+    drag: TileDrag = .{},
+    pending_launch: ?OwnedLaunchTarget = null,
+    waiting_account_switch: bool = false,
+    instances_expanded: bool = true,
+    servers_expanded: bool = true,
+
+    pub fn isAccountPickerOpen(self: *const Ui) bool {
+        return self.active_picker == .page_account or self.active_picker == .ql_account;
+    }
+
+    pub fn isGamePickerOpen(self: *const Ui) bool {
+        return self.active_picker == .page_game or self.active_picker == .ql_game;
+    }
+
+    pub fn isWorldPickerOpen(self: *const Ui) bool {
+        return self.active_picker == .page_world or self.active_picker == .ql_world;
+    }
+
+    pub fn goToPage(self: *Ui, target: usize, page_count: usize) void {
+        if (page_count == 0) return;
+        const clamped = @min(target, page_count - 1);
+        if (clamped == self.current_page) return;
+        self.anim_offset = if (clamped > self.current_page) 1.0 else -1.0;
+        self.current_page = clamped;
+        dvui.refresh(null, @src(), null);
+    }
+};
+
+pub const Context = struct {
+    model: *state.Model,
+    pending: *?state.Msg,
+    store: *config.Store,
+    launcher: *const launch.Controller,
+    accounts: ?*accounts_manager.Manager,
+    accounts_ui: ?*accounts_view.Ui,
+    avatars: ?*avatar_manager.Manager,
+    servers: *server_manager.Manager,
+    worlds: *worlds_manager.Manager,
+    allow_mutations: bool,
+    launch_disabled: bool,
+    selection_enabled: bool,
+    launch_target_out: *?OwnedLaunchTarget,
+};
+
+pub fn copyOpt(dst: []u8, src: ?[]const u8) usize {
+    const value = src orelse return 0;
+    const n = @min(dst.len, value.len);
+    @memcpy(dst[0..n], value[0..n]);
+    return n;
+}
+
+pub fn findAccount(doc: *const config.Document, id: ?[]const u8) ?config.Account {
+    const target = id orelse return null;
+    for (doc.accounts) |acc| if (std.mem.eql(u8, acc.id, target)) return acc;
+    return null;
+}
+
+pub fn findServer(doc: *const config.Document, id: ?[]const u8) ?config.Server {
+    const target = id orelse return null;
+    for (doc.servers) |srv| if (std.mem.eql(u8, srv.id, target)) return srv;
+    return null;
+}
+
+pub fn findInstance(doc: *const config.Document, id: ?[]const u8) ?config.Instance {
+    const target = id orelse return null;
+    if (instances.findById(doc, target)) |inst| return inst.*;
+    return null;
+}
+
+pub fn resolvePageTarget(doc: *const config.Document, page: home_tiles.Page, page_index: usize) LaunchTarget {
+    const fallback_global = page_index == 0 and page.account_id == null and page.instance_id == null and page.server_id == null and page.world_folder == null;
+    if (fallback_global) {
+        return .{
+            .account_id = doc.selected_account,
+            .instance_id = doc.selected_instance,
+            .server_id = doc.selected_server,
+            .world_folder = doc.selected_world,
+        };
+    }
+    return .{
+        .account_id = page.account_id orelse if (page_index == 0) doc.selected_account else null,
+        .instance_id = page.instance_id orelse if (page_index == 0 and page.server_id == null) doc.selected_instance else null,
+        .server_id = page.server_id,
+        .world_folder = page.world_folder,
+    };
+}
+
+pub fn resolveQuickPlayInstance(doc: *const config.Document, target: LaunchTarget) ?config.Instance {
+    if (target.server_id != null) return null;
+    const inst = findInstance(doc, target.instance_id) orelse return null;
+    if (!launch_core.supportsQuickPlaySingleplayer(inst.minecraft_version)) return null;
+    return inst;
+}
+
+pub fn targetInstanceForSnapshot(doc: *const config.Document, target: LaunchTarget) ?config.Instance {
+    if (findServer(doc, target.server_id)) |srv| {
+        if (srv.instance_id) |inst_id| return findInstance(doc, inst_id);
+    }
+    return findInstance(doc, target.instance_id);
+}
+
+pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []const u8 } {
+    const nav = i18n.t().nav;
+    const home_t = i18n.t().home;
+    return switch (kind) {
+        .select_account => .{ .label = home_t.tile_select_account, .icon = dvui.entypo.user },
+        .select_game => .{ .label = home_t.tile_select_game, .icon = dvui.entypo.game_controller },
+        .launch_game => .{ .label = home_t.tile_launch_game, .icon = dvui.entypo.controller_play },
+        .quick_launch => .{ .label = home_t.tile_quick_launch, .icon = dvui.entypo.flash },
+        .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
+        .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
+        .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
+        .java => .{ .label = nav.java, .icon = dvui.entypo.cog },
+        .servers => .{ .label = nav.servers, .icon = dvui.entypo.network },
+        .favorites => .{ .label = nav.favorites, .icon = dvui.entypo.star },
+        .game_options => .{ .label = nav.game_options, .icon = if (@hasDecl(dvui.entypo, "sound_mix")) dvui.entypo.sound_mix else dvui.entypo.cog },
+        .logs => .{ .label = nav.game_logs, .icon = dvui.entypo.text_document },
+        .settings => .{ .label = nav.settings, .icon = dvui.entypo.cog },
+        .appearance => .{ .label = nav.theme, .icon = dvui.entypo.brush },
+        .more => .{ .label = nav.more, .icon = dvui.entypo.dots_three_horizontal },
+    };
+}
+
+pub fn triggerFeatureNavigation(model: *state.Model, pending: *?state.Msg, kind: home_tiles.Kind) void {
+    switch (kind) {
+        .instances => pending.* = .open_instances,
+        .mods => pending.* = .open_mods,
+        .worlds => pending.* = .open_worlds,
+        .java => pending.* = .open_java,
+        .servers => pending.* = .open_servers,
+        .favorites => pending.* = .open_favorites,
+        .game_options => pending.* = .open_game_options,
+        .logs => pending.* = .open_logs,
+        .settings => {
+            model.category = .settings;
+            pending.* = .open_more;
+        },
+        .appearance => {
+            model.category = .theme;
+            pending.* = .open_more;
+        },
+        .more => {
+            model.category = .game;
+            pending.* = .open_more;
+        },
+        else => {},
+    }
+}
+
+pub fn persistPages(store: *config.Store, pages: []const home_tiles.Page) void {
+    var doc = store.snapshot().*;
+    doc.home_pages = pages;
+    store.update(doc) catch {};
+}
+
+pub fn updatePageBinding(
+    store: *config.Store,
+    page_index: usize,
+    comptime field: enum { account, instance, server, world },
+    value: ?[]const u8,
+) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    if (page_index >= pages.len) return;
+    const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+    @memcpy(next_pages, pages);
+    var next_doc = doc.*;
+
+    switch (field) {
+        .account => {
+            next_pages[page_index].account_id = value;
+            if (page_index == 0) next_doc.selected_account = value;
+        },
+        .instance => {
+            const prev = next_pages[page_index].instance_id;
+            const changed = if (prev == null or value == null) (prev == null) != (value == null) else !std.mem.eql(u8, prev.?, value.?);
+            next_pages[page_index].instance_id = value;
+            next_pages[page_index].server_id = null;
+            if (changed) next_pages[page_index].world_folder = null;
+            if (page_index == 0) {
+                next_doc.selected_instance = value;
+                next_doc.selected_server = null;
+                if (changed) next_doc.selected_world = null;
+            }
+        },
+        .server => {
+            next_pages[page_index].server_id = value;
+            next_pages[page_index].world_folder = null;
+            if (findServer(doc, value)) |srv| {
+                if (srv.instance_id) |inst_id| next_pages[page_index].instance_id = inst_id;
+            }
+            if (page_index == 0) {
+                next_doc.selected_server = value;
+                next_doc.selected_world = null;
+                if (findServer(doc, value)) |srv| {
+                    if (srv.instance_id) |inst_id| next_doc.selected_instance = inst_id;
+                }
+            }
+        },
+        .world => {
+            next_pages[page_index].world_folder = value;
+            if (page_index == 0) next_doc.selected_world = value;
+        },
+    }
+    next_doc.home_pages = next_pages;
+    store.update(next_doc) catch {};
+}
+
+pub fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const trimmed_label = std.mem.trim(u8, editor.label_buf[0..editor.label_len], " \t\r\n");
+    const ql: home_tiles.QuickLaunch = .{
+        .label = if (trimmed_label.len > 0) trimmed_label else null,
+        .account_id = editor.accountId(),
+        .instance_id = editor.instanceId(),
+        .server_id = editor.serverId(),
+        .world_folder = if (editor.serverId() == null) editor.worldFolder() else null,
+    };
+
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].quick_launch = ql;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const next_pages = home_tiles.addTileAt(
+            arena,
+            pages,
+            editor.target_page,
+            .quick_launch,
+            editor.target_col,
+            editor.target_row,
+            ql,
+        ) catch return;
+        persistPages(store, next_pages);
+    }
+}
