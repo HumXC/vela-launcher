@@ -914,7 +914,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
                 try settings_view.drawUnavailable(services.settings, services.configuration.snapshot().settings, failure)
             else
                 try settings_view.draw(services.settings),
-            .game => tools.moreContent(model, pending),
+            .game => tools.moreContent(model, pending, services.configuration, services.allow_mutations),
             .theme => try appearance_view.draw(services.appearance, services.configuration),
         },
 

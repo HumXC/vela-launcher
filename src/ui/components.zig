@@ -53,6 +53,10 @@ pub const formPanel = controls.formPanel;
 pub const FormRow = controls.FormRow;
 pub const formRow = controls.formRow;
 pub const toolbar = controls.toolbar;
+pub const ContextMenuItem = controls.ContextMenuItem;
+pub const ContextMenuResult = controls.ContextMenuResult;
+pub const contextMenuEx = controls.contextMenuEx;
+pub const contextMenu = controls.contextMenu;
 
 // Modals and alerts
 pub const ModalActions = modals.ModalActions;

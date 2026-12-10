@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const credentials = @import("credentials.zig");
 pub const appearance = @import("appearance.zig");
 pub const proxy_config = @import("proxy_config.zig");
+pub const home_tiles = @import("home_tiles.zig");
 const Allocator = std.mem.Allocator;
 const Dir = std.Io.Dir;
 const max_json = 4 * 1024 * 1024;
@@ -80,6 +81,7 @@ pub const Document = struct {
     selected_account: ?[]const u8 = null,
     selected_server: ?[]const u8 = null,
     selected_world: ?[]const u8 = null,
+    home_pages: ?[]const home_tiles.Page = null,
 };
 
 /// A portable directory component, with a 200-byte UTF-8 limit.
@@ -184,6 +186,7 @@ fn validate(doc: Document) !void {
     if (doc.selected_world) |folder| {
         if (!validText(folder, 200, false) or std.mem.indexOfAny(u8, folder, "/\\") != null or std.mem.eql(u8, folder, ".") or std.mem.eql(u8, folder, "..")) return error.InvalidSelectedWorld;
     }
+    if (doc.home_pages) |pages| try home_tiles.validate(pages);
 }
 
 fn serialize(a: Allocator, doc: Document) ![]u8 {
@@ -465,4 +468,8 @@ test "save reload and snapshot alias updates own every string and collection" {
     const saved = try tmp.dir.readFileAlloc(io, ".vela/config.json", a, .limited(max_json));
     defer a.free(saved);
     try std.testing.expectEqualStrings(expected, saved);
+}
+
+test {
+    _ = home_tiles;
 }

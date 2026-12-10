@@ -1,5 +1,6 @@
 const std = @import("std");
 const dvui = @import("dvui");
+const config = @import("../core/config.zig");
 const state = @import("model.zig");
 const components = @import("components.zig");
 const card_grid = @import("card_grid.zig");
@@ -33,8 +34,22 @@ pub fn moreMenu(model: *const state.Model, pending: *?state.Msg) void {
     if (components.sidebarItem(@src(), "theme", nav.theme, .{ .icon = dvui.entypo.brush, .selected = model.category == .theme })) pending.* = .{ .select_category = .theme };
 }
 
-pub fn moreContent(model: *const state.Model, pending: *?state.Msg) void {
+fn togglePinnedFeature(store: *config.Store, kind: config.home_tiles.Kind, pinned: bool) void {
+    const arena = dvui.currentWindow().arena();
+    const current_doc = store.snapshot();
+    const current_pages = config.home_tiles.resolve(current_doc.home_pages);
+    const updated_pages = if (pinned)
+        config.home_tiles.removeFeatureKind(arena, current_pages, kind) catch return
+    else
+        config.home_tiles.addTileAt(arena, current_pages, 0, kind, null, null, null) catch return;
+    var next_doc = current_doc.*;
+    next_doc.home_pages = updated_pages;
+    store.update(next_doc) catch {};
+}
+
+pub fn moreContent(model: *const state.Model, pending: *?state.Msg, store: *config.Store, allow_mutations: bool) void {
     const nav = i18n.t().nav;
+    const home_t = i18n.t().home;
     switch (model.category) {
         .game => {
             components.title(@src(), nav.game);
@@ -42,13 +57,13 @@ pub fn moreContent(model: *const state.Model, pending: *?state.Msg) void {
             const scroll = components.scrollBody(@src());
             defer scroll.deinit();
             const entries = .{
-                .{ nav.instances, dvui.entypo.box, state.Msg.open_instances },
-                .{ nav.resources, dvui.entypo.layers, state.Msg.open_mods },
-                .{ nav.worlds, dvui.entypo.folder, state.Msg.open_worlds },
-                .{ nav.java, dvui.entypo.cog, state.Msg.open_java },
-                .{ nav.servers, dvui.entypo.network, state.Msg.open_servers },
-                .{ nav.favorites, dvui.entypo.star, state.Msg.open_favorites },
-                .{ nav.game_options, if (@hasDecl(dvui.entypo, "sound_mix")) dvui.entypo.sound_mix else dvui.entypo.cog, state.Msg.open_game_options },
+                .{ nav.instances, dvui.entypo.box, state.Msg.open_instances, config.home_tiles.Kind.instances },
+                .{ nav.resources, dvui.entypo.layers, state.Msg.open_mods, config.home_tiles.Kind.mods },
+                .{ nav.worlds, dvui.entypo.folder, state.Msg.open_worlds, config.home_tiles.Kind.worlds },
+                .{ nav.java, dvui.entypo.cog, state.Msg.open_java, config.home_tiles.Kind.java },
+                .{ nav.servers, dvui.entypo.network, state.Msg.open_servers, config.home_tiles.Kind.servers },
+                .{ nav.favorites, dvui.entypo.star, state.Msg.open_favorites, config.home_tiles.Kind.favorites },
+                .{ nav.game_options, if (@hasDecl(dvui.entypo, "sound_mix")) dvui.entypo.sound_mix else dvui.entypo.cog, state.Msg.open_game_options, config.home_tiles.Kind.game_options },
             };
             var cards = card_grid.init(@src(), entries.len, .{ .min_width = 240, .row_height = theme.style.cards.management_height, .tag = "game-tool-cards" });
             defer cards.deinit();
@@ -56,6 +71,19 @@ pub fn moreContent(model: *const state.Model, pending: *?state.Msg) void {
                 const cell = cards.cell(@src(), index, entry[0]);
                 defer cell.deinit();
                 if (components.managementCard(@src(), entry[0], entry[1])) pending.* = entry[2];
+                const pages = config.home_tiles.resolve(store.snapshot().home_pages);
+                const pinned = config.home_tiles.anyPageHasKind(pages, entry[3]);
+                const menu_items = [_]components.ContextMenuItem{
+                    .{
+                        .label = if (pinned) home_t.remove_from_home else home_t.pin_to_home,
+                        .icon = if (pinned) dvui.entypo.cross else dvui.entypo.plus,
+                        .enabled = allow_mutations,
+                        .destructive = pinned,
+                    },
+                };
+                if (components.contextMenu(@src(), index, cell.data().borderRectScale().r, &menu_items) == 0 and allow_mutations) {
+                    togglePinnedFeature(store, entry[3], pinned);
+                }
             }
         },
         .theme => {},

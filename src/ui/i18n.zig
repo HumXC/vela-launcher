@@ -99,6 +99,18 @@ pub const Home = struct {
     java_locked_hint: []const u8,
     servers_locked_hint: []const u8,
     world_autostart_unsupported: []const u8,
+    pin_to_home: []const u8,
+    remove_from_home: []const u8,
+    add_tile: []const u8,
+    tile_select_account: []const u8,
+    tile_select_game: []const u8,
+    tile_launch_game: []const u8,
+    tile_quick_launch: []const u8,
+    new_page: []const u8,
+    move_prev_page: []const u8,
+    move_next_page: []const u8,
+    edit_quick_launch: []const u8,
+    already_on_page: []const u8,
 };
 
 pub const Settings = struct {

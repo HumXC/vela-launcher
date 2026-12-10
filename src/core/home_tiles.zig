@@ -1,0 +1,533 @@
+//! Full-home fixed-grid paged tile workspace model and pure layout helpers.
+//!
+//! Each page is a fixed `grid_cols x grid_rows` (6x4) grid with its own bound
+//! launch context `(account_id, instance_id / server_id, world_folder)` and up to
+//! one page-scoped launch combo (`select_account`, `select_game`, `launch_game`),
+//! plus any number of independent `quick_launch` tiles and feature shortcut tiles.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+pub const grid_cols: u8 = 6;
+pub const grid_rows: u8 = 4;
+pub const max_pages: u8 = 16;
+
+pub const Kind = enum {
+    // Page-scoped launch combo (at most 1 of each per page)
+    select_account,
+    select_game,
+    launch_game,
+    // Independent one-click launch tile (unlimited)
+    quick_launch,
+    // Feature entry tiles
+    instances,
+    mods,
+    worlds,
+    java,
+    servers,
+    favorites,
+    game_options,
+    logs,
+    settings,
+    appearance,
+    more,
+};
+
+pub fn isPageCombo(kind: Kind) bool {
+    return switch (kind) {
+        .select_account, .select_game, .launch_game => true,
+        else => false,
+    };
+}
+
+pub fn isFeature(kind: Kind) bool {
+    return !isPageCombo(kind) and kind != .quick_launch;
+}
+
+pub const QuickLaunch = struct {
+    label: ?[]const u8 = null,
+    account_id: ?[]const u8 = null,
+    instance_id: ?[]const u8 = null,
+    server_id: ?[]const u8 = null,
+    world_folder: ?[]const u8 = null,
+};
+
+pub const Tile = struct {
+    id: u32,
+    kind: Kind,
+    col: u8 = 0,
+    row: u8 = 0,
+    col_span: u8 = 2,
+    row_span: u8 = 1,
+    quick_launch: ?QuickLaunch = null,
+};
+
+pub const Page = struct {
+    account_id: ?[]const u8 = null,
+    instance_id: ?[]const u8 = null,
+    server_id: ?[]const u8 = null,
+    world_folder: ?[]const u8 = null,
+    tiles: []const Tile = &.{},
+};
+
+pub const default_page0_tiles = [_]Tile{
+    .{ .id = 1, .kind = .select_account, .col = 0, .row = 0, .col_span = 2, .row_span = 1 },
+    .{ .id = 2, .kind = .select_game, .col = 0, .row = 1, .col_span = 2, .row_span = 2 },
+    .{ .id = 3, .kind = .launch_game, .col = 0, .row = 3, .col_span = 2, .row_span = 1 },
+    .{ .id = 4, .kind = .instances, .col = 2, .row = 0, .col_span = 2, .row_span = 1 },
+    .{ .id = 5, .kind = .mods, .col = 4, .row = 0, .col_span = 2, .row_span = 1 },
+    .{ .id = 6, .kind = .worlds, .col = 2, .row = 1, .col_span = 2, .row_span = 1 },
+    .{ .id = 7, .kind = .game_options, .col = 4, .row = 1, .col_span = 2, .row_span = 1 },
+};
+
+pub const default_pages = [_]Page{
+    .{ .tiles = &default_page0_tiles },
+};
+
+pub fn resolve(configured: ?[]const Page) []const Page {
+    if (configured) |pages| {
+        if (pages.len > 0) return pages;
+    }
+    return &default_pages;
+}
+
+pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
+    return switch (kind) {
+        .select_game => .{ .col_span = 2, .row_span = 2 },
+        else => .{ .col_span = 2, .row_span = 1 },
+    };
+}
+
+pub fn inBounds(tile: Tile) bool {
+    if (tile.id == 0) return false;
+    if (tile.col_span == 0 or tile.row_span == 0) return false;
+    if (@as(u16, tile.col) + tile.col_span > grid_cols) return false;
+    if (@as(u16, tile.row) + tile.row_span > grid_rows) return false;
+    return true;
+}
+
+pub fn rectsOverlap(a: Tile, b: Tile) bool {
+    const a_right = @as(u16, a.col) + a.col_span;
+    const b_right = @as(u16, b.col) + b.col_span;
+    const a_bottom = @as(u16, a.row) + a.row_span;
+    const b_bottom = @as(u16, b.row) + b.row_span;
+    return a.col < b_right and b.col < a_right and a.row < b_bottom and b.row < a_bottom;
+}
+
+pub fn canPlace(tiles: []const Tile, candidate: Tile, ignore_id: ?u32) bool {
+    if (!inBounds(candidate)) return false;
+    for (tiles) |existing| {
+        if (ignore_id) |ignored| if (existing.id == ignored) continue;
+        if (rectsOverlap(candidate, existing)) return false;
+    }
+    return true;
+}
+
+pub fn pageHasKind(page: Page, kind: Kind) bool {
+    for (page.tiles) |tile| if (tile.kind == kind) return true;
+    return false;
+}
+
+pub fn anyPageHasKind(pages: []const Page, kind: Kind) bool {
+    for (pages) |page| if (pageHasKind(page, kind)) return true;
+    return false;
+}
+
+pub fn nextTileId(pages: []const Page) u32 {
+    var max_id: u32 = 0;
+    for (pages) |page| {
+        for (page.tiles) |tile| {
+            if (tile.id > max_id) max_id = tile.id;
+        }
+    }
+    return max_id +| 1;
+}
+
+pub fn validate(pages: []const Page) !void {
+    if (pages.len > max_pages) return error.TooManyHomePages;
+    const max_tiles_per_page: usize = @as(usize, grid_cols) * grid_rows;
+    var seen_ids: [@as(usize, max_pages) * grid_cols * grid_rows]u32 = undefined;
+    var seen_count: usize = 0;
+    for (pages) |page| {
+        if (page.tiles.len > max_tiles_per_page) return error.TooManyHomeTiles;
+        var has_account = false;
+        var has_game = false;
+        var has_launch = false;
+        for (page.tiles, 0..) |tile, i| {
+            if (!inBounds(tile)) return error.InvalidHomeTile;
+            if (tile.kind != .quick_launch and tile.quick_launch != null) return error.InvalidHomeTile;
+            switch (tile.kind) {
+                .select_account => {
+                    if (has_account) return error.DuplicatePageComboTile;
+                    has_account = true;
+                },
+                .select_game => {
+                    if (has_game) return error.DuplicatePageComboTile;
+                    has_game = true;
+                },
+                .launch_game => {
+                    if (has_launch) return error.DuplicatePageComboTile;
+                    has_launch = true;
+                },
+                else => {},
+            }
+            for (seen_ids[0..seen_count]) |prev_id| {
+                if (prev_id == tile.id) return error.DuplicateHomeTileId;
+            }
+            seen_ids[seen_count] = tile.id;
+            seen_count += 1;
+            for (page.tiles[0..i]) |previous| {
+                if (rectsOverlap(previous, tile)) return error.OverlappingHomeTiles;
+            }
+        }
+    }
+}
+
+pub const Slot = struct { col: u8, row: u8, col_span: u8, row_span: u8 };
+
+pub fn findSlot(tiles: []const Tile, preferred_w: u8, preferred_h: u8, ignore_id: ?u32) ?Slot {
+    if (findExactSlot(tiles, preferred_w, preferred_h, ignore_id)) |slot| return slot;
+    if (preferred_w != 1 or preferred_h != 1) {
+        if (findExactSlot(tiles, 1, 1, ignore_id)) |slot| return slot;
+    }
+    return null;
+}
+
+fn findExactSlot(tiles: []const Tile, w: u8, h: u8, ignore_id: ?u32) ?Slot {
+    if (w == 0 or h == 0 or w > grid_cols or h > grid_rows) return null;
+    var row: u8 = 0;
+    while (row + h <= grid_rows) : (row += 1) {
+        var col: u8 = 0;
+        while (col + w <= grid_cols) : (col += 1) {
+            const candidate: Tile = .{ .id = 1, .kind = .instances, .col = col, .row = row, .col_span = w, .row_span = h };
+            if (canPlace(tiles, candidate, ignore_id)) return .{ .col = col, .row = row, .col_span = w, .row_span = h };
+        }
+    }
+    return null;
+}
+
+/// Allocates a deep-shallow copy of `pages` (borrowing string slices from `pages`)
+/// with a new tile placed on `page_index` (or a newly appended page if full).
+/// Caller is expected to pass an arena allocator (or free returned page & tile slices).
+pub fn addTileAt(
+    a: Allocator,
+    current: []const Page,
+    page_index: usize,
+    kind: Kind,
+    preferred_col: ?u8,
+    preferred_row: ?u8,
+    quick_launch: ?QuickLaunch,
+) ![]Page {
+    const base_pages = if (current.len == 0) &default_pages else current;
+    const start_page = @min(page_index, base_pages.len - 1);
+    const id = nextTileId(base_pages);
+    if (id == 0) return error.HomeTilesFull;
+    const span = defaultSpan(kind);
+    const ql = if (kind == .quick_launch) (quick_launch orelse QuickLaunch{}) else null;
+
+    if (isPageCombo(kind) and pageHasKind(base_pages[start_page], kind)) {
+        return error.DuplicatePageComboTile;
+    }
+
+    // Try preferred position on start_page first, then any slot on start_page.
+    var target_page: ?usize = null;
+    var chosen_slot: ?Slot = null;
+    if (preferred_col != null and preferred_row != null) {
+        const col = preferred_col.?;
+        const row = preferred_row.?;
+        const candidate: Tile = .{ .id = id, .kind = kind, .col = col, .row = row, .col_span = span.col_span, .row_span = span.row_span, .quick_launch = ql };
+        if (canPlace(base_pages[start_page].tiles, candidate, null)) {
+            target_page = start_page;
+            chosen_slot = .{ .col = col, .row = row, .col_span = span.col_span, .row_span = span.row_span };
+        } else {
+            const single: Tile = .{ .id = id, .kind = kind, .col = col, .row = row, .col_span = 1, .row_span = 1, .quick_launch = ql };
+            if (canPlace(base_pages[start_page].tiles, single, null)) {
+                target_page = start_page;
+                chosen_slot = .{ .col = col, .row = row, .col_span = 1, .row_span = 1 };
+            }
+        }
+    }
+    if (chosen_slot == null) {
+        if (findSlot(base_pages[start_page].tiles, span.col_span, span.row_span, null)) |slot| {
+            target_page = start_page;
+            chosen_slot = slot;
+        }
+    }
+    if (chosen_slot == null and !isPageCombo(kind)) {
+        for (base_pages, 0..) |page, p| {
+            if (p == start_page) continue;
+            if (findSlot(page.tiles, span.col_span, span.row_span, null)) |slot| {
+                target_page = p;
+                chosen_slot = slot;
+                break;
+            }
+        }
+    }
+
+    var new_pages: []Page = undefined;
+    if (target_page) |p| {
+        new_pages = try a.alloc(Page, base_pages.len);
+        @memcpy(new_pages, base_pages);
+        const old_tiles = base_pages[p].tiles;
+        const tiles = try a.alloc(Tile, old_tiles.len + 1);
+        @memcpy(tiles[0..old_tiles.len], old_tiles);
+        const slot = chosen_slot.?;
+        tiles[old_tiles.len] = .{
+            .id = id,
+            .kind = kind,
+            .col = slot.col,
+            .row = slot.row,
+            .col_span = slot.col_span,
+            .row_span = slot.row_span,
+            .quick_launch = ql,
+        };
+        new_pages[p].tiles = tiles;
+    } else {
+        if (base_pages.len >= max_pages) return error.HomeTilesFull;
+        new_pages = try a.alloc(Page, base_pages.len + 1);
+        @memcpy(new_pages[0..base_pages.len], base_pages);
+        const tiles = try a.alloc(Tile, 1);
+        tiles[0] = .{
+            .id = id,
+            .kind = kind,
+            .col = 0,
+            .row = 0,
+            .col_span = span.col_span,
+            .row_span = span.row_span,
+            .quick_launch = ql,
+        };
+        new_pages[base_pages.len] = .{ .tiles = tiles };
+    }
+    return new_pages;
+}
+
+pub fn removeTileById(a: Allocator, current: []const Page, tile_id: u32) ![]Page {
+    for (current, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, idx| {
+            if (tile.id != tile_id) continue;
+            const new_pages = try a.alloc(Page, current.len);
+            @memcpy(new_pages, current);
+            const tiles = try a.alloc(Tile, page.tiles.len - 1);
+            @memcpy(tiles[0..idx], page.tiles[0..idx]);
+            @memcpy(tiles[idx..], page.tiles[idx + 1 ..]);
+            new_pages[p].tiles = tiles;
+            return trimTrailingEmptyPages(a, new_pages);
+        }
+    }
+    return error.HomeTileNotFound;
+}
+
+pub fn removeFeatureKind(a: Allocator, current: []const Page, kind: Kind) ![]Page {
+    var removed = false;
+    const new_pages = try a.alloc(Page, current.len);
+    @memcpy(new_pages, current);
+    for (current, 0..) |page, p| {
+        var count: usize = 0;
+        for (page.tiles) |tile| if (tile.kind != kind) {
+            count += 1;
+        } else {
+            removed = true;
+        };
+        if (count == page.tiles.len) continue;
+        const tiles = try a.alloc(Tile, count);
+        var out: usize = 0;
+        for (page.tiles) |tile| if (tile.kind != kind) {
+            tiles[out] = tile;
+            out += 1;
+        };
+        new_pages[p].tiles = tiles;
+    }
+    if (!removed) return error.HomeTileNotFound;
+    return trimTrailingEmptyPages(a, new_pages);
+}
+
+fn trimTrailingEmptyPages(a: Allocator, pages: []Page) ![]Page {
+    var len = pages.len;
+    while (len > 1 and pages[len - 1].tiles.len == 0) : (len -= 1) {}
+    if (len == pages.len) return pages;
+    const trimmed = try a.alloc(Page, len);
+    @memcpy(trimmed, pages[0..len]);
+    return trimmed;
+}
+
+pub fn addEmptyPage(a: Allocator, current: []const Page) ![]Page {
+    if (current.len >= max_pages) return error.TooManyHomePages;
+    const new_pages = try a.alloc(Page, current.len + 1);
+    @memcpy(new_pages[0..current.len], current);
+    new_pages[current.len] = .{};
+    return new_pages;
+}
+
+pub const PlacementPreview = struct {
+    col: u8,
+    row: u8,
+    col_span: u8,
+    row_span: u8,
+    valid: bool,
+};
+
+pub fn previewResize(tiles: []const Tile, tile: Tile, desired_w: u8, desired_h: u8) PlacementPreview {
+    const max_w: u8 = grid_cols - tile.col;
+    const max_h: u8 = grid_rows - tile.row;
+    const w = std.math.clamp(desired_w, 1, max_w);
+    const h = std.math.clamp(desired_h, 1, max_h);
+    const candidate: Tile = .{ .id = tile.id, .kind = tile.kind, .col = tile.col, .row = tile.row, .col_span = w, .row_span = h };
+    return .{ .col = tile.col, .row = tile.row, .col_span = w, .row_span = h, .valid = canPlace(tiles, candidate, tile.id) };
+}
+
+pub fn previewMove(tiles: []const Tile, tile: Tile, desired_col: i32, desired_row: i32) PlacementPreview {
+    const max_col: i32 = @as(i32, grid_cols) - tile.col_span;
+    const max_row: i32 = @as(i32, grid_rows) - tile.row_span;
+    const col: u8 = @intCast(std.math.clamp(desired_col, 0, max_col));
+    const row: u8 = @intCast(std.math.clamp(desired_row, 0, max_row));
+    const candidate: Tile = .{ .id = tile.id, .kind = tile.kind, .col = col, .row = row, .col_span = tile.col_span, .row_span = tile.row_span };
+    return .{ .col = col, .row = row, .col_span = tile.col_span, .row_span = tile.row_span, .valid = canPlace(tiles, candidate, tile.id) };
+}
+
+pub fn resizeTile(a: Allocator, current: []const Page, tile_id: u32, new_col_span: u8, new_row_span: u8) ![]Page {
+    for (current, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, idx| {
+            if (tile.id != tile_id) continue;
+            var updated = tile;
+            updated.col_span = new_col_span;
+            updated.row_span = new_row_span;
+            if (!canPlace(page.tiles, updated, tile.id)) return error.InvalidHomeTile;
+            const new_pages = try a.alloc(Page, current.len);
+            @memcpy(new_pages, current);
+            const tiles = try a.dupe(Tile, page.tiles);
+            tiles[idx] = updated;
+            new_pages[p].tiles = tiles;
+            return new_pages;
+        }
+    }
+    return error.HomeTileNotFound;
+}
+
+pub fn moveTile(a: Allocator, current: []const Page, tile_id: u32, new_col: u8, new_row: u8) ![]Page {
+    for (current, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, idx| {
+            if (tile.id != tile_id) continue;
+            var updated = tile;
+            updated.col = new_col;
+            updated.row = new_row;
+            if (!canPlace(page.tiles, updated, tile.id)) return error.InvalidHomeTile;
+            const new_pages = try a.alloc(Page, current.len);
+            @memcpy(new_pages, current);
+            const tiles = try a.dupe(Tile, page.tiles);
+            tiles[idx] = updated;
+            new_pages[p].tiles = tiles;
+            return new_pages;
+        }
+    }
+    return error.HomeTileNotFound;
+}
+
+pub fn moveTileToPage(a: Allocator, current: []const Page, tile_id: u32, target_page: usize) ![]Page {
+    if (target_page >= max_pages) return error.TooManyHomePages;
+    var source_page: ?usize = null;
+    var source_idx: ?usize = null;
+    for (current, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, idx| {
+            if (tile.id == tile_id) {
+                source_page = p;
+                source_idx = idx;
+                break;
+            }
+        }
+        if (source_page != null) break;
+    }
+    const sp = source_page orelse return error.HomeTileNotFound;
+    const si = source_idx.?;
+    if (sp == target_page) return try a.dupe(Page, current);
+    const tile = current[sp].tiles[si];
+    const dest_len = @max(current.len, target_page + 1);
+    const dest_tiles: []const Tile = if (target_page < current.len) current[target_page].tiles else &.{};
+    if (isPageCombo(tile.kind) and target_page < current.len and pageHasKind(current[target_page], tile.kind)) {
+        return error.DuplicatePageComboTile;
+    }
+    const slot = findSlot(dest_tiles, tile.col_span, tile.row_span, null) orelse return error.PageFull;
+
+    const new_pages = try a.alloc(Page, dest_len);
+    for (new_pages, 0..) |*page, p| {
+        page.* = if (p < current.len) current[p] else .{};
+    }
+    const reduced = try a.alloc(Tile, current[sp].tiles.len - 1);
+    @memcpy(reduced[0..si], current[sp].tiles[0..si]);
+    @memcpy(reduced[si..], current[sp].tiles[si + 1 ..]);
+    new_pages[sp].tiles = reduced;
+
+    const expanded = try a.alloc(Tile, dest_tiles.len + 1);
+    @memcpy(expanded[0..dest_tiles.len], dest_tiles);
+    var moved = tile;
+    moved.col = slot.col;
+    moved.row = slot.row;
+    moved.col_span = slot.col_span;
+    moved.row_span = slot.row_span;
+    expanded[dest_tiles.len] = moved;
+    new_pages[target_page].tiles = expanded;
+    return trimTrailingEmptyPages(a, new_pages);
+}
+
+test "default home page layout is valid and includes combo plus four default features" {
+    try validate(&default_pages);
+    try std.testing.expectEqual(@as(usize, 1), default_pages.len);
+    try std.testing.expect(pageHasKind(default_pages[0], .select_account));
+    try std.testing.expect(pageHasKind(default_pages[0], .select_game));
+    try std.testing.expect(pageHasKind(default_pages[0], .launch_game));
+    try std.testing.expect(pageHasKind(default_pages[0], .instances));
+    try std.testing.expect(pageHasKind(default_pages[0], .mods));
+    try std.testing.expect(pageHasKind(default_pages[0], .worlds));
+    try std.testing.expect(pageHasKind(default_pages[0], .game_options));
+    try std.testing.expect(!pageHasKind(default_pages[0], .java));
+}
+
+test "page combo tiles enforce one per page while quick_launch allows multiples" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Second launch_game on page 0 is rejected.
+    try std.testing.expectError(error.DuplicatePageComboTile, addTileAt(a, &default_pages, 0, .launch_game, 2, 2, null));
+
+    // Adding a second page allows its own independent launch combo.
+    const two_pages = try addEmptyPage(a, &default_pages);
+    const with_p2_account = try addTileAt(a, two_pages, 1, .select_account, 0, 0, null);
+    const with_p2_launch = try addTileAt(a, with_p2_account, 1, .launch_game, 0, 1, null);
+    try validate(with_p2_launch);
+    try std.testing.expect(pageHasKind(with_p2_launch[1], .select_account));
+    try std.testing.expect(pageHasKind(with_p2_launch[1], .launch_game));
+
+    // Multiple quick_launch tiles on the same page are allowed.
+    const ql1 = try addTileAt(a, with_p2_launch, 0, .quick_launch, 2, 2, .{ .label = "Survival", .instance_id = "inst-1" });
+    const ql2 = try addTileAt(a, ql1, 0, .quick_launch, 4, 2, .{ .label = "SMP", .server_id = "srv-1" });
+    try validate(ql2);
+    try std.testing.expectEqual(@as(usize, default_page0_tiles.len + 2), ql2[0].tiles.len);
+}
+
+test "drag move resize and cross-page move enforce bounds and collision checks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Move game_options (id=7, col=4, row=1, 2x1) down to (4, 3).
+    const moved = try moveTile(a, &default_pages, 7, 4, 3);
+    try validate(moved);
+    try std.testing.expectEqual(@as(u8, 3), moved[0].tiles[6].row);
+
+    // Moving game_options onto mods (4, 0) must fail.
+    try std.testing.expectError(error.InvalidHomeTile, moveTile(a, moved, 7, 4, 0));
+    try std.testing.expect(!previewMove(moved[0].tiles, moved[0].tiles[6], 4, 0).valid);
+
+    // Expanding worlds (id=6, col=2, row=1, 2x1) into (4x2) succeeds since (4,1) is now free.
+    const resized = try resizeTile(a, moved, 6, 4, 2);
+    try validate(resized);
+    try std.testing.expectEqual(@as(u8, 4), resized[0].tiles[5].col_span);
+    try std.testing.expectEqual(@as(u8, 2), resized[0].tiles[5].row_span);
+
+    // Cross-page move creates page 1, and removing it trims empty trailing page.
+    const on_page1 = try moveTileToPage(a, resized, 7, 1);
+    try validate(on_page1);
+    try std.testing.expectEqual(@as(usize, 2), on_page1.len);
+    const trimmed = try removeTileById(a, on_page1, 7);
+    try validate(trimmed);
+    try std.testing.expectEqual(@as(usize, 1), trimmed.len);
+}
