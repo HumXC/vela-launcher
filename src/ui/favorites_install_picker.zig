@@ -9,6 +9,7 @@ const batch = @import("../application/favorites_batch_installer.zig");
 const resource_icons = @import("resource_icons.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 
 const A = std.mem.Allocator;
 const R = dvui.Rect;
@@ -169,9 +170,9 @@ pub fn draw(
     const matches_target = std.mem.eql(u8, snap.minecraft_version, mc) and snap.loader == loader;
     const selected_count = if (matches_target) state.selectedCount(snap) else 0;
     const title = if (selected_count > 0)
-        fmt("同时安装收藏内容（已选 {d} 项）", .{selected_count})
+        i18n.fmt(i18n.t().favorites.picker_title_selected_fmt, .{ .count = selected_count })
     else
-        "同时安装收藏内容";
+        i18n.t().favorites.picker_title;
 
     const panel_key = fmt("{s}-favorites-picker", .{tag_prefix});
     const panel = components.disclosurePanel(src, panel_key, title, &state.expanded, .{
@@ -199,9 +200,9 @@ pub fn draw(
 
         if (resolving) {
             const label_text = if (live_matches and live_snap.total > 0)
-                fmt("正在检测兼容性 ({d}/{d})…", .{ live_snap.checked, live_snap.total })
+                i18n.fmt(i18n.t().favorites.checking_compat_progress_fmt, .{ .checked = live_snap.checked, .total = live_snap.total })
             else
-                "正在检测兼容性…";
+                i18n.t().favorites.checking_compat;
             dvui.labelNoFmt(@src(), label_text, .{ .align_y = 0.5 }, .{
                 .font = theme.captionFont(),
                 .color_text = .{ .color = theme.colors.muted },
@@ -217,7 +218,7 @@ pub fn draw(
                 if (entry.status == .compatible and entry.version != null) compat_count += 1;
             }
             const cur_sel = state.selectedCount(live_snap);
-            dvui.labelNoFmt(@src(), fmt("兼容 {d} / {d} 项", .{ compat_count, live_snap.entries.len }), .{ .align_y = 0.5 }, .{
+            dvui.labelNoFmt(@src(), i18n.fmt(i18n.t().favorites.compat_count_fmt, .{ .compat = compat_count, .total = live_snap.entries.len }), .{ .align_y = 0.5 }, .{
                 .font = theme.captionFont(),
                 .color_text = .{ .color = theme.colors.muted },
                 .gravity_y = 0.5,
@@ -227,7 +228,7 @@ pub fn draw(
                 .background = false,
             });
             if (compat_count > 0 and cur_sel < compat_count) {
-                if (compactAction(@src(), fmt("{s}-fav-sel-all", .{tag_prefix}), "全选兼容", enabled)) {
+                if (compactAction(@src(), fmt("{s}-fav-sel-all", .{tag_prefix}), i18n.t().favorites.select_all_compat, enabled)) {
                     for (live_snap.entries) |entry| {
                         if (entry.status == .compatible and entry.version != null) {
                             state.setSelected(a, entry.provider, entry.project_id, true);
@@ -236,11 +237,11 @@ pub fn draw(
                 }
             }
             if (cur_sel > 0) {
-                if (compactAction(@src(), fmt("{s}-fav-clear", .{tag_prefix}), "清空", enabled)) {
+                if (compactAction(@src(), fmt("{s}-fav-clear", .{tag_prefix}), i18n.t().favorites.clear, enabled)) {
                     state.clearSelections(a);
                 }
             }
-            if (compactAction(@src(), fmt("{s}-fav-refresh", .{tag_prefix}), "重新检测", enabled)) {
+            if (compactAction(@src(), fmt("{s}-fav-refresh", .{tag_prefix}), i18n.t().favorites.recheck, enabled)) {
                 ctrl.refreshResolve(doc, mc, loader) catch {};
             }
         }
@@ -264,7 +265,7 @@ pub fn draw(
         if (item.kind.supportsGrouping() and item.isUngrouped()) ungrouped_items += 1;
     }
     if (ungrouped_items > 0) {
-        drawGroupSection(a, state, doc, icon_cache, live_snap, live_matches, resolving, null, "未分组", doc.groups.len + 1, enabled, &row_id);
+        drawGroupSection(a, state, doc, icon_cache, live_snap, live_matches, resolving, null, i18n.t().favorites.ungrouped, doc.groups.len + 1, enabled, &row_id);
     }
 }
 
@@ -320,7 +321,7 @@ fn drawGroupSection(
         {
             var toggle: dvui.ButtonWidget = undefined;
             const header_label = if (collapsed and selected_in_group > 0)
-                fmt("{s} ({d}) · 已选 {d}", .{ group_name, total_in_group, selected_in_group })
+                i18n.fmt(i18n.t().favorites.group_selected_fmt, .{ .name = group_name, .total = total_in_group, .selected = selected_in_group })
             else
                 fmt("{s} ({d})", .{ group_name, total_in_group });
             toggle.init(@src(), .{ .draw_focus = false }, .{
@@ -372,7 +373,7 @@ fn drawGroupSection(
 
         if (!resolving and compat_in_group > 0) {
             const all_selected = selected_in_group == compat_in_group;
-            const btn_label = if (all_selected) "取消全选" else "全选分组";
+            const btn_label = if (all_selected) i18n.t().favorites.deselect_all else i18n.t().favorites.select_group;
             if (compactAction(@src(), fmt("fav-grp-toggle-{d}", .{section_index}), btn_label, enabled)) {
                 for (doc.items) |item| {
                     if (!item.kind.supportsGrouping()) continue;
@@ -409,15 +410,15 @@ fn drawGroupSection(
         const interactive = is_compat and enabled;
         const selected = is_compat and state.isSelected(item.provider, item.project_id);
         const status_text: []const u8 = if (resolving)
-            "检测中…"
+            i18n.t().favorites.status_checking
         else if (resolved) |r| switch (r.status) {
-            .compatible => if (r.version) |v| v.name else "兼容",
-            .vanilla_mod_unsupported => "原版不支持模组",
-            .incompatible => "无兼容版本",
-            .manual_only => "需手动下载",
-            .provider_disabled => "未启用 CurseForge",
-            .failed => "检测失败",
-        } else "未检测";
+            .compatible => if (r.version) |v| v.name else i18n.t().favorites.status_compatible,
+            .vanilla_mod_unsupported => i18n.t().favorites.status_vanilla_unsupported,
+            .incompatible => i18n.t().favorites.status_incompatible,
+            .manual_only => i18n.t().favorites.status_manual_only,
+            .provider_disabled => i18n.t().favorites.status_cf_disabled,
+            .failed => i18n.t().favorites.status_failed,
+        } else i18n.t().favorites.status_unchecked;
 
         var card: dvui.ButtonWidget = undefined;
         card.init(@src(), .{ .draw_focus = false, .grayed = !interactive }, .{

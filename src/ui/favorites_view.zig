@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const favorites = @import("../core/favorites.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const resource_icons = @import("resource_icons.zig");
 const transport = @import("../core/content_transport.zig");
@@ -161,14 +162,14 @@ fn providerName(provider: favorites.Provider) []const u8 {
 
 fn failureMessage(err: anyerror) []const u8 {
     return switch (err) {
-        error.EmptyGroupName => "请输入分组名称。",
-        error.GroupNameTooLong => "分组名称过长，请控制在 64 字节以内。",
-        error.DuplicateGroupName => "已存在同名分组，请换一个名称。",
-        error.GroupNotFound => "目标分组不存在或已被删除。",
-        error.TooManyGroups => "分组数量已达上限。",
-        error.TooManyItems => "收藏数量已达上限。",
-        error.GroupingNotSupported => "整合包不支持加入资源分组。",
-        else => fmt("操作失败：{s}", .{@errorName(err)}),
+        error.EmptyGroupName => i18n.t().favorites.err_empty_name,
+        error.GroupNameTooLong => i18n.t().favorites.err_name_too_long,
+        error.DuplicateGroupName => i18n.t().favorites.err_duplicate_name,
+        error.GroupNotFound => i18n.t().favorites.err_group_not_found,
+        error.TooManyGroups => i18n.t().favorites.err_too_many_groups,
+        error.TooManyItems => i18n.t().favorites.err_too_many_items,
+        error.GroupingNotSupported => i18n.t().favorites.err_grouping_unsupported,
+        else => i18n.fmt(i18n.t().favorites.err_generic_fmt, .{ .err = @errorName(err) }),
     };
 }
 
@@ -238,7 +239,7 @@ pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
 
-    if (components.sidebarItem(@src(), "fav-all", fmt("全部 ({d})", .{doc.items.len}), .{
+    if (components.sidebarItem(@src(), "fav-all", i18n.fmt(i18n.t().favorites.all_count_fmt, .{ .count = doc.items.len }), .{
         .icon = dvui.entypo.star,
         .selected = ui.filter_mode == .all,
         .enabled = enabled,
@@ -272,10 +273,10 @@ pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
         .color_border = .{ .color = theme.colors.outline },
     });
 
-    components.hint(@src(), "资源分组");
+    components.hint(@src(), i18n.t().favorites.groups_section);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
 
-    if (components.sidebarAction(@src(), "favorites-new-group", "新建分组", .{
+    if (components.sidebarAction(@src(), "favorites-new-group", i18n.t().favorites.new_group, .{
         .icon = dvui.entypo.plus,
         .enabled = enabled,
     })) {
@@ -283,7 +284,7 @@ pub fn drawSidebar(ui: *Ui, store: *const favorites.Store, enabled: bool) void {
     }
 
     if (ungrouped_count > 0) {
-        if (components.sidebarItem(@src(), "fav-ungrouped", fmt("未分组 ({d})", .{ungrouped_count}), .{
+        if (components.sidebarItem(@src(), "fav-ungrouped", i18n.fmt(i18n.t().favorites.ungrouped_count_fmt, .{ .count = ungrouped_count }), .{
             .icon = dvui.entypo.folder,
             .selected = ui.filter_mode == .ungrouped,
             .enabled = enabled,
@@ -318,15 +319,15 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     }
 
     if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| {
-        components.alert(@src(), "收藏操作失败", failureMessage(err));
+        components.alert(@src(), i18n.t().favorites.op_failed_title, failureMessage(err));
     }
 
     const active_group: ?favorites.Group = if (ui.filter_mode == .group) store.findGroup(ui.selectedGroupId()) else null;
     const heading_text = switch (ui.filter_mode) {
-        .all => "全部收藏",
+        .all => i18n.t().favorites.all_favorites,
         .kind => ui.filter_kind.label(),
-        .ungrouped => "未分组",
-        .group => if (active_group) |g| g.name else "收藏",
+        .ungrouped => i18n.t().favorites.ungrouped,
+        .group => if (active_group) |g| g.name else i18n.t().favorites.default_title,
     };
 
     const root = plain(@src(), .vertical, .{ .expand = .both, .tag = "favorites-page" });
@@ -338,12 +339,12 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         if (active_group) |group| {
             const actions = plain(@src(), .horizontal, .{ .expand = .none, .gravity_x = 1, .gravity_y = 0.5 });
             defer actions.deinit();
-            if (components.iconButton(@src(), "重命名分组", dvui.entypo.pencil, .{
+            if (components.iconButton(@src(), i18n.t().favorites.rename_group, dvui.entypo.pencil, .{
                 .enabled = enabled,
                 .standalone = true,
                 .tag = "favorites-rename-group",
             })) ui.openRenameGroup(group);
-            if (components.iconButton(@src(), "删除分组", dvui.entypo.trash, .{
+            if (components.iconButton(@src(), i18n.t().favorites.delete_group, dvui.entypo.trash, .{
                 .enabled = enabled,
                 .destructive = true,
                 .standalone = true,
@@ -356,16 +357,16 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     }
 
     if (ui.filter_mode == .kind and ui.filter_kind == .modpack) {
-        components.hint(@src(), "整合包不参与资源分组，后续安装新整合包时可直接选用。");
+        components.hint(@src(), i18n.t().favorites.modpacks_no_group_hint);
     } else if (active_group != null) {
-        components.hint(@src(), "仅模组、资源包与光影支持归入自定义分组。");
+        components.hint(@src(), i18n.t().favorites.groupable_kinds_hint);
     }
 
     {
         const search_row = plain(@src(), .vertical, .{ .margin = .{ .y = theme.spacing.card_gap, .h = theme.spacing.card_gap } });
         defer search_row.deinit();
         var input: dvui.TextEntryWidget = undefined;
-        input.init(@src(), .{ .text = .{ .buffer = &ui.search } }, components.entryOptions("搜索收藏", .{
+        input.init(@src(), .{ .text = .{ .buffer = &ui.search } }, components.entryOptions(i18n.t().favorites.search_label, .{
             .tag = "favorites-search",
             .standalone = true,
             .gap_after = 0,
@@ -377,7 +378,7 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         theme.drawEntry(&input, true);
         const placeholder = components.EntryPlaceholder.capture(&input, true);
         theme.deinitEntry(&input);
-        placeholder.draw(@src(), "搜索已收藏的名称、简介或 ID");
+        placeholder.draw(@src(), i18n.t().favorites.search_placeholder);
     }
 
     const scroll = components.scrollArea(@src(), .{ .horizontal = .none, .scroll_info = &ui.scroll }, .{
@@ -497,12 +498,11 @@ pub fn drawPage(ui: *Ui, store: *favorites.Store, enabled: bool) void {
 
     if (shown == 0) {
         if (doc.items.len == 0) {
-            components.emptyState(@src(), "暂无收藏内容，可在「获取整合包」或「下载资源」页面点击星标收藏。");
+            components.emptyState(@src(), i18n.t().favorites.empty_all);
         } else {
-            components.emptyState(@src(), "当前筛选条件下没有匹配的收藏内容。");
+            components.emptyState(@src(), i18n.t().favorites.empty_filtered);
         }
     }
-
 }
 
 fn drawContextGroupItem(
@@ -540,7 +540,7 @@ fn drawContextGroupItem(
         .role = .none,
     });
     if (selected) {
-        components.fixedIcon(@src(), "已选分组", dvui.entypo.check, 14, .{
+        components.fixedIcon(@src(), i18n.t().favorites.selected_group_icon, dvui.entypo.check, 14, .{
             .color_text = .{ .color = theme.colors.accent },
             .gravity_x = 1,
             .gravity_y = 0.5,
@@ -617,7 +617,7 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
         .rect = menu_rect,
         .tag = "favorites-context-menu",
         .role = .menu,
-        .label = .{ .text = "收藏操作" },
+        .label = .{ .text = i18n.t().favorites.actions_role },
         .border = R.all(1),
         .corners = .all(theme.controlRadius()),
         .padding = R.all(pad),
@@ -648,7 +648,7 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             .margin = R.all(0),
             .background = false,
         });
-        dvui.labelNoFmt(@src(), "分配到分组", .{ .align_y = 0.5 }, .{
+        dvui.labelNoFmt(@src(), i18n.t().favorites.assign_group, .{ .align_y = 0.5 }, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.muted },
             .gravity_y = 0.5,
@@ -671,7 +671,7 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 .border = R.all(0),
             });
             defer scroll.deinit();
-            if (drawContextGroupItem("未分组", 1000, is_ungrouped, item_h)) {
+            if (drawContextGroupItem(i18n.t().favorites.ungrouped, 1000, is_ungrouped, item_h)) {
                 clear_groups = true;
             }
             for (doc.groups, 0..) |group, g_idx| {
@@ -681,7 +681,7 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 }
             }
         } else {
-            if (drawContextGroupItem("未分组", 1000, is_ungrouped, item_h)) {
+            if (drawContextGroupItem(i18n.t().favorites.ungrouped, 1000, is_ungrouped, item_h)) {
                 clear_groups = true;
             }
             for (doc.groups, 0..) |group, g_idx| {
@@ -729,7 +729,7 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             .id_extra = 0,
             .tag = "favorites-ctx-remove",
             .role = .menu_item,
-            .label = .{ .text = "取消收藏" },
+            .label = .{ .text = i18n.t().favorites.unfavorite },
             .expand = .horizontal,
             .min_size_content = .{ .h = item_h },
             .max_size_content = .height(item_h),
@@ -750,11 +750,11 @@ fn drawContextMenu(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 .background = false,
             });
             defer row.deinit();
-            components.fixedIcon(@src(), "取消收藏", dvui.entypo.trash, 15, .{
+            components.fixedIcon(@src(), i18n.t().favorites.unfavorite, dvui.entypo.trash, 15, .{
                 .color_text = .{ .color = theme.colors.danger },
                 .margin = .{ .w = 10 },
             });
-            dvui.labelNoFmt(@src(), "取消收藏", .{ .align_y = 0.5 }, .{
+            dvui.labelNoFmt(@src(), i18n.t().favorites.unfavorite, .{ .align_y = 0.5 }, .{
                 .font = theme.bodyFont(),
                 .color_text = .{ .color = theme.colors.danger },
                 .gravity_y = 0.5,
@@ -783,22 +783,22 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
     switch (ui.modal_mode) {
         .none => {},
         .create_group => {
-            const win = components.modalWithClose(@src(), "新建分组", 280, &open);
+            const win = components.modalWithClose(@src(), i18n.t().favorites.new_group, 280, &open);
             defer win.deinit();
             if (!open) {
                 ui.closeModal();
                 return;
             }
             const action = components.modalFormActions(@src(), .{
-                .save_label = "创建",
+                .save_label = i18n.t().favorites.create_btn,
                 .save_enabled = enabled and std.mem.trim(u8, sliceZ(&ui.modal_name), " \t\r\n").len > 0,
             });
             const body = plain(@src(), .vertical, .{ .expand = .both });
             defer body.deinit();
-            components.fieldLabel(@src(), "分组名称");
+            components.fieldLabel(@src(), i18n.t().favorites.group_name_label);
             {
                 var input: dvui.TextEntryWidget = undefined;
-                input.init(@src(), .{ .text = .{ .buffer = &ui.modal_name } }, components.entryOptions("分组名称", .{
+                input.init(@src(), .{ .text = .{ .buffer = &ui.modal_name } }, components.entryOptions(i18n.t().favorites.group_name_label, .{
                     .tag = "favorites-group-name",
                     .gap_after = 0,
                 }));
@@ -809,7 +809,7 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
                 theme.drawEntry(&input, false);
                 const placeholder = components.EntryPlaceholder.capture(&input, true);
                 theme.deinitEntry(&input);
-                placeholder.draw(@src(), "例如：性能优化、生电必备、画质光影");
+                placeholder.draw(@src(), i18n.t().favorites.group_name_placeholder);
             }
             switch (action) {
                 .cancel => ui.closeModal(),
@@ -828,20 +828,20 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             }
         },
         .rename_group => {
-            const win = components.modalWithClose(@src(), "重命名分组", 280, &open);
+            const win = components.modalWithClose(@src(), i18n.t().favorites.rename_group, 280, &open);
             defer win.deinit();
             if (!open) {
                 ui.closeModal();
                 return;
             }
             const action = components.modalFormActions(@src(), .{
-                .save_label = "保存",
+                .save_label = i18n.t().common.save,
                 .save_enabled = enabled and std.mem.trim(u8, sliceZ(&ui.modal_name), " \t\r\n").len > 0,
             });
             const body = plain(@src(), .vertical, .{ .expand = .both });
             defer body.deinit();
-            components.fieldLabel(@src(), "分组名称");
-            _ = components.entry(@src(), "分组名称", &ui.modal_name, .{ .tag = "favorites-rename-input", .gap_after = 0 });
+            components.fieldLabel(@src(), i18n.t().favorites.group_name_label);
+            _ = components.entry(@src(), i18n.t().favorites.group_name_label, &ui.modal_name, .{ .tag = "favorites-rename-input", .gap_after = 0 });
             switch (action) {
                 .cancel => ui.closeModal(),
                 .save => {
@@ -856,19 +856,19 @@ pub fn drawModal(ui: *Ui, store: *favorites.Store, enabled: bool) void {
             }
         },
         .delete_group => {
-            const win = components.modalWithClose(@src(), "删除分组", 220, &open);
+            const win = components.modalWithClose(@src(), i18n.t().favorites.delete_group, 220, &open);
             defer win.deinit();
             if (!open) {
                 ui.closeModal();
                 return;
             }
             const actions = components.modalActions(@src(), 2);
-            const cancel = actions.action(@src(), 0, "取消", .{});
-            const confirm = actions.action(@src(), 1, "删除", .{ .enabled = enabled, .destructive = true });
+            const cancel = actions.action(@src(), 0, i18n.t().common.cancel, .{});
+            const confirm = actions.action(@src(), 1, i18n.t().common.delete, .{ .enabled = enabled, .destructive = true });
             actions.deinit();
             const body = plain(@src(), .vertical, .{ .expand = .both });
             defer body.deinit();
-            components.text(@src(), fmt("确定要删除分组「{s}」吗？删除后不会取消收藏，分组内的资源会自动移入「未分组」。", .{sliceZ(&ui.modal_name)}), theme.colors.foreground);
+            components.text(@src(), i18n.fmt(i18n.t().favorites.delete_group_confirm_fmt, .{ .name = sliceZ(&ui.modal_name) }), theme.colors.foreground);
             if (cancel) {
                 ui.closeModal();
             } else if (confirm) {

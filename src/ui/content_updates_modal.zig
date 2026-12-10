@@ -7,6 +7,7 @@ const local = @import("../core/local_content.zig");
 const updater = @import("../application/content_updater.zig");
 const mods_snapshot = @import("../application/mods_snapshot.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const resource_icons = @import("resource_icons.zig");
 
@@ -87,9 +88,9 @@ pub const State = struct {
 
 fn kindTitle(kind: local.Kind) []const u8 {
     return switch (kind) {
-        .mod => "模组",
-        .resourcepack => "资源包",
-        .shader => "光影",
+        .mod => i18n.t().updates.kind_mod,
+        .resourcepack => i18n.t().updates.kind_resourcepack,
+        .shader => i18n.t().updates.kind_shader,
     };
 }
 
@@ -126,21 +127,21 @@ pub fn drawModal(
         state.seedFromSnapshot(check);
     }
 
-    const modal = components.modalWithClose(@src(), fmt("检查{s}更新", .{kindTitle(kind)}), 560, &state.open);
+    const modal = components.modalWithClose(@src(), i18n.fmt(i18n.t().updates.modal_title_fmt, .{ .kind = kindTitle(kind) }), 560, &state.open);
     defer modal.deinit();
 
     if (upgrading) {
         const msg = if (upgrade.current_item.len != 0)
-            fmt("正在更新 ({d}/{d})：{s}", .{ upgrade.completed, upgrade.total, upgrade.current_item })
+            i18n.fmt(i18n.t().updates.updating_item_fmt, .{ .completed = upgrade.completed, .total = upgrade.total, .item = upgrade.current_item })
         else
-            fmt("正在更新 ({d}/{d})…", .{ upgrade.completed, upgrade.total });
+            i18n.fmt(i18n.t().updates.updating_progress_fmt, .{ .completed = upgrade.completed, .total = upgrade.total });
         components.text(@src(), msg, theme.colors.foreground);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.detail_gap) });
-        components.hint(@src(), "更新在后台安全执行，您可以点击「后台运行」继续使用其他页面。");
+        components.hint(@src(), i18n.t().updates.updating_bg_hint);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
         const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
         defer footer.deinit();
-        if (components.button(@src(), "后台运行", .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "updates-background" })) {
+        if (components.button(@src(), i18n.t().updates.run_in_background, .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "updates-background" })) {
             state.open = false;
         }
         return;
@@ -148,30 +149,30 @@ pub fn drawModal(
 
     if (checking) {
         const msg = if (check.total > 0)
-            fmt("正在检测更新 ({d}/{d})…", .{ check.checked, check.total })
+            i18n.fmt(i18n.t().updates.checking_progress_fmt, .{ .checked = check.checked, .total = check.total })
         else
-            "正在准备检测更新…";
+            i18n.t().updates.preparing_check;
         components.text(@src(), msg, theme.colors.foreground);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.detail_gap) });
-        components.hint(@src(), "正在对比已安装资源与 Modrinth / CurseForge 最新兼容版本。");
+        components.hint(@src(), i18n.t().updates.checking_hint);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
         const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
         defer footer.deinit();
-        if (components.button(@src(), "关闭", .{ .placement = .footer, .gravity_x = 1, .min_width = 112, .tag = "updates-checking-close" })) {
+        if (components.button(@src(), i18n.t().common.close, .{ .placement = .footer, .gravity_x = 1, .min_width = 112, .tag = "updates-checking-close" })) {
             state.open = false;
         }
         return;
     }
 
     if (!check_matches or check.phase != .ready) {
-        components.hint(@src(), fmt("点击下方按钮检测「{s}」中已安装的{s}更新。", .{ instance.name, kindTitle(kind) }));
+        components.hint(@src(), i18n.fmt(i18n.t().updates.idle_hint_fmt, .{ .instance = instance.name, .kind = kindTitle(kind) }));
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
         const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
         defer footer.deinit();
-        if (components.button(@src(), "关闭", .{ .placement = .footer, .min_width = 112, .tag = "updates-idle-close" })) {
+        if (components.button(@src(), i18n.t().common.close, .{ .placement = .footer, .min_width = 112, .tag = "updates-idle-close" })) {
             state.open = false;
         }
-        if (components.button(@src(), "开始检测", .{ .primary = true, .enabled = allow_mutations and !snapshot.busy, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "updates-start-check" })) {
+        if (components.button(@src(), i18n.t().updates.start_check, .{ .primary = true, .enabled = allow_mutations and !snapshot.busy, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "updates-start-check" })) {
             ctrl.startCheck(instance, kind, entries) catch |err| {
                 state.failure = err;
             };
@@ -185,26 +186,26 @@ pub fn drawModal(
 
     if (updatable == 0) {
         const summary = if (check.total == 0)
-            fmt("当前实例尚无已安装的{s}。", .{kindTitle(kind)})
+            i18n.fmt(i18n.t().updates.empty_installed_fmt, .{ .kind = kindTitle(kind) })
         else if (up_to_date > 0)
-            fmt("已检测 {d} 项，全部受管及可识别{s}均为最新版本。", .{ check.total, kindTitle(kind) })
+            i18n.fmt(i18n.t().updates.all_up_to_date_fmt, .{ .total = check.total, .kind = kindTitle(kind) })
         else
-            fmt("已检测 {d} 项，未发现可更新的受管或 Modrinth {s}。", .{ check.total, kindTitle(kind) });
+            i18n.fmt(i18n.t().updates.no_updatable_fmt, .{ .total = check.total, .kind = kindTitle(kind) });
         components.text(@src(), summary, theme.colors.foreground);
         if (pack_managed > 0) {
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.detail_gap) });
-            components.hint(@src(), fmt("另有 {d} 项由整合包统一管理，暂不单独升级。", .{pack_managed}));
+            components.hint(@src(), i18n.fmt(i18n.t().updates.pack_managed_hint_fmt, .{ .count = pack_managed }));
         }
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
         const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
         defer footer.deinit();
-        if (components.button(@src(), "重新检测", .{ .enabled = allow_mutations and !snapshot.busy, .placement = .footer, .min_width = 112, .tag = "updates-recheck-empty" })) {
+        if (components.button(@src(), i18n.t().updates.recheck, .{ .enabled = allow_mutations and !snapshot.busy, .placement = .footer, .min_width = 112, .tag = "updates-recheck-empty" })) {
             state.clearSelection();
             ctrl.startCheck(instance, kind, entries) catch |err| {
                 state.failure = err;
             };
         }
-        if (components.button(@src(), "关闭", .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 112, .tag = "updates-empty-close" })) {
+        if (components.button(@src(), i18n.t().common.close, .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 112, .tag = "updates-empty-close" })) {
             state.open = false;
         }
         return;
@@ -229,9 +230,9 @@ pub fn drawModal(
         defer bar.deinit();
 
         const summary = if (pack_managed > 0)
-            fmt("发现 {d} 项可更新 · {d} 项由整合包管理", .{ updatable, pack_managed })
+            i18n.fmt(i18n.t().updates.found_with_pack_fmt, .{ .updatable = updatable, .pack_managed = pack_managed })
         else
-            fmt("发现 {d} 项可更新（共检测 {d} 项）", .{ updatable, check.total });
+            i18n.fmt(i18n.t().updates.found_total_fmt, .{ .updatable = updatable, .total = check.total });
         dvui.labelNoFmt(@src(), summary, .{ .ellipsize = true, .align_y = 0.5 }, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.muted },
@@ -244,14 +245,14 @@ pub fn drawModal(
         });
 
         const all_selected = selected_count == updatable;
-        if (compactAction(@src(), "updates-toggle-all", if (all_selected) "取消全选" else "全选", allow_mutations)) {
+        if (compactAction(@src(), "updates-toggle-all", if (all_selected) i18n.t().updates.deselect_all else i18n.t().updates.select_all, allow_mutations)) {
             for (check.candidates) |c| {
                 if (c.status == .update_available and c.latest_version != null) {
                     state.setSelected(c.local_path, !all_selected);
                 }
             }
         }
-        if (compactAction(@src(), "updates-recheck", "重新检测", allow_mutations and !snapshot.busy)) {
+        if (compactAction(@src(), "updates-recheck", i18n.t().updates.recheck, allow_mutations and !snapshot.busy)) {
             state.clearSelection();
             ctrl.startCheck(instance, kind, entries) catch |err| {
                 state.failure = err;
@@ -294,14 +295,14 @@ pub fn drawModal(
         });
         defer footer.deinit();
 
-        if (components.button(@src(), "关闭", .{ .placement = .footer, .min_width = 112, .tag = "updates-close" })) {
+        if (components.button(@src(), i18n.t().common.close, .{ .placement = .footer, .min_width = 112, .tag = "updates-close" })) {
             state.open = false;
         }
         const can_upgrade = allow_mutations and snapshot.can_mutate and !snapshot.recovery_required and selected_count > 0;
         const action_label = if (selected_count > 0)
-            fmt("更新所选 ({d})", .{selected_count})
+            i18n.fmt(i18n.t().updates.update_selected_count_fmt, .{ .count = selected_count })
         else
-            "更新所选";
+            i18n.t().updates.update_selected;
         if (components.button(@src(), action_label, .{
             .primary = true,
             .enabled = can_upgrade,
@@ -407,9 +408,9 @@ fn drawCandidateCard(
         defer info.deinit();
 
         const title_text = if (!c.enabled)
-            fmt("{s} · 已禁用", .{c.name})
+            i18n.fmt(i18n.t().updates.item_disabled_fmt, .{ .name = c.name })
         else if (c.identified_via_hash)
-            fmt("{s} · 哈希识别", .{c.name})
+            i18n.fmt(i18n.t().updates.item_hash_matched_fmt, .{ .name = c.name })
         else
             c.name;
 
@@ -423,7 +424,7 @@ fn drawCandidateCard(
             .background = false,
         });
 
-        const current_ver = c.current_version orelse "当前版本";
+        const current_ver = c.current_version orelse i18n.t().updates.current_version;
         dvui.labelNoFmt(@src(), fmt("{s}  →  {s}", .{ current_ver, latest.name }), .{ .ellipsize = true }, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.accent },

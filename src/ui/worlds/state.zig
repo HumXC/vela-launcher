@@ -6,6 +6,7 @@ const worlds = @import("../../core/worlds.zig");
 const worlds_manager = @import("../../application/worlds_manager.zig");
 const local_time = @import("../local_time.zig");
 const components = @import("../components.zig");
+const i18n = @import("../i18n.zig");
 const A = std.mem.Allocator;
 const Part = @FieldType(worlds.BackupRef, "part");
 
@@ -305,42 +306,41 @@ pub const fmt = components.fmt;
 
 pub fn failureText(err: anyerror) []const u8 {
     return switch (err) {
-        error.WorldLocked => "此存档正在游玩，请退出世界后再操作。",
-        error.WorldLockUnsupported => "此文件系统无法安全锁定存档，暂时不能修改。",
-        error.WorldLockChanged => "存档的使用状态已改变，请刷新后重试。",
-        error.InstanceRunning => "实例正在运行，请结束游戏后再修改存档。",
-        error.InstanceBusy, error.Busy => "实例有其他操作进行中，请稍后重试。",
-        error.SelectionChanged => "实例或存档已切换，请重新选择。",
-        error.InstanceNotFound => "目标实例不存在，请重新选择。",
-        error.TargetRequired => "请先选择目标实例。",
-        else => @import("../error_text.zig").common(err) orelse fmt("操作失败：{s}", .{@errorName(err)}),
+        error.WorldLocked => i18n.t().worlds.err_locked,
+        error.WorldLockUnsupported => i18n.t().worlds.err_lock_unsupported,
+        error.WorldLockChanged => i18n.t().worlds.err_lock_changed,
+        error.InstanceRunning => i18n.t().worlds.err_instance_running,
+        error.InstanceBusy, error.Busy => i18n.t().worlds.err_busy,
+        error.SelectionChanged => i18n.t().worlds.err_selection_changed,
+        error.InstanceNotFound => i18n.t().worlds.err_instance_not_found,
+        error.TargetRequired => i18n.t().worlds.err_target_required,
+        else => @import("../error_text.zig").common(err) orelse i18n.fmt(i18n.t().worlds.err_generic_fmt, .{ .err = @errorName(err) }),
     };
 }
 
 pub fn operationText(operation: ?worlds.Operation) []const u8 {
     return if (operation) |value| switch (value) {
-        .backup => "世界备份",
-        .restore => "恢复前数据",
-        .copy => "复制前数据",
-        .rename => "文件夹重命名前数据",
-        .rename_display_name => "显示名称修改前数据",
-        .delete => "删除前数据",
-    } else "来源未知";
+        .backup => i18n.t().worlds.backup_op_backup,
+        .restore => i18n.t().worlds.backup_op_restore,
+        .copy => i18n.t().worlds.backup_op_copy,
+        .rename => i18n.t().worlds.backup_op_rename,
+        .rename_display_name => i18n.t().worlds.backup_op_rename_display,
+        .delete => i18n.t().worlds.backup_op_delete,
+    } else i18n.t().worlds.backup_op_unknown;
 }
 pub fn timestamp(ms: i64) []const u8 {
-    const buffer = dvui.currentWindow().arena().alloc(u8, 16) catch return "未知";
-    return local_time.format(buffer, ms) orelse "未知";
+    const buffer = dvui.currentWindow().arena().alloc(u8, 16) catch return i18n.t().worlds.unknown;
+    return local_time.format(buffer, ms) orelse i18n.t().worlds.unknown;
 }
 pub fn title(operation: Operation) []const u8 {
     return switch (operation) {
-        .copy => "复制世界",
-        .rename_display => "修改显示名称",
-        .rename_folder => "修改文件夹名",
-        .restore => "恢复世界",
-        .delete => "删除世界",
+        .copy => i18n.t().worlds.op_copy_title,
+        .rename_display => i18n.t().worlds.op_rename_display_title,
+        .rename_folder => i18n.t().worlds.op_rename_folder_title,
+        .restore => i18n.t().worlds.op_restore_title,
+        .delete => i18n.t().worlds.op_delete_title,
     };
 }
-
 
 const SelectionSync = enum { unchanged, scanned, deferred };
 

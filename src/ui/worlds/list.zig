@@ -6,6 +6,7 @@ const worlds = @import("../../core/worlds.zig");
 const worlds_manager = @import("../../application/worlds_manager.zig");
 const theme = @import("../theme.zig");
 const components = @import("../components.zig");
+const i18n = @import("../i18n.zig");
 const card_grid = @import("../card_grid.zig");
 const state = @import("state.zig");
 const R = dvui.Rect;
@@ -79,7 +80,7 @@ pub fn drawSidebar(ui: *Ui, doc: *const config.Document, manager: *worlds_manage
     const allowed = sidebarEnabled(ui, snapshot, enabled);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (doc.instances.len == 0) components.emptyState(@src(), "尚无实例");
+    if (doc.instances.len == 0) components.emptyState(@src(), i18n.t().worlds.no_instances);
     for (doc.instances) |instance| {
         const selected = sameId(doc.selected_instance, instance.id);
         if (components.sidebarInstanceItem(@src(), instance, .{ .selected = selected, .enabled = allowed }) and !selected) queueSidebarSelect(ui, instance.id, snapshot, enabled) catch |err| {
@@ -94,9 +95,9 @@ fn drawHeader(ui: *Ui, doc: *const config.Document, snapshot: worlds_manager.Sna
     const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = theme.sizing.control_height }, .padding = R.all(0), .margin = R.all(0), .background = false });
     {
         const heading = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .background = false });
-        components.title(@src(), "存档");
+        components.title(@src(), i18n.t().worlds.title);
         if (selectedInstance(doc)) |instance| {
-            const subtitle = fmt("{s} · {d} 个存档", .{ instance.name, snapshot.worlds.len });
+            const subtitle = i18n.fmt(i18n.t().worlds.subtitle_fmt, .{ .instance = instance.name, .count = snapshot.worlds.len });
             if (header.data().contentRect().w < theme.style.layout.world_compact_width)
                 components.hint(@src(), subtitle)
             else
@@ -107,7 +108,7 @@ fn drawHeader(ui: *Ui, doc: *const config.Document, snapshot: worlds_manager.Sna
     if (snapshot.worker_active) {
         const task = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .x = theme.spacing.row_gap }, .background = false });
         defer task.deinit();
-        dvui.labelNoFmt(@src(), if (snapshot.loading) "正在读取存档…" else "正在处理存档…", .{ .align_y = 0.5 }, .{
+        dvui.labelNoFmt(@src(), if (snapshot.loading) i18n.t().worlds.loading_worlds else i18n.t().worlds.processing_worlds, .{ .align_y = 0.5 }, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.muted },
             .gravity_y = 0.5,
@@ -115,27 +116,28 @@ fn drawHeader(ui: *Ui, doc: *const config.Document, snapshot: worlds_manager.Sna
             .margin = .{ .w = theme.spacing.row_gap },
             .background = false,
         });
-        if (components.iconButton(@src(), "取消当前任务", dvui.entypo.cross, .{ .standalone = true, .tag = "world-cancel", .enabled = enabled })) ui.cancel_queued = true;
+        if (components.iconButton(@src(), i18n.t().worlds.cancel_task, dvui.entypo.cross, .{ .standalone = true, .tag = "world-cancel", .enabled = enabled })) ui.cancel_queued = true;
     }
     actions.deinit();
 }
 
-
 fn worldMode(world: worlds.World) []const u8 {
-    if (world.metadata.hardcore orelse false) return "极限模式";
+    const w = i18n.t().worlds;
+    if (world.metadata.hardcore orelse false) return w.mode_hardcore;
     return switch (world.metadata.game_type orelse -1) {
-        0 => "生存模式",
-        1 => "创造模式",
-        2 => "冒险模式",
-        3 => "旁观模式",
-        else => "游戏模式未知",
+        0 => w.mode_survival,
+        1 => w.mode_creative,
+        2 => w.mode_adventure,
+        3 => w.mode_spectator,
+        else => w.mode_unknown,
     };
 }
 fn worldStatus(world: worlds.World) ?[]const u8 {
+    const w = i18n.t().worlds;
     return switch (world.access) {
-        .in_use => "正在游玩",
-        .unavailable => "无法确认使用状态",
-        .available => if (world.metadata_status != .valid) "存档信息无法读取" else null,
+        .in_use => w.status_playing,
+        .unavailable => w.status_lock_unavailable,
+        .available => if (world.metadata_status != .valid) w.status_unreadable else null,
     };
 }
 
@@ -242,7 +244,7 @@ fn drawContextMenu(ui: *Ui, doc: *const config.Document, source: config.Instance
         .rect = .{ .x = x, .y = y, .w = menu_w, .h = menu_h },
         .tag = "worlds-context-menu",
         .role = .menu,
-        .label = .{ .text = "存档操作" },
+        .label = .{ .text = i18n.t().worlds.actions_role },
         .border = R.all(1),
         .corners = .all(theme.controlRadius()),
         .padding = R.all(pad),
@@ -263,35 +265,35 @@ fn drawContextMenu(ui: *Ui, doc: *const config.Document, source: config.Instance
     });
     defer menu_col.deinit();
 
-    if (drawContextMenuItem(0, "world-backup", "备份", dvui.entypo.box, item_h, can_mutate, false)) {
+    if (drawContextMenuItem(0, "world-backup", i18n.t().worlds.action_backup, dvui.entypo.box, item_h, can_mutate, false)) {
         ui.queueRequest(source, .{ .backup = world.folder }) catch |err| {
             ui.failure = err;
         };
         ui.closeContextMenu();
         return;
     }
-    if (drawContextMenuItem(1, "world-copy", "复制到实例", dvui.entypo.copy, item_h, can_mutate and doc.instances.len > 1, false)) {
+    if (drawContextMenuItem(1, "world-copy", i18n.t().worlds.action_copy, dvui.entypo.copy, item_h, can_mutate and doc.instances.len > 1, false)) {
         ui.openWorld(.copy, source, world) catch |err| {
             ui.failure = err;
         };
         ui.closeContextMenu();
         return;
     }
-    if (drawContextMenuItem(2, "world-rename", "重命名", dvui.entypo.pencil, item_h, can_mutate and world.metadata_status == .valid, false)) {
+    if (drawContextMenuItem(2, "world-rename", i18n.t().worlds.action_rename, dvui.entypo.pencil, item_h, can_mutate and world.metadata_status == .valid, false)) {
         ui.openWorld(.rename_display, source, world) catch |err| {
             ui.failure = err;
         };
         ui.closeContextMenu();
         return;
     }
-    if (drawContextMenuItem(3, "world-rename-folder", "修改文件夹", dvui.entypo.documents, item_h, can_mutate, false)) {
+    if (drawContextMenuItem(3, "world-rename-folder", i18n.t().worlds.action_rename_folder, dvui.entypo.documents, item_h, can_mutate, false)) {
         ui.openWorld(.rename_folder, source, world) catch |err| {
             ui.failure = err;
         };
         ui.closeContextMenu();
         return;
     }
-    if (drawContextMenuItem(4, "world-open", "打开目录", dvui.entypo.folder, item_h, can_view, false)) {
+    if (drawContextMenuItem(4, "world-open", i18n.t().worlds.action_open_dir, dvui.entypo.folder, item_h, can_view, false)) {
         ui.queueDirectoryOpen(source, world.folder) catch |err| {
             ui.failure = err;
         };
@@ -311,7 +313,7 @@ fn drawContextMenu(ui: *Ui, doc: *const config.Document, source: config.Instance
     });
     divider.deinit();
 
-    if (drawContextMenuItem(5, "world-delete", "删除", dvui.entypo.trash, item_h, can_mutate, true)) {
+    if (drawContextMenuItem(5, "world-delete", i18n.t().common.delete, dvui.entypo.trash, item_h, can_mutate, true)) {
         ui.openWorld(.delete, source, world) catch |err| {
             ui.failure = err;
         };
@@ -336,15 +338,15 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     defer root.deinit();
     drawHeader(ui, doc, snapshot, controls_enabled);
     const source = snapshot.instance orelse {
-        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureText(err));
-        if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取存档失败", failureText(err));
-        components.emptyState(@src(), if (doc.instances.len == 0) "尚无实例" else if (ui.entry_refresh_pending) "正在读取存档…" else "从左侧选择一个实例");
+        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().worlds.op_failed_title, failureText(err));
+        if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), i18n.t().worlds.load_failed_title, failureText(err));
+        components.emptyState(@src(), if (doc.instances.len == 0) i18n.t().worlds.no_instances else if (ui.entry_refresh_pending) i18n.t().worlds.loading_worlds else i18n.t().worlds.select_instance_hint);
         return;
     };
     const desired = selectedInstance(doc);
     const current = if (desired) |v| sameInstance(v, source) else false;
     if (!current) {
-        components.text(@src(), "正在切换实例…", theme.colors.muted);
+        components.text(@src(), i18n.t().worlds.switching_instance, theme.colors.muted);
         return;
     }
     const can_view = controls_enabled and !ui.select_queued and ui.draft == null;
@@ -360,45 +362,45 @@ pub fn drawWithEnabled(ui: *Ui, doc: *const config.Document, manager: *worlds_ma
     {
         const scroll = components.scrollBody(@src());
         defer scroll.deinit();
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureText(err));
-    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取存档失败", failureText(err));
-    if (snapshot.worlds.len == 0 and !snapshot.loading) components.emptyState(@src(), "此实例还没有存档");
-    var budget: usize = preview_limit;
-    {
-        const minimum_width = worldCardMinWidth();
-        var grid = card_grid.init(@src(), snapshot.worlds.len, .{ .min_width = minimum_width, .max_columns = 2, .row_height = theme.style.cards.world_height, .tag = "world-card-grid" });
-        defer grid.deinit();
-        for (snapshot.worlds, 0..) |world, index| {
-            const selected = sameId(ui.selected_world, world.folder);
-            if (selected) selected_world = world;
-            const slot = grid.cell(@src(), index, world.folder);
-            if (drawWorldCard(@src(), world, snapshot.previews, &budget, grid.cardWidth(index), minimum_width, selected, can_view, false)) {
-                ui.selectWorld(world.folder) catch |err| {
-                    ui.failure = err;
-                };
-                selected_world = world;
-            }
-            if (can_view) {
-                const card_rect = slot.data().borderRectScale().r;
-                for (dvui.events()) |*event| {
-                    if (!event.handled and event.evt == .mouse and event.evt.mouse.action == .press and event.evt.mouse.button == .right and card_rect.contains(event.evt.mouse.p)) {
-                        event.handle(@src(), slot.data());
-                        ui.selectWorld(world.folder) catch |err| {
-                            ui.failure = err;
-                        };
-                        selected_world = world;
-                        const window_scale = dvui.windowRectScale();
-                        const pos: dvui.Point.Natural = .cast(window_scale.pointFromPhysical(event.evt.mouse.p));
-                        ui.openContextMenu(world.folder, pos) catch |err| {
-                            ui.failure = err;
-                        };
-                        break;
+        if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().worlds.op_failed_title, failureText(err));
+        if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), i18n.t().worlds.load_failed_title, failureText(err));
+        if (snapshot.worlds.len == 0 and !snapshot.loading) components.emptyState(@src(), i18n.t().worlds.empty_worlds);
+        var budget: usize = preview_limit;
+        {
+            const minimum_width = worldCardMinWidth();
+            var grid = card_grid.init(@src(), snapshot.worlds.len, .{ .min_width = minimum_width, .max_columns = 2, .row_height = theme.style.cards.world_height, .tag = "world-card-grid" });
+            defer grid.deinit();
+            for (snapshot.worlds, 0..) |world, index| {
+                const selected = sameId(ui.selected_world, world.folder);
+                if (selected) selected_world = world;
+                const slot = grid.cell(@src(), index, world.folder);
+                if (drawWorldCard(@src(), world, snapshot.previews, &budget, grid.cardWidth(index), minimum_width, selected, can_view, false)) {
+                    ui.selectWorld(world.folder) catch |err| {
+                        ui.failure = err;
+                    };
+                    selected_world = world;
+                }
+                if (can_view) {
+                    const card_rect = slot.data().borderRectScale().r;
+                    for (dvui.events()) |*event| {
+                        if (!event.handled and event.evt == .mouse and event.evt.mouse.action == .press and event.evt.mouse.button == .right and card_rect.contains(event.evt.mouse.p)) {
+                            event.handle(@src(), slot.data());
+                            ui.selectWorld(world.folder) catch |err| {
+                                ui.failure = err;
+                            };
+                            selected_world = world;
+                            const window_scale = dvui.windowRectScale();
+                            const pos: dvui.Point.Natural = .cast(window_scale.pointFromPhysical(event.evt.mouse.p));
+                            ui.openContextMenu(world.folder, pos) catch |err| {
+                                ui.failure = err;
+                            };
+                            break;
+                        }
                     }
                 }
+                slot.deinit();
             }
-            slot.deinit();
         }
-    }
     }
     drawContextMenu(ui, doc, source, snapshot.worlds, enabled, can_view);
 }
@@ -425,7 +427,7 @@ fn drawBackups(ui: *Ui, source: config.Instance, selected_world: ?worlds.World, 
 
     // Reserve the backup dock before the world list expands into the remaining space.
     const compact_height = dvui.windowRect().h < theme.style.layout.compact_height;
-    const panel_title = if (selected_world != null) fmt("备份 · {d}", .{count}) else fmt("已删除存档的备份 · {d}", .{count});
+    const panel_title = if (selected_world != null) i18n.fmt(i18n.t().worlds.backups_title_fmt, .{ .count = count }) else i18n.fmt(i18n.t().worlds.deleted_backups_title_fmt, .{ .count = count });
     const section = components.disclosurePanel(@src(), "world-backups-toggle", panel_title, &ui.backups_expanded, .{ .tag = "world-backups", .gravity_y = 1, .margin = .{ .y = if (compact_height) theme.spacing.detail_gap else theme.spacing.section_gap } });
     defer section.deinit();
     const compact = section.data().contentRect().w < theme.style.layout.world_compact_width;
@@ -455,11 +457,11 @@ fn drawBackups(ui: *Ui, source: config.Instance, selected_world: ?worlds.World, 
             const caption = if (backup.source_folder) |folder|
                 fmt("{s} · {s}", .{ folder, operationText(backup.operation) })
             else
-                fmt("{s} · 记录：{s}", .{ operationText(backup.operation), backup.id });
+                i18n.fmt(i18n.t().worlds.backup_record_fmt, .{ .op = operationText(backup.operation), .id = backup.id });
             dvui.labelNoFmt(@src(), caption, .{ .ellipsize = true }, .{ .font = theme.captionFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false, .color_text = .{ .color = theme.colors.muted } });
-            if (backup.part == .overwritten) components.hint(@src(), if (compact) "已替换" else "被替换数据");
-            if (!sameId(backup.source_instance, source.id) and backup.source_instance != null) components.hint(@src(), fmt("来源实例：{s}", .{backup.source_instance.?}));
-            if (!backupRestorable(backup)) components.hint(@src(), "备份信息不可用，无法安全恢复");
+            if (backup.part == .overwritten) components.hint(@src(), if (compact) i18n.t().worlds.part_overwritten_compact else i18n.t().worlds.part_overwritten);
+            if (!sameId(backup.source_instance, source.id) and backup.source_instance != null) components.hint(@src(), i18n.fmt(i18n.t().worlds.source_instance_fmt, .{ .id = backup.source_instance.? }));
+            if (!backupRestorable(backup)) components.hint(@src(), i18n.t().worlds.backup_unrestorable);
             const info_id = info.data().id;
             const info_rect = info.data().borderRectScale().r;
             info.deinit();
@@ -475,7 +477,7 @@ fn drawBackups(ui: *Ui, source: config.Instance, selected_world: ?worlds.World, 
             break :blk true;
         };
         const can_restore = enabled and backupRestorable(backup) and target_available;
-        const restore_clicked = components.button(@src(), "恢复", .{ .tag = restore_tag, .placement = .footer, .min_width = theme.style.sizing.list_action_width, .enabled = can_restore });
+        const restore_clicked = components.button(@src(), i18n.t().common.restore, .{ .tag = restore_tag, .placement = .footer, .min_width = theme.style.sizing.list_action_width, .enabled = can_restore });
         if (restore_clicked) ui.openBackup(source, backup) catch |err| {
             ui.failure = err;
         };
@@ -491,7 +493,7 @@ pub const PickerAction = union(enum) {
 
 fn worldCardMinWidth() f32 {
     const text_inset = theme.style.cards.world_preview + 2 * theme.spacing.panel_compact_padding + theme.spacing.card_gap + theme.sizing.selection_diameter + theme.spacing.detail_gap;
-    return @max(theme.style.layout.world_min_width, text_inset + theme.captionFont().textSize("最后游玩：2026-10-07 13:42").w);
+    return @max(theme.style.layout.world_min_width, text_inset + theme.captionFont().textSize(i18n.t().worlds.last_played_sample).w);
 }
 
 fn drawWorldCard(
@@ -505,11 +507,11 @@ fn drawWorldCard(
     enabled: bool,
     show_check: bool,
 ) bool {
-    const date = if (world.metadata.last_played_ms) |ms| timestamp(ms) else "未知";
+    const date = if (world.metadata.last_played_ms) |ms| timestamp(ms) else i18n.t().worlds.unknown;
     const full_description = if (world.access == .in_use)
-        fmt("文件夹：{s} · {s}", .{ world.folder, worldMode(world) })
+        i18n.fmt(i18n.t().worlds.card_desc_compact_fmt, .{ .folder = world.folder, .mode = worldMode(world) })
     else
-        fmt("文件夹：{s} · {s}\n最后游玩：{s}", .{ world.folder, worldMode(world), date });
+        i18n.fmt(i18n.t().worlds.card_desc_fmt, .{ .folder = world.folder, .mode = worldMode(world), .date = date });
     const description = if (card_width < minimum_width)
         if (world.access == .in_use)
             fmt("{s}\n{s}", .{ world.folder, worldMode(world) })
@@ -525,7 +527,7 @@ fn drawWorldCard(
         .bounded_text = true,
         .height = theme.style.cards.world_height,
         .tooltip = full_description,
-        .avatar_text = "存",
+        .avatar_text = i18n.t().worlds.avatar_letter,
         .avatar_source = previewSource(world.folder, previews, budget),
         .avatar_size = theme.style.cards.world_preview,
         .avatar_radius = theme.controlRadius(),
@@ -549,20 +551,20 @@ pub fn drawSidebarTarget(
 ) bool {
     const snapshot = manager.snapshot();
     const matched = if (snapshot.instance) |current| sameInstance(current, instance) else false;
-    var title: []const u8 = "选择存档";
+    var title: []const u8 = i18n.t().worlds.choose_world;
     var description: []const u8 = if (!matched or snapshot.loading)
-        "正在读取存档…"
+        i18n.t().worlds.loading_worlds
     else if (snapshot.worlds.len == 0)
-        "暂无存档"
+        i18n.t().worlds.no_worlds
     else
-        "不自动进入存档";
+        i18n.t().worlds.no_auto_join;
     var avatar_source: ?dvui.ImageSource = null;
     var avatar_text: ?[]const u8 = null;
     var avatar_tag: ?[]const u8 = null;
     if (doc.selected_world) |folder| {
         title = folder;
-        description = "自动进入存档";
-        avatar_text = "存";
+        description = i18n.t().worlds.auto_join_desc;
+        avatar_text = i18n.t().worlds.avatar_letter;
         avatar_tag = fmt("sidebar-world-preview-{s}", .{folder});
         if (matched) {
             var budget: usize = preview_limit;
@@ -599,29 +601,29 @@ pub fn drawPicker(
 ) PickerAction {
     const snapshot = manager.snapshot();
     const matched = if (snapshot.instance) |current| sameInstance(current, instance) else false;
-    components.title(@src(), "选择存档");
-    components.hint(@src(), fmt("{s} · 启动后自动进入所选存档", .{instance.name}));
-    if (failure) |err| components.hint(@src(), fmt("选择失败：{s}", .{@errorName(err)}));
+    components.title(@src(), i18n.t().worlds.choose_world);
+    components.hint(@src(), i18n.fmt(i18n.t().worlds.picker_hint_fmt, .{ .instance = instance.name }));
+    if (failure) |err| components.hint(@src(), i18n.fmt(i18n.t().worlds.select_failed_fmt, .{ .err = @errorName(err) }));
     _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.page_title_gap } });
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
     var action: PickerAction = .none;
     const width = dvui.parentGet().data().contentRect().w;
-    if (components.selectionCard(@src(), "world-picker-none", "不自动进入存档", .{
+    if (components.selectionCard(@src(), "world-picker-none", i18n.t().worlds.no_auto_join, .{
         .selected = doc.selected_world == null,
         .enabled = enabled,
         .width = width,
-        .description = "启动后停留在游戏主菜单",
+        .description = i18n.t().worlds.stay_main_menu_desc,
         .tag = "world-picker-none",
         .show_check = true,
     })) action = .{ .select = null };
     _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.card_gap } });
     if (!matched or snapshot.loading) {
-        components.hint(@src(), "正在读取存档…");
+        components.hint(@src(), i18n.t().worlds.loading_worlds);
     } else if (snapshot.failure) |err| {
-        components.hint(@src(), fmt("读取存档失败：{s}", .{failureText(err)}));
+        components.hint(@src(), i18n.fmt(i18n.t().worlds.load_failed_fmt, .{ .err = failureText(err) }));
     } else if (snapshot.worlds.len == 0) {
-        components.emptyState(@src(), "此实例还没有存档");
+        components.emptyState(@src(), i18n.t().worlds.empty_worlds);
     } else {
         var budget: usize = preview_limit;
         const minimum_width = worldCardMinWidth();
@@ -641,6 +643,6 @@ pub fn drawPicker(
             }
         }
     }
-    if (!enabled) components.hint(@src(), "当前任务暂时锁定存档选择，请稍后重试。");
+    if (!enabled) components.hint(@src(), i18n.t().worlds.picker_locked_hint);
     return action;
 }
