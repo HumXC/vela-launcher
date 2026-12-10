@@ -118,7 +118,20 @@ pub fn source(face: *Face) dvui.ImageSource {
 }
 
 pub fn draw(src: std.builtin.SourceLocation, face: *Face) void {
-    _ = @import("surface.zig").image(src, .{ .source = source(face) }, .{ .tag = "player-avatar", .label = .{ .text = i18n.t().common.player_avatar }, .min_size_content = .{ .w = 48, .h = 48 }, .max_size_content = .{ .w = 48, .h = 48 }, .gravity_y = 0.5, .padding = dvui.Rect.all(0), .margin = dvui.Rect.all(0) });
+    drawSized(src, face, 48);
+}
+
+pub fn drawSized(src: std.builtin.SourceLocation, face: *Face, size: f32) void {
+    _ = @import("surface.zig").image(src, .{ .source = source(face) }, .{
+        .tag = "player-avatar",
+        .label = .{ .text = i18n.t().common.player_avatar },
+        .min_size_content = .{ .w = size, .h = size },
+        .max_size_content = .{ .w = size, .h = size },
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .padding = dvui.Rect.all(0),
+        .margin = dvui.Rect.all(0),
+    });
 }
 
 fn fixtureChunk(a: std.mem.Allocator, output: *std.ArrayList(u8), kind: *const [4]u8, data: []const u8) !void {

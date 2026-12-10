@@ -414,6 +414,57 @@ fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEditor) v
     }
 }
 
+const TileShape = enum {
+    micro,
+    strip,
+    portrait_or_square,
+    landscape,
+};
+
+fn classifyShape(tile: home_tiles.Tile, rect: R) TileShape {
+    if ((tile.col_span == 1 and tile.row_span == 1) or (rect.w < 84 and rect.h < 84)) return .micro;
+    if (tile.row_span == 1 or (rect.h < 92 and rect.w >= rect.h * 1.35)) return .strip;
+    if (rect.w > rect.h * 1.25) return .landscape;
+    return .portrait_or_square;
+}
+
+fn tilePadding(shape: TileShape, rect: R) f32 {
+    return switch (shape) {
+        .micro => @max(4.0, @min(8.0, @min(rect.w, rect.h) * 0.10)),
+        .strip => @max(8.0, @min(14.0, rect.h * 0.16)),
+        .portrait_or_square, .landscape => @max(10.0, @min(18.0, @min(rect.w, rect.h) * 0.12)),
+    };
+}
+
+fn drawAvatarSized(account: ?config.Account, avatars: ?*avatar_manager.Manager, size: f32) void {
+    const av_box = dvui.box(@src(), .{}, .{
+        .min_size_content = dvui.Size.all(size),
+        .max_size_content = .size(dvui.Size.all(size)),
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer av_box.deinit();
+    if (account) |acc| {
+        if (avatars) |mgr| {
+            avatar_image.drawSized(@src(), mgr.face(acc), size);
+            mgr.request(acc) catch {};
+        } else {
+            var fallback = avatar_image.defaultFace(dvui.currentWindow().arena(), acc.uuid) catch null;
+            if (fallback) |*f| avatar_image.drawSized(@src(), f, size);
+        }
+    } else {
+        components.fixedIcon(@src(), "account", dvui.entypo.user, size * 0.62, .{
+            .gravity_x = 0.5,
+            .gravity_y = 0.5,
+            .color_text = .{ .color = theme.colors.muted },
+            .background = false,
+        });
+    }
+}
+
 fn drawAccountTile(
     tile: home_tiles.Tile,
     rect: R,
@@ -429,12 +480,15 @@ fn drawAccountTile(
     else
         i18n.t().home.tile_select_account;
 
+    const shape = classifyShape(tile, rect);
+    const pad = tilePadding(shape, rect);
+
     var btn: dvui.ButtonWidget = undefined;
     btn.init(@src(), .{ .draw_focus = false, .grayed = !enabled }, .{
         .id_extra = tile.id,
         .tag = fmt("home-tile-{d}", .{tile.id}),
         .rect = rect,
-        .padding = R.all(@min(14, @max(8, rect.h * 0.12))),
+        .padding = R.all(pad),
         .margin = R.all(0),
         .border = R.all(1),
         .corners = .all(theme.cardRadius()),
@@ -446,70 +500,109 @@ fn drawAccountTile(
     components.buttonState(&btn, enabled, true);
 
     const inner = btn.data().contentRect();
-    const compact = inner.w < 130 or inner.h < 62;
-    const avatar_sz: f32 = @min(44, @max(26, @min(inner.h * 0.65, inner.w * 0.28)));
-    const row = dvui.box(@src(), .{ .dir = if (compact and inner.h > inner.w) .vertical else .horizontal }, .{
-        .expand = .both,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    defer row.deinit();
-    {
-        const av_box = dvui.box(@src(), .{}, .{
-            .min_size_content = dvui.Size.all(avatar_sz),
-            .max_size_content = .size(dvui.Size.all(avatar_sz)),
-            .gravity_y = 0.5,
-            .padding = R.all(0),
-            .margin = .{ .w = if (compact and inner.h > inner.w) 0 else 10, .h = if (compact and inner.h > inner.w) 6 else 0 },
-            .background = false,
-        });
-        defer av_box.deinit();
-        if (account) |acc| {
-            if (avatars) |mgr| {
-                avatar_image.draw(@src(), mgr.face(acc));
-                mgr.request(acc) catch {};
-            } else {
-                var fallback = avatar_image.defaultFace(dvui.currentWindow().arena(), acc.uuid) catch null;
-                if (fallback) |*f| avatar_image.draw(@src(), f);
-            }
-        } else {
-            components.fixedIcon(@src(), "account", dvui.entypo.user, avatar_sz * 0.65, .{
+    switch (shape) {
+        .micro => {
+            const sz = std.math.clamp(@min(inner.w, inner.h) * 0.88, 24.0, 56.0);
+            drawAvatarSized(account, avatars, sz);
+        },
+        .portrait_or_square => {
+            const av_sz = std.math.clamp(@min(inner.w * 0.52, inner.h * 0.46), 36.0, 92.0);
+            const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
                 .gravity_x = 0.5,
                 .gravity_y = 0.5,
-                .color_text = .{ .color = theme.colors.muted },
+                .padding = R.all(0),
+                .margin = R.all(0),
                 .background = false,
             });
-        }
-    }
-    const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .gravity_y = 0.5,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    defer text_col.deinit();
-    dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_y = 0.5 }, .{
-        .font = theme.headingFont(),
-        .color_text = .{ .color = theme.colors.foreground },
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    if (inner.h >= 46) {
-        dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true, .align_y = 0.5 }, .{
-            .font = theme.captionFont(),
-            .color_text = .{ .color = theme.colors.muted },
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .padding = R.all(0),
-            .margin = .{ .y = 2 },
-            .background = false,
-        });
+            defer stack.deinit();
+            {
+                const av_wrap = dvui.box(@src(), .{}, .{
+                    .gravity_x = 0.5,
+                    .min_size_content = dvui.Size.all(av_sz),
+                    .max_size_content = .size(dvui.Size.all(av_sz)),
+                    .padding = R.all(0),
+                    .margin = .{ .h = 8 },
+                    .background = false,
+                });
+                defer av_wrap.deinit();
+                drawAvatarSized(account, avatars, av_sz);
+            }
+            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                .font = if (inner.w >= 170 and inner.h >= 160) theme.titleFont() else theme.headingFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .gravity_x = 0.5,
+                .max_size_content = .width(inner.w),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            if (inner.h >= 108) {
+                dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .gravity_x = 0.5,
+                    .max_size_content = .width(inner.w),
+                    .padding = R.all(0),
+                    .margin = .{ .y = 3 },
+                    .background = false,
+                });
+            }
+        },
+        .strip, .landscape => {
+            const av_sz: f32 = if (shape == .strip)
+                std.math.clamp(@min(inner.h * 0.86, 40.0), 24.0, 40.0)
+            else
+                std.math.clamp(@min(inner.h * 0.72, inner.w * 0.34), 44.0, 88.0);
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+            {
+                const av_wrap = dvui.box(@src(), .{}, .{
+                    .min_size_content = dvui.Size.all(av_sz),
+                    .max_size_content = .size(dvui.Size.all(av_sz)),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .w = if (shape == .strip) 10 else 14 },
+                    .background = false,
+                });
+                defer av_wrap.deinit();
+                drawAvatarSized(account, avatars, av_sz);
+            }
+            const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer text_col.deinit();
+            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true }, .{
+                .font = if (shape == .landscape and inner.h >= 92) theme.titleFont() else theme.headingFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            if (inner.h >= 40) {
+                dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true }, .{
+                    .font = if (shape == .landscape and inner.h >= 116) theme.bodyFont() else theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .padding = R.all(0),
+                    .margin = .{ .y = if (shape == .landscape) 4 else 2 },
+                    .background = false,
+                });
+            }
+        },
     }
     theme.drawCardOutline(btn.data(), btn.focused());
     return enabled and btn.clicked();
@@ -551,10 +644,12 @@ fn drawGameTile(
 
     const icon_asset = if (srv != null) dvui.entypo.network else dvui.entypo.game_controller;
 
-    const show_world_pill = supports_world and rect.h >= 110;
-    const pill_h: f32 = if (show_world_pill) 34 else 0;
+    const show_world_pill = supports_world and rect.h >= 122 and rect.w >= 130;
+    const pill_h: f32 = if (show_world_pill) 32 else 0;
     const pill_gap: f32 = if (show_world_pill) 6 else 0;
     const main_rect: R = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(24, rect.h - pill_h - pill_gap) };
+    const shape = classifyShape(tile, main_rect);
+    const pad = tilePadding(shape, main_rect);
 
     var click: GameTileClick = .none;
     {
@@ -563,7 +658,7 @@ fn drawGameTile(
             .id_extra = tile.id * 4,
             .tag = fmt("home-tile-{d}", .{tile.id}),
             .rect = main_rect,
-            .padding = R.all(@min(16, @max(8, main_rect.h * 0.12))),
+            .padding = R.all(pad),
             .margin = R.all(0),
             .border = R.all(1),
             .corners = .all(theme.cardRadius()),
@@ -574,37 +669,104 @@ fn drawGameTile(
         defer btn.deinit();
         components.buttonState(&btn, enabled, true);
 
-        const col = dvui.box(@src(), .{ .dir = .vertical }, .{
-            .expand = .both,
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
-        defer col.deinit();
-        components.fixedIcon(@src(), "game-icon", icon_asset, @min(26, @max(16, main_rect.h * 0.22)), .{
-            .color_text = .{ .color = theme.colors.accent },
-            .margin = .{ .h = 6 },
-            .background = false,
-        });
-        dvui.labelNoFmt(@src(), title_text, .{ .ellipsize = true, .align_y = 0.5 }, .{
-            .font = theme.headingFont(),
-            .color_text = .{ .color = theme.colors.foreground },
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
-        if (main_rect.h >= 62) {
-            dvui.labelNoFmt(@src(), subtitle_text, .{ .ellipsize = true, .align_y = 0.5 }, .{
-                .font = theme.captionFont(),
-                .color_text = .{ .color = theme.colors.muted },
-                .expand = .horizontal,
-                .max_size_content = .width(0),
-                .padding = R.all(0),
-                .margin = .{ .y = 3 },
-                .background = false,
-            });
+        const inner = btn.data().contentRect();
+        switch (shape) {
+            .micro => {
+                const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.54, 18.0, 32.0);
+                components.fixedIcon(@src(), "game-icon", icon_asset, icon_sz, .{
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .background = false,
+                });
+            },
+            .portrait_or_square => {
+                const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.28, 22.0, 44.0);
+                const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                defer stack.deinit();
+                components.fixedIcon(@src(), "game-icon", icon_asset, icon_sz, .{
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.0,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .margin = .{ .h = 8 },
+                    .background = false,
+                });
+                dvui.labelNoFmt(@src(), title_text, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                    .font = if (inner.w >= 170 and inner.h >= 150) theme.titleFont() else theme.headingFont(),
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .gravity_x = 0.5,
+                    .max_size_content = .width(inner.w),
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                if (inner.h >= 96) {
+                    dvui.labelNoFmt(@src(), subtitle_text, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                        .font = theme.captionFont(),
+                        .color_text = .{ .color = theme.colors.muted },
+                        .gravity_x = 0.5,
+                        .max_size_content = .width(inner.w),
+                        .padding = R.all(0),
+                        .margin = .{ .y = 4 },
+                        .background = false,
+                    });
+                }
+            },
+            .strip, .landscape => {
+                const icon_sz: f32 = if (shape == .strip)
+                    std.math.clamp(inner.h * 0.52, 18.0, 26.0)
+                else
+                    std.math.clamp(@min(inner.h * 0.42, 38.0), 22.0, 38.0);
+                const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                    .expand = .horizontal,
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                defer row.deinit();
+                components.fixedIcon(@src(), "game-icon", icon_asset, icon_sz, .{
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .margin = .{ .w = if (shape == .strip) 10 else 14 },
+                    .background = false,
+                });
+                const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                defer text_col.deinit();
+                dvui.labelNoFmt(@src(), title_text, .{ .ellipsize = true }, .{
+                    .font = if (shape == .landscape and inner.h >= 88) theme.titleFont() else theme.headingFont(),
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                if (inner.h >= 40) {
+                    dvui.labelNoFmt(@src(), subtitle_text, .{ .ellipsize = true }, .{
+                        .font = theme.captionFont(),
+                        .color_text = .{ .color = theme.colors.muted },
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .padding = R.all(0),
+                        .margin = .{ .y = if (shape == .landscape) 4 else 2 },
+                        .background = false,
+                    });
+                }
+            },
         }
         theme.drawCardOutline(btn.data(), btn.focused());
         if (enabled and btn.clicked()) click = .game;
@@ -683,12 +845,15 @@ fn drawLaunchTile(
         else => i18n.t().home.start,
     };
 
+    const shape = classifyShape(tile, rect);
+    const pad = tilePadding(shape, rect);
+
     var btn: dvui.ButtonWidget = undefined;
     btn.init(@src(), .{ .draw_focus = false, .grayed = disabled }, .{
         .id_extra = tile.id,
         .tag = fmt("home-tile-{d}", .{tile.id}),
         .rect = rect,
-        .padding = R.all(@min(14, @max(8, rect.h * 0.14))),
+        .padding = R.all(pad),
         .margin = R.all(0),
         .border = R.all(1),
         .corners = .all(theme.cardRadius()),
@@ -700,28 +865,70 @@ fn drawLaunchTile(
     defer btn.deinit();
     components.buttonState(&btn, !disabled, disabled);
 
-    const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .gravity_x = 0.5,
-        .gravity_y = 0.5,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    defer row.deinit();
-    components.fixedIcon(@src(), "launch-icon", dvui.entypo.controller_play, @min(22, @max(16, rect.h * 0.25)), btn.style().override(.{
-        .gravity_y = 0.5,
-        .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
-        .margin = .{ .w = 8 },
-        .background = false,
-    }));
-    dvui.labelNoFmt(@src(), label, .{ .align_x = 0.5, .align_y = 0.5 }, btn.style().override(.{
-        .font = theme.headingFont(),
-        .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
-        .gravity_y = 0.5,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    }));
+    const inner = btn.data().contentRect();
+    switch (shape) {
+        .micro => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.56, 18.0, 32.0);
+            components.fixedIcon(@src(), "launch-icon", dvui.entypo.controller_play, icon_sz, btn.style().override(.{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
+                .background = false,
+            }));
+        },
+        .portrait_or_square => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.30, 24.0, 42.0);
+            const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer stack.deinit();
+            components.fixedIcon(@src(), "launch-icon", dvui.entypo.controller_play, icon_sz, btn.style().override(.{
+                .gravity_x = 0.5,
+                .gravity_y = 0.0,
+                .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
+                .margin = .{ .h = 6 },
+                .background = false,
+            }));
+            dvui.labelNoFmt(@src(), label, .{ .ellipsize = true, .align_x = 0.5 }, btn.style().override(.{
+                .font = if (inner.w >= 160 and inner.h >= 140) theme.titleFont() else theme.headingFont(),
+                .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
+                .gravity_x = 0.5,
+                .max_size_content = .width(inner.w),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            }));
+        },
+        .strip, .landscape => {
+            const icon_sz = std.math.clamp(inner.h * 0.36, 18.0, 28.0);
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+            components.fixedIcon(@src(), "launch-icon", dvui.entypo.controller_play, icon_sz, btn.style().override(.{
+                .gravity_y = 0.5,
+                .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
+                .margin = .{ .w = 8 },
+                .background = false,
+            }));
+            dvui.labelNoFmt(@src(), label, .{ .ellipsize = true, .align_y = 0.5 }, btn.style().override(.{
+                .font = if (shape == .landscape and inner.h >= 84 and inner.w >= 180) theme.titleFont() else theme.headingFont(),
+                .color_text = if (disabled) .{ .color = theme.colors.muted } else null,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            }));
+        },
+    }
     return !disabled and btn.clicked();
 }
 
@@ -772,12 +979,15 @@ fn drawQuickLaunchTile(
     else
         i18n.t().home.ql_unconfigured;
 
+    const shape = classifyShape(tile, rect);
+    const pad = tilePadding(shape, rect);
+
     var btn: dvui.ButtonWidget = undefined;
     btn.init(@src(), .{ .draw_focus = false, .grayed = disabled }, .{
         .id_extra = tile.id,
         .tag = fmt("home-tile-{d}", .{tile.id}),
         .rect = rect,
-        .padding = R.all(@min(14, @max(8, rect.h * 0.12))),
+        .padding = R.all(pad),
         .margin = R.all(0),
         .border = R.all(1),
         .corners = .all(theme.cardRadius()),
@@ -788,48 +998,101 @@ fn drawQuickLaunchTile(
     defer btn.deinit();
     components.buttonState(&btn, !disabled, true);
 
-    const col = dvui.box(@src(), .{ .dir = .vertical }, .{
-        .expand = .both,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    defer col.deinit();
-    {
-        const top = dvui.box(@src(), .{ .dir = .horizontal }, .{
-            .expand = .horizontal,
-            .padding = R.all(0),
-            .margin = .{ .h = 4 },
-            .background = false,
-        });
-        defer top.deinit();
-        components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, 16, .{
-            .gravity_y = 0.5,
-            .color_text = .{ .color = theme.colors.accent },
-            .margin = .{ .w = 6 },
-            .background = false,
-        });
-        dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true, .align_y = 0.5 }, .{
-            .font = theme.headingFont(),
-            .color_text = .{ .color = theme.colors.foreground },
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .gravity_y = 0.5,
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
-    }
-    if (rect.h >= 54) {
-        dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_y = 0.5 }, .{
-            .font = theme.captionFont(),
-            .color_text = .{ .color = if (running) theme.colors.accent else theme.colors.muted },
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
+    const inner = btn.data().contentRect();
+    switch (shape) {
+        .micro => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.54, 18.0, 32.0);
+            components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = theme.colors.accent },
+                .background = false,
+            });
+        },
+        .portrait_or_square => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.28, 22.0, 38.0);
+            const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer stack.deinit();
+            components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.0,
+                .color_text = .{ .color = theme.colors.accent },
+                .margin = .{ .h = 6 },
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                .font = theme.headingFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .gravity_x = 0.5,
+                .max_size_content = .width(inner.w),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            if (inner.h >= 96) {
+                dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = if (running) theme.colors.accent else theme.colors.muted },
+                    .gravity_x = 0.5,
+                    .max_size_content = .width(inner.w),
+                    .padding = R.all(0),
+                    .margin = .{ .y = 3 },
+                    .background = false,
+                });
+            }
+        },
+        .strip, .landscape => {
+            const icon_sz: f32 = if (shape == .strip) 18.0 else std.math.clamp(inner.h * 0.36, 20.0, 32.0);
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+            components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
+                .gravity_y = 0.5,
+                .color_text = .{ .color = theme.colors.accent },
+                .margin = .{ .w = if (shape == .strip) 8 else 12 },
+                .background = false,
+            });
+            const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer text_col.deinit();
+            dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true }, .{
+                .font = if (shape == .landscape and inner.h >= 92) theme.titleFont() else theme.headingFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            if (inner.h >= 40) {
+                dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = if (running) theme.colors.accent else theme.colors.muted },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .padding = R.all(0),
+                    .margin = .{ .y = 3 },
+                    .background = false,
+                });
+            }
+        },
     }
     theme.drawCardOutline(btn.data(), btn.focused());
     return !disabled and btn.clicked();
@@ -837,12 +1100,15 @@ fn drawQuickLaunchTile(
 
 fn drawFeatureTile(tile: home_tiles.Tile, rect: R) bool {
     const meta = featureMeta(tile.kind);
+    const shape = classifyShape(tile, rect);
+    const pad = tilePadding(shape, rect);
+
     var btn: dvui.ButtonWidget = undefined;
     btn.init(@src(), .{ .draw_focus = false }, .{
         .id_extra = tile.id,
         .tag = fmt("home-tile-{d}", .{tile.id}),
         .rect = rect,
-        .padding = R.all(@min(14, @max(8, rect.h * 0.12))),
+        .padding = R.all(pad),
         .margin = R.all(0),
         .border = R.all(1),
         .corners = .all(theme.cardRadius()),
@@ -854,35 +1120,74 @@ fn drawFeatureTile(tile: home_tiles.Tile, rect: R) bool {
     components.buttonState(&btn, true, true);
 
     const inner = btn.data().contentRect();
-    const stack_vertical = inner.w < 130 or inner.h >= 120;
-    const icon_sz: f32 = @min(26, @max(18, @min(inner.w, inner.h) * 0.28));
-    const box = dvui.box(@src(), .{ .dir = if (stack_vertical) .vertical else .horizontal }, .{
-        .gravity_x = if (stack_vertical) 0.5 else 0.0,
-        .gravity_y = 0.5,
-        .expand = if (stack_vertical) .none else .horizontal,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
-    defer box.deinit();
-    components.fixedIcon(@src(), meta.label, meta.icon, icon_sz, .{
-        .gravity_x = if (stack_vertical) 0.5 else 0.0,
-        .gravity_y = 0.5,
-        .color_text = .{ .color = theme.colors.accent },
-        .margin = if (stack_vertical) .{ .h = 6 } else .{ .w = 10 },
-        .background = false,
-    });
-    dvui.labelNoFmt(@src(), meta.label, .{ .ellipsize = true, .align_x = if (stack_vertical) 0.5 else 0.0, .align_y = 0.5 }, .{
-        .font = theme.headingFont(),
-        .color_text = .{ .color = theme.colors.foreground },
-        .gravity_x = if (stack_vertical) 0.5 else 0.0,
-        .gravity_y = 0.5,
-        .expand = if (stack_vertical) .none else .horizontal,
-        .max_size_content = if (stack_vertical) .width(inner.w) else .width(0),
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .background = false,
-    });
+    switch (shape) {
+        .micro => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.54, 18.0, 32.0);
+            components.fixedIcon(@src(), meta.label, meta.icon, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = theme.colors.accent },
+                .background = false,
+            });
+        },
+        .portrait_or_square => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.30, 22.0, 42.0);
+            const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer stack.deinit();
+            components.fixedIcon(@src(), meta.label, meta.icon, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.0,
+                .color_text = .{ .color = theme.colors.accent },
+                .margin = .{ .h = 8 },
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), meta.label, .{ .ellipsize = true, .align_x = 0.5 }, .{
+                .font = if (inner.w >= 170 and inner.h >= 150) theme.titleFont() else theme.headingFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .gravity_x = 0.5,
+                .max_size_content = .width(inner.w),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        },
+        .strip, .landscape => {
+            const icon_sz: f32 = if (shape == .strip)
+                std.math.clamp(inner.h * 0.46, 16.0, 24.0)
+            else
+                std.math.clamp(inner.h * 0.34, 22.0, 34.0);
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+            components.fixedIcon(@src(), meta.label, meta.icon, icon_sz, .{
+                .gravity_y = 0.5,
+                .color_text = .{ .color = theme.colors.accent },
+                .margin = .{ .w = if (shape == .strip) 10 else 14 },
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), meta.label, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                .font = if (shape == .landscape and inner.h >= 92) theme.titleFont() else theme.headingFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .gravity_y = 0.5,
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        },
+    }
     theme.drawCardOutline(btn.data(), btn.focused());
     return btn.clicked();
 }
@@ -909,6 +1214,7 @@ fn drawBlankAreaContextMenu(
     ui: *Ui,
     ctx: Context,
     pages: []const home_tiles.Page,
+    target_phys: dvui.Rect.Physical,
     grid_phys: dvui.Rect.Physical,
     cell_w: f32,
     cell_h: f32,
@@ -938,7 +1244,7 @@ fn drawBlankAreaContextMenu(
         .separator_before = true,
     };
 
-    const res = components.contextMenuEx(@src(), 700, grid_phys, &items);
+    const res = components.contextMenuEx(@src(), 700, target_phys, &items);
     const picked = res.picked orelse return;
     if (!ctx.allow_mutations) return;
 
@@ -981,6 +1287,7 @@ fn drawBlankAreaContextMenu(
 }
 
 fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R) void {
+    if (page_count == 0) return;
     const bar = dvui.box(@src(), .{ .dir = .horizontal }, .{
         .tag = "home-pagination-bar",
         .rect = rect,
@@ -990,45 +1297,27 @@ fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R) void {
     });
     defer bar.deinit();
 
-    const controls = dvui.box(@src(), .{ .dir = .horizontal }, .{
+    const dots_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
         .gravity_x = 0.5,
         .gravity_y = 0.5,
         .padding = R.all(0),
         .margin = R.all(0),
         .background = false,
     });
-    defer controls.deinit();
+    defer dots_row.deinit();
 
-    const home_t = i18n.t().home;
-    const can_prev = ui.current_page > 0;
-    const can_next = ui.current_page + 1 < page_count;
-
-    if (components.iconButton(@src(), home_t.prev_page, dvui.entypo.chevron_small_left, .{
-        .enabled = can_prev,
-        .standalone = true,
-        .tag = "home-page-prev",
-    })) {
-        ui.goToPage(ui.current_page - 1, page_count);
-    }
-
-    const dots_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-        .gravity_y = 0.5,
-        .padding = .{ .x = 8, .w = 8, .y = 0, .h = 0 },
-        .margin = R.all(0),
-        .background = false,
-    });
     for (0..page_count) |p| {
         const active = p == ui.current_page;
         var dot: dvui.ButtonWidget = undefined;
         dot.init(@src(), .{ .draw_focus = false }, .{
             .id_extra = p,
             .tag = fmt("home-page-dot-{d}", .{p}),
-            .min_size_content = .{ .w = if (active) 20 else 8, .h = 8 },
-            .max_size_content = .size(.{ .w = if (active) 20 else 8, .h = 8 }),
+            .min_size_content = .{ .w = if (active) 18 else 6, .h = 6 },
+            .max_size_content = .size(.{ .w = if (active) 18 else 6, .h = 6 }),
             .padding = R.all(0),
             .margin = .{ .x = 4, .w = 4, .y = 0, .h = 0 },
             .gravity_y = 0.5,
-            .corners = .all(4),
+            .corners = .all(3),
             .background = true,
             .color_fill = .{ .color = if (active) theme.colors.accent else theme.colors.control_outline },
             .label = .{ .text = fmt("{d}", .{p + 1}) },
@@ -1037,15 +1326,6 @@ fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R) void {
         dot.drawBackground();
         if (dot.clicked()) ui.goToPage(p, page_count);
         dot.deinit();
-    }
-    dots_row.deinit();
-
-    if (components.iconButton(@src(), home_t.next_page, dvui.entypo.chevron_small_right, .{
-        .enabled = can_next,
-        .standalone = true,
-        .tag = "home-page-next",
-    })) {
-        ui.goToPage(ui.current_page + 1, page_count);
     }
 }
 
@@ -1152,8 +1432,10 @@ fn drawOverlays(ui: *Ui, ctx: Context) void {
                 ctx.selection_enabled,
                 true,
             )) |picked_id| {
+                if (p == 0) {
+                    if (ctx.accounts_ui) |aui| aui.queueSelect(picked_id);
+                }
                 updatePageBinding(ctx.store, p, .account, picked_id);
-                if (ctx.accounts_ui) |aui| aui.queueSelect(picked_id);
                 dvui.refresh(null, @src(), null);
             }
         },
@@ -1520,7 +1802,7 @@ fn drawTileContextMenu(
     pages: []const home_tiles.Page,
     tile: home_tiles.Tile,
     tile_phys: dvui.Rect.Physical,
-) void {
+) bool {
     const home_t = i18n.t().home;
     const can_prev = ctx.allow_mutations and ui.current_page > 0 and !(home_tiles.isPageCombo(tile.kind) and home_tiles.pageHasKind(pages[ui.current_page - 1], tile.kind));
     const next_exists = ui.current_page + 1 < pages.len;
@@ -1566,8 +1848,8 @@ fn drawTileContextMenu(
     };
     count += 1;
 
-    const picked = components.contextMenu(@src(), @as(usize, tile.id) + 1000, tile_phys, items_buf[0..count]) orelse return;
-    if (!ctx.allow_mutations) return;
+    const picked = components.contextMenu(@src(), @as(usize, tile.id) + 1000, tile_phys, items_buf[0..count]) orelse return false;
+    if (!ctx.allow_mutations) return false;
     const arena = dvui.currentWindow().arena();
 
     if (edit_idx != null and picked == edit_idx.?) {
@@ -1576,18 +1858,22 @@ fn drawTileContextMenu(
         if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page - 1)) |next_pages| {
             persistPages(ctx.store, next_pages);
             ui.goToPage(ui.current_page - 1, next_pages.len);
+            return true;
         } else |_| {}
     } else if (picked == next_idx and can_next) {
         if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page + 1)) |next_pages| {
             persistPages(ctx.store, next_pages);
             ui.goToPage(ui.current_page + 1, next_pages.len);
+            return true;
         } else |_| {}
     } else if (picked == remove_idx) {
         if (home_tiles.removeTileById(arena, pages, tile.id)) |next_pages| {
             persistPages(ctx.store, next_pages);
             if (ui.current_page >= next_pages.len) ui.current_page = next_pages.len - 1;
+            return true;
         } else |_| {}
     }
+    return false;
 }
 
 pub fn draw(ui: *Ui, ctx: Context) void {
@@ -1604,29 +1890,42 @@ pub fn draw(ui: *Ui, ctx: Context) void {
 
     const viewport = dvui.windowRect();
     const compact = viewport.w < 720 or viewport.h < 480;
-    const outer_pad: f32 = if (compact) 12 else 20;
+    const outer_pad: f32 = if (compact) 16 else 24;
     const root = dvui.box(@src(), .{}, .{
         .tag = "home-tiles-workspace",
         .expand = .both,
-        .padding = R.all(outer_pad),
+        .padding = R.all(0),
         .margin = R.all(0),
         .background = false,
     });
     defer root.deinit();
 
     const bounds = root.data().contentRect();
-    const bar_h: f32 = 32;
-    const bar_gap: f32 = if (compact) 8 else 12;
+    const avail_w: f32 = @max(1.0, bounds.w - outer_pad * 2.0);
+    const avail_h: f32 = @max(1.0, bounds.h - outer_pad * 2.0);
+    const gap: f32 = @max(6.0, @min(10.0, @round(@min(avail_w, avail_h) * 0.014)));
+    const cols_f: f32 = @floatFromInt(home_tiles.grid_cols);
+    const rows_f: f32 = @floatFromInt(home_tiles.grid_rows);
+    const max_cell_w: f32 = (avail_w - gap * (cols_f - 1.0)) / cols_f;
+    const max_cell_h: f32 = (avail_h - gap * (rows_f - 1.0)) / rows_f;
+    const cell_size: f32 = @max(1.0, @min(max_cell_w, max_cell_h));
+    const cell_w: f32 = cell_size;
+    const cell_h: f32 = cell_size;
+    const total_grid_w: f32 = cols_f * cell_size + (cols_f - 1.0) * gap;
+    const total_grid_h: f32 = rows_f * cell_size + (rows_f - 1.0) * gap;
     const grid_rect: R = .{
-        .x = 0,
-        .y = 0,
-        .w = @max(1, bounds.w),
-        .h = @max(1, bounds.h - bar_h - bar_gap),
+        .x = @round(outer_pad + @max(0.0, (avail_w - total_grid_w) / 2.0)),
+        .y = @round(outer_pad + @max(0.0, (avail_h - total_grid_h) / 2.0)),
+        .w = total_grid_w,
+        .h = total_grid_h,
     };
+    const bar_h: f32 = 14.0;
+    const grid_bottom = grid_rect.y + grid_rect.h;
+    const bottom_space = @max(0.0, bounds.h - grid_bottom);
     const bar_rect: R = .{
         .x = 0,
-        .y = @max(0, bounds.h - bar_h),
-        .w = @max(1, bounds.w),
+        .y = @round(@min(bounds.h - bar_h - 2.0, grid_bottom + @max(2.0, (bottom_space - bar_h) / 2.0))),
+        .w = @max(1.0, bounds.w),
         .h = bar_h,
     };
 
@@ -1639,12 +1938,6 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     });
     const grid_phys = grid_box.data().borderRectScale().r;
     const prev_clip = dvui.clip(grid_phys);
-
-    const gap: f32 = @max(8, @min(14, @round(grid_rect.w * 0.012)));
-    const cols_f: f32 = @floatFromInt(home_tiles.grid_cols);
-    const rows_f: f32 = @floatFromInt(home_tiles.grid_rows);
-    const cell_w: f32 = @max(1, (grid_rect.w - gap * (cols_f - 1)) / cols_f);
-    const cell_h: f32 = @max(1, (grid_rect.h - gap * (rows_f - 1)) / rows_f);
     const slide_px: f32 = ui.anim_offset * grid_rect.w * 0.18;
 
     processTileDragInput(ui, ctx, pages, grid_phys, cell_w, cell_h, gap);
@@ -1745,42 +2038,48 @@ pub fn draw(ui: *Ui, ctx: Context) void {
 
         // Per-tile right-click menu (runs before blank-area menu so it claims right-clicks on tiles).
         if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
-            drawTileContextMenu(ui, ctx, fresh_pages, tile, tile_phys);
+            if (drawTileContextMenu(ui, ctx, fresh_pages, tile, tile_phys)) {
+                dvui.refresh(null, @src(), null);
+                break;
+            }
         }
     }
 
     dvui.clipSet(prev_clip);
     grid_box.deinit();
 
-    // Blank-area right-click menu ("Add Tile" + "New Page")
+    // Blank-area right-click menu ("Add Tile" + "New Page") works on grid blank cells and outer margins
     if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
-        drawBlankAreaContextMenu(ui, ctx, home_tiles.resolve(ctx.store.snapshot().home_pages), grid_phys, cell_w, cell_h, gap);
+        drawBlankAreaContextMenu(ui, ctx, home_tiles.resolve(ctx.store.snapshot().home_pages), root.data().borderRectScale().r, grid_phys, cell_w, cell_h, gap);
     }
 
+    const current_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
+    if (ui.current_page >= current_pages_len) ui.current_page = current_pages_len - 1;
+
     // Wheel & keyboard page switching when no modal is open.
-    if (ui.active_picker == .none and !ui.ql_editor.open and pages.len > 1) {
+    if (ui.active_picker == .none and !ui.ql_editor.open and current_pages_len > 1) {
         for (dvui.events()) |*event| {
             if (event.handled) continue;
             if (event.evt == .key and event.evt.key.action == .down) {
                 if (event.evt.key.code == .left and ui.current_page > 0) {
                     event.handle(@src(), root.data());
-                    ui.goToPage(ui.current_page - 1, pages.len);
+                    ui.goToPage(ui.current_page - 1, current_pages_len);
                     break;
                 }
-                if (event.evt.key.code == .right and ui.current_page + 1 < pages.len) {
+                if (event.evt.key.code == .right and ui.current_page + 1 < current_pages_len) {
                     event.handle(@src(), root.data());
-                    ui.goToPage(ui.current_page + 1, pages.len);
+                    ui.goToPage(ui.current_page + 1, current_pages_len);
                     break;
                 }
             } else if (event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
                 if (grid_phys.contains(event.evt.mouse.p)) {
-                    if (event.evt.mouse.action.wheel_y < 0 and ui.current_page + 1 < pages.len) {
+                    if (event.evt.mouse.action.wheel_y < 0 and ui.current_page + 1 < current_pages_len) {
                         event.handle(@src(), root.data());
-                        ui.goToPage(ui.current_page + 1, pages.len);
+                        ui.goToPage(ui.current_page + 1, current_pages_len);
                         break;
                     } else if (event.evt.mouse.action.wheel_y > 0 and ui.current_page > 0) {
                         event.handle(@src(), root.data());
-                        ui.goToPage(ui.current_page - 1, pages.len);
+                        ui.goToPage(ui.current_page - 1, current_pages_len);
                         break;
                     }
                 }
@@ -1788,7 +2087,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         }
     }
 
-    drawPaginationBar(ui, pages.len, bar_rect);
+    drawPaginationBar(ui, current_pages_len, bar_rect);
     drawQuickLaunchEditorModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

@@ -7,8 +7,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-pub const grid_cols: u8 = 6;
-pub const grid_rows: u8 = 4;
+pub const grid_cols: u8 = 12;
+pub const grid_rows: u8 = 8;
 pub const max_pages: u8 = 16;
 
 pub const Kind = enum {
@@ -70,13 +70,13 @@ pub const Page = struct {
 };
 
 pub const default_page0_tiles = [_]Tile{
-    .{ .id = 1, .kind = .select_account, .col = 0, .row = 0, .col_span = 2, .row_span = 1 },
-    .{ .id = 2, .kind = .select_game, .col = 0, .row = 1, .col_span = 2, .row_span = 2 },
-    .{ .id = 3, .kind = .launch_game, .col = 0, .row = 3, .col_span = 2, .row_span = 1 },
-    .{ .id = 4, .kind = .instances, .col = 2, .row = 0, .col_span = 2, .row_span = 1 },
-    .{ .id = 5, .kind = .mods, .col = 4, .row = 0, .col_span = 2, .row_span = 1 },
-    .{ .id = 6, .kind = .worlds, .col = 2, .row = 1, .col_span = 2, .row_span = 1 },
-    .{ .id = 7, .kind = .game_options, .col = 4, .row = 1, .col_span = 2, .row_span = 1 },
+    .{ .id = 1, .kind = .select_account, .col = 0, .row = 0, .col_span = 4, .row_span = 2 },
+    .{ .id = 2, .kind = .select_game, .col = 0, .row = 2, .col_span = 4, .row_span = 4 },
+    .{ .id = 3, .kind = .launch_game, .col = 0, .row = 6, .col_span = 4, .row_span = 2 },
+    .{ .id = 4, .kind = .instances, .col = 4, .row = 0, .col_span = 4, .row_span = 2 },
+    .{ .id = 5, .kind = .mods, .col = 8, .row = 0, .col_span = 4, .row_span = 2 },
+    .{ .id = 6, .kind = .worlds, .col = 4, .row = 2, .col_span = 4, .row_span = 2 },
+    .{ .id = 7, .kind = .game_options, .col = 8, .row = 2, .col_span = 4, .row_span = 2 },
 };
 
 pub const default_pages = [_]Page{
@@ -92,8 +92,10 @@ pub fn resolve(configured: ?[]const Page) []const Page {
 
 pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     return switch (kind) {
-        .select_game => .{ .col_span = 2, .row_span = 2 },
-        else => .{ .col_span = 2, .row_span = 1 },
+        .select_game => .{ .col_span = 4, .row_span = 4 },
+        .select_account, .launch_game => .{ .col_span = 4, .row_span = 2 },
+        .quick_launch => .{ .col_span = 3, .row_span = 2 },
+        else => .{ .col_span = 2, .row_span = 2 },
     };
 }
 
@@ -508,20 +510,20 @@ test "drag move resize and cross-page move enforce bounds and collision checks" 
     defer arena.deinit();
     const a = arena.allocator();
 
-    // Move game_options (id=7, col=4, row=1, 2x1) down to (4, 3).
-    const moved = try moveTile(a, &default_pages, 7, 4, 3);
+    // Move game_options (id=7, col=8, row=2, 4x2) down to (8, 6).
+    const moved = try moveTile(a, &default_pages, 7, 8, 6);
     try validate(moved);
-    try std.testing.expectEqual(@as(u8, 3), moved[0].tiles[6].row);
+    try std.testing.expectEqual(@as(u8, 6), moved[0].tiles[6].row);
 
-    // Moving game_options onto mods (4, 0) must fail.
-    try std.testing.expectError(error.InvalidHomeTile, moveTile(a, moved, 7, 4, 0));
-    try std.testing.expect(!previewMove(moved[0].tiles, moved[0].tiles[6], 4, 0).valid);
+    // Moving game_options onto mods (8, 0) must fail.
+    try std.testing.expectError(error.InvalidHomeTile, moveTile(a, moved, 7, 8, 0));
+    try std.testing.expect(!previewMove(moved[0].tiles, moved[0].tiles[6], 8, 0).valid);
 
-    // Expanding worlds (id=6, col=2, row=1, 2x1) into (4x2) succeeds since (4,1) is now free.
-    const resized = try resizeTile(a, moved, 6, 4, 2);
+    // Expanding worlds (id=6, col=4, row=2, 4x2) into (8x4) succeeds since (8,2) is now free.
+    const resized = try resizeTile(a, moved, 6, 8, 4);
     try validate(resized);
-    try std.testing.expectEqual(@as(u8, 4), resized[0].tiles[5].col_span);
-    try std.testing.expectEqual(@as(u8, 2), resized[0].tiles[5].row_span);
+    try std.testing.expectEqual(@as(u8, 8), resized[0].tiles[5].col_span);
+    try std.testing.expectEqual(@as(u8, 4), resized[0].tiles[5].row_span);
 
     // Cross-page move creates page 1, and removing it trims empty trailing page.
     const on_page1 = try moveTileToPage(a, resized, 7, 1);

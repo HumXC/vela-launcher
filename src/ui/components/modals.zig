@@ -152,6 +152,32 @@ pub fn modalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_h
     return fixedModalPanel(src, name, requested_height, open_flag, 0);
 }
 
+
+const ModalBackdropState = struct {
+    generation: u32 = 1,
+    last_region: dvui.Rect.Physical = .{},
+};
+
+fn drawCachedModalBackdrop(window: *dvui.FloatingWindowWidget) void {
+    const region = window.data().rectScale();
+    const state = dvui.dataGetPtrDefault(null, window.data().id, "_vela_modal_bg_cache", ModalBackdropState, .{});
+    const changed = dvui.firstFrame(window.data().id) or
+        @abs(state.last_region.x - region.r.x) > 0.5 or
+        @abs(state.last_region.y - region.r.y) > 0.5 or
+        @abs(state.last_region.w - region.r.w) > 0.5 or
+        @abs(state.last_region.h - region.r.h) > 0.5;
+    if (changed) {
+        state.generation +%= 1;
+        if (state.generation == 0) state.generation = 1;
+        state.last_region = region.r;
+    }
+    theme.modalBackdropCached(region, window.options.cornersGet(), .{
+        .id = window.data().id,
+        .generation = state.generation,
+        .capture_region = region.r,
+    });
+}
+
 fn fixedModalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_height: f32, open_flag: ?*bool, id_extra: usize) *dvui.FloatingWindowWidget {
     const viewport = dvui.windowRect();
     const margin = style.spacing.page_margin;
@@ -177,7 +203,7 @@ fn fixedModalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_
         .label = .{ .text = name },
     });
     window.processEventsBefore();
-    theme.modalBackdrop(window.data().rectScale(), window.options.cornersGet());
+    drawCachedModalBackdrop(window);
     window.drawBackground();
     // FloatingWindow defaults to dragging on all unused panel space.
     window.dragAreaSet(.{});
@@ -243,7 +269,7 @@ pub fn fullscreenModal(
         .label = .{ .text = name },
     });
     window.processEventsBefore();
-    theme.modalBackdrop(window.data().rectScale(), window.options.cornersGet());
+    drawCachedModalBackdrop(window);
     window.drawBackground();
     window.dragAreaSet(.{});
 
