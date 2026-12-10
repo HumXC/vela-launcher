@@ -7,6 +7,7 @@
 //! - `menus.zig`:  context menus, pagination bar, Quick Launch editor, and picker overlays
 const dvui = @import("dvui");
 const config = @import("../core/config.zig");
+const components = @import("components.zig");
 const home_tiles = config.home_tiles;
 const R = dvui.Rect;
 
@@ -222,8 +223,8 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const current_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
     if (ui.current_page >= current_pages_len) ui.current_page = current_pages_len - 1;
 
-    // Wheel & keyboard page switching when no modal is open.
-    if (ui.active_picker == .none and !ui.ql_editor.open and current_pages_len > 1) {
+    // Wheel & keyboard page switching when no modal or context menu is open.
+    if (ui.active_picker == .none and !ui.ql_editor.open and !components.isContextMenuOpen() and current_pages_len > 1) {
         for (dvui.events()) |*event| {
             if (event.handled) continue;
             if (event.evt == .key and event.evt.key.action == .down) {
@@ -238,7 +239,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                     break;
                 }
             } else if (event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
-                if (grid_phys.contains(event.evt.mouse.p)) {
+                if (dvui.eventMatch(event, .{ .id = root.data().id, .r = grid_phys })) {
                     if (event.evt.mouse.action.wheel_y < 0 and ui.current_page + 1 < current_pages_len) {
                         event.handle(@src(), root.data());
                         ui.goToPage(ui.current_page + 1, current_pages_len);

@@ -57,6 +57,7 @@ pub const ContextMenuItem = controls.ContextMenuItem;
 pub const ContextMenuResult = controls.ContextMenuResult;
 pub const contextMenuEx = controls.contextMenuEx;
 pub const contextMenu = controls.contextMenu;
+pub const isContextMenuOpen = controls.isContextMenuOpen;
 
 // Modals and alerts
 pub const ModalActions = modals.ModalActions;

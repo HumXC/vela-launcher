@@ -1488,6 +1488,19 @@ pub fn contextMenuEx(
         }
     }
 
+    // Consume any remaining scroll-wheel events over the open menu so scrolling
+    // (including at scroll bounds or on non-scrollable menus) never leaks underneath.
+    if (!global.popup_rect.empty()) {
+        for (dvui.events()) |*event| {
+            if (event.handled) continue;
+            if (event.evt == .mouse and (event.evt.mouse.action == .wheel_y or event.evt.mouse.action == .wheel_x)) {
+                if (global.popup_rect.contains(event.evt.mouse.p)) {
+                    event.handle(src, floating.data());
+                }
+            }
+        }
+    }
+
     const saved_anchor = global.anchor_phys;
     if (picked != null) {
         global.active_id = null;
@@ -1498,6 +1511,11 @@ pub fn contextMenuEx(
         .anchor_phys = saved_anchor,
         .open = global.active_id == menu_id,
     };
+}
+
+pub fn isContextMenuOpen() bool {
+    const global = dvui.dataGetPtrDefault(null, dvui.Id.zero, "_vela_ctx_menu", ContextMenuGlobal, .{});
+    return global.active_id != null;
 }
 
 pub fn contextMenu(
