@@ -14,6 +14,7 @@ const components = @import("../components.zig");
 const theme = @import("../theme.zig");
 const i18n = @import("../i18n.zig");
 const tiles_state = @import("state.zig");
+const icons = @import("icons.zig");
 const R = dvui.Rect;
 
 const fmt = components.fmt;
@@ -554,11 +555,202 @@ pub fn drawLaunchTile(
     return !disabled and btn.clicked();
 }
 
+const ServerQuickInfo = struct {
+    signal: components.Signal = .unknown,
+    full_text: ?[]const u8 = null,
+    short_text: ?[]const u8 = null,
+    color: dvui.Color,
+};
+
+fn resolveServerQuickInfo(srv: config.Server, servers: *server_manager.Manager) ServerQuickInfo {
+    const query = servers.pickerSnapshot(srv.id);
+    if (query.server) |queried| {
+        if (std.mem.eql(u8, queried.id, srv.id)) {
+            switch (query.state) {
+                .idle => {},
+                .querying => return .{
+                    .signal = .unknown,
+                    .full_text = i18n.t().servers.status_querying,
+                    .short_text = null,
+                    .color = theme.colors.muted,
+                },
+                .canceled => return .{
+                    .signal = .unknown,
+                    .full_text = i18n.t().servers.status_canceled,
+                    .short_text = null,
+                    .color = theme.colors.muted,
+                },
+                .offline => return .{
+                    .signal = .offline,
+                    .full_text = i18n.t().servers.status_offline,
+                    .short_text = i18n.t().servers.status_offline,
+                    .color = theme.style.colors.danger,
+                },
+                .online => if (query.status) |value| {
+                    const players: ?[]const u8 = if (value.players_online) |online|
+                        if (value.players_max) |maximum|
+                            fmt("{d}/{d}", .{ online, maximum })
+                        else
+                            fmt("{d}", .{online})
+                    else
+                        null;
+
+                    if (value.latency_ms) |latency| {
+                        const signal: components.Signal = if (latency <= 100) .good else if (latency <= 250) .fair else .poor;
+                        const col = switch (signal) {
+                            .good => theme.colors.accent,
+                            .fair => theme.style.colors.warning,
+                            .poor => theme.style.colors.danger,
+                            else => theme.colors.muted,
+                        };
+                        const lat_text = fmt("{d} ms", .{latency});
+                        const full_text = if (players) |pl| fmt("{s} · {s}", .{ pl, lat_text }) else lat_text;
+                        return .{
+                            .signal = signal,
+                            .full_text = full_text,
+                            .short_text = lat_text,
+                            .color = col,
+                        };
+                    } else {
+                        return .{
+                            .signal = .unknown,
+                            .full_text = players orelse i18n.t().servers.status_online_unknown_latency,
+                            .short_text = players,
+                            .color = theme.colors.muted,
+                        };
+                    }
+                },
+            }
+        }
+    }
+    return .{ .color = theme.colors.muted };
+}
+
+fn drawCompactSignalBars(signal: components.Signal, enabled: bool) void {
+    const lit: usize = switch (signal) {
+        .good => 4,
+        .fair => 3,
+        .poor => 1,
+        .unknown, .offline => 0,
+    };
+    const active = switch (signal) {
+        .fair => theme.style.colors.warning,
+        .poor => theme.style.colors.danger,
+        else => theme.colors.accent,
+    };
+    const bars = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .gravity_y = 0.5,
+        .min_size_content = .{ .w = 18, .h = 12 },
+        .max_size_content = .{ .w = 18, .h = 12 },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+        .role = .none,
+    });
+    defer bars.deinit();
+    for (0..4) |index| {
+        const height: f32 = @floatFromInt((index + 1) * 3);
+        const bar = dvui.box(@src(), .{}, .{
+            .id_extra = index,
+            .min_size_content = .{ .w = 3, .h = height },
+            .max_size_content = .{ .w = 3, .h = height },
+            .gravity_y = 1,
+            .padding = R.all(0),
+            .margin = .{ .w = if (index < 3) 2 else 0 },
+            .border = R.all(0),
+            .corners = .all(1),
+            .background = true,
+            .color_fill = .{ .color = if (!enabled or signal == .offline or signal == .unknown) theme.style.colors.signal_inactive else if (index < lit) active else theme.style.colors.signal_inactive },
+            .role = .none,
+        });
+        bar.deinit();
+    }
+}
+
+fn drawServerStatusBadge(info: ServerQuickInfo, max_w: f32, enabled: bool, margin: R) void {
+    const signal_w: f32 = 18;
+    if (max_w < signal_w) return;
+    const text_gap: f32 = 6;
+    const font = theme.captionFont();
+    const chosen_text: ?[]const u8 = blk: {
+        if (info.full_text) |ft| {
+            if (font.textSize(ft).w + text_gap + signal_w <= max_w) break :blk ft;
+        }
+        if (info.short_text) |st| {
+            if (font.textSize(st).w + text_gap + signal_w <= max_w) break :blk st;
+        }
+        break :blk null;
+    };
+
+    const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .gravity_x = 1.0,
+        .gravity_y = 1.0,
+        .padding = R.all(0),
+        .margin = margin,
+        .background = false,
+        .role = .none,
+    });
+    defer row.deinit();
+
+    if (chosen_text) |txt| {
+        dvui.labelNoFmt(@src(), txt, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = font,
+            .color_text = .{ .color = info.color },
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = .{ .w = text_gap },
+            .background = false,
+        });
+    }
+    drawCompactSignalBars(info.signal, enabled);
+}
+
+fn drawQuickLaunchTextColumn(
+    primary_title: []const u8,
+    subtitle: []const u8,
+    subtitle_color: dvui.Color,
+    shape: TileShape,
+    main_h: f32,
+    text_align_x: f32,
+) void {
+    const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .gravity_y = 0.5,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer text_col.deinit();
+    dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true, .align_x = text_align_x }, .{
+        .font = if (shape == .landscape and main_h >= 84) theme.titleFont() else theme.headingFont(),
+        .color_text = .{ .color = theme.colors.foreground },
+        .expand = .horizontal,
+        .max_size_content = .width(0),
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    if (main_h >= 40) {
+        dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_x = text_align_x }, .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = subtitle_color },
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = .{ .y = 3 },
+            .background = false,
+        });
+    }
+}
+
 pub fn drawQuickLaunchTile(
     tile: home_tiles.Tile,
     rect: R,
     doc: *const config.Document,
     launcher: *const launch.Controller,
+    servers: *server_manager.Manager,
+    paths: ?*const instances.Paths,
     disabled_global: bool,
 ) bool {
     const ql = tile.quick_launch orelse home_tiles.QuickLaunch{};
@@ -592,14 +784,35 @@ pub fn drawQuickLaunchTile(
     else
         i18n.t().home.tile_quick_launch;
 
+    const server_info: ?ServerQuickInfo = if (srv) |s| resolveServerQuickInfo(s, servers) else null;
+
     const subtitle: []const u8 = if (running)
         (if (snap.phase == .preparing) i18n.t().home.launching else i18n.t().home.running)
-    else if (acc != null and (srv != null or inst != null))
-        fmt("{s} · {s}", .{ acc.?.name, if (srv) |s| s.name else inst.?.name })
+    else if (srv) |s|
+        (if (acc) |a| a.name else s.address)
+    else if (acc != null and inst != null)
+        fmt("{s} · {s}", .{ acc.?.name, inst.?.name })
     else if (acc) |a|
         a.name
     else
         i18n.t().home.ql_unconfigured;
+
+    const subtitle_color: dvui.Color = if (running) theme.colors.accent else theme.colors.muted;
+
+    const artwork = icons.resolveQuickLaunchArtwork(
+        std.Io.Threaded.global_single_threaded.io(),
+        paths,
+        doc,
+        servers,
+        ql,
+        dvui.themeGet().dark,
+    );
+    const use_backdrop = artwork != null and ql.icon_style.isBackdrop();
+    const use_rounded = artwork != null and ql.icon_style == .rounded;
+    const hide_icon = ql.icon_source == .none or use_backdrop;
+    const fallback_icon = if (ql.icon_source == .server) dvui.entypo.network else dvui.entypo.flash;
+    const align_right = ql.text_align == .right;
+    const text_align_x: f32 = if (align_right) 1.0 else 0.0;
 
     const shape = classifyShape(tile, rect);
     const pad = tilePadding(shape, rect);
@@ -619,85 +832,147 @@ pub fn drawQuickLaunchTile(
     });
     defer btn.deinit();
     components.buttonState(&btn, !disabled, true);
+    if (use_backdrop) {
+        icons.drawBackdrop(btn.data(), artwork.?, ql.icon_style);
+    }
 
     const inner = btn.data().contentRect();
+    const show_bottom_badge = server_info != null and !running and shape != .micro and
+        inner.w >= 64 and
+        (if (shape == .strip) inner.h >= 66 else inner.h >= 44);
+    const show_inline_badge = server_info != null and !running and shape == .strip and
+        !show_bottom_badge and inner.w >= 110 and inner.h >= 34;
+    const main_h: f32 = if (show_bottom_badge) @max(24.0, inner.h - 22.0) else inner.h;
+
+    if (show_bottom_badge) {
+        const outer = dvui.box(@src(), .{ .dir = .vertical }, .{
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer outer.deinit();
+
+        // Reserve bottom-right edge first so main tile content never overlaps server status.
+        drawServerStatusBadge(server_info.?, inner.w, !disabled, .{ .y = 4 });
+
+        const main_box = dvui.box(@src(), .{ .dir = .vertical }, .{
+            .expand = .both,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer main_box.deinit();
+
+        drawQuickLaunchMainContent(
+            shape,
+            rect,
+            inner.w,
+            main_h,
+            primary_title,
+            subtitle,
+            subtitle_color,
+            artwork,
+            use_rounded,
+            hide_icon,
+            fallback_icon,
+            align_right,
+            text_align_x,
+            null,
+            !disabled,
+        );
+    } else {
+        drawQuickLaunchMainContent(
+            shape,
+            rect,
+            inner.w,
+            main_h,
+            primary_title,
+            subtitle,
+            subtitle_color,
+            artwork,
+            use_rounded,
+            hide_icon,
+            fallback_icon,
+            align_right,
+            text_align_x,
+            if (show_inline_badge) server_info else null,
+            !disabled,
+        );
+    }
+
+    theme.drawCardOutline(btn.data(), btn.focused());
+    return !disabled and btn.clicked();
+}
+
+fn drawQuickLaunchMainContent(
+    shape: TileShape,
+    rect: R,
+    inner_w: f32,
+    main_h: f32,
+    primary_title: []const u8,
+    subtitle: []const u8,
+    subtitle_color: dvui.Color,
+    artwork: ?dvui.ImageSource,
+    use_rounded: bool,
+    hide_icon: bool,
+    fallback_icon: []const u8,
+    align_right: bool,
+    text_align_x: f32,
+    inline_badge: ?ServerQuickInfo,
+    badge_enabled: bool,
+) void {
     switch (shape) {
         .micro => {
-            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.54, 18.0, 32.0);
-            components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
-                .gravity_x = 0.5,
-                .gravity_y = 0.5,
-                .color_text = .{ .color = theme.colors.accent },
-                .background = false,
-            });
+            if (use_rounded) {
+                const sz = std.math.clamp(@min(inner_w, main_h) * 0.86, 24.0, 56.0);
+                icons.drawRoundedIcon(artwork.?, sz, R.all(0), 0.5, 0.5);
+            } else if (hide_icon) {
+                dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true, .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .max_size_content = .width(inner_w),
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            } else {
+                const icon_sz = std.math.clamp(@min(inner_w, main_h) * 0.54, 18.0, 32.0);
+                components.fixedIcon(@src(), "ql-icon", fallback_icon, icon_sz, .{
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .background = false,
+                });
+            }
         },
         .portrait_or_square => {
-            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.28, 22.0, 38.0);
+            const sq_align: f32 = if (align_right) 1.0 else if (hide_icon) 0.0 else 0.5;
             const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
-                .gravity_x = 0.5,
+                .expand = .horizontal,
                 .gravity_y = 0.5,
                 .padding = R.all(0),
                 .margin = R.all(0),
                 .background = false,
             });
             defer stack.deinit();
-            components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
-                .gravity_x = 0.5,
-                .gravity_y = 0.0,
-                .color_text = .{ .color = theme.colors.accent },
-                .margin = .{ .h = 6 },
-                .background = false,
-            });
-            dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true, .align_x = 0.5 }, .{
-                .font = theme.headingFont(),
-                .color_text = .{ .color = theme.colors.foreground },
-                .gravity_x = 0.5,
-                .max_size_content = .width(inner.w),
-                .padding = R.all(0),
-                .margin = R.all(0),
-                .background = false,
-            });
-            if (inner.h >= 96) {
-                dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_x = 0.5 }, .{
-                    .font = theme.captionFont(),
-                    .color_text = .{ .color = if (running) theme.colors.accent else theme.colors.muted },
-                    .gravity_x = 0.5,
-                    .max_size_content = .width(inner.w),
-                    .padding = R.all(0),
-                    .margin = .{ .y = 3 },
+            if (use_rounded) {
+                const sz = std.math.clamp(@min(inner_w * 0.50, main_h * 0.44), 34.0, 84.0);
+                icons.drawRoundedIcon(artwork.?, sz, .{ .h = 8 }, sq_align, 0.0);
+            } else if (!hide_icon) {
+                const icon_sz = std.math.clamp(@min(inner_w, main_h) * 0.28, 22.0, 38.0);
+                components.fixedIcon(@src(), "ql-icon", fallback_icon, icon_sz, .{
+                    .gravity_x = sq_align,
+                    .gravity_y = 0.0,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .margin = .{ .h = 6 },
                     .background = false,
                 });
             }
-        },
-        .strip, .landscape => {
-            const icon_sz: f32 = if (shape == .strip) 18.0 else std.math.clamp(inner.h * 0.36, 20.0, 32.0);
-            const lead_x = horizontalInset(shape, rect);
-            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-                .expand = .horizontal,
-                .gravity_y = 0.5,
-                .padding = .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
-                .margin = R.all(0),
-                .background = false,
-            });
-            defer row.deinit();
-            const icon_gap: f32 = if (shape == .strip) 12 else 16 + @round(lead_x * 0.6);
-            components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
-                .gravity_y = 0.5,
-                .color_text = .{ .color = theme.colors.accent },
-                .margin = .{ .w = icon_gap },
-                .background = false,
-            });
-            const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
-                .expand = .horizontal,
-                .max_size_content = .width(0),
-                .gravity_y = 0.5,
-                .padding = R.all(0),
-                .margin = R.all(0),
-                .background = false,
-            });
-            defer text_col.deinit();
-            dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true }, .{
-                .font = if (shape == .landscape and inner.h >= 92) theme.titleFont() else theme.headingFont(),
+            dvui.labelNoFmt(@src(), primary_title, .{ .ellipsize = true, .align_x = sq_align }, .{
+                .font = if (inner_w >= 170 and main_h >= 130) theme.titleFont() else theme.headingFont(),
                 .color_text = .{ .color = theme.colors.foreground },
                 .expand = .horizontal,
                 .max_size_content = .width(0),
@@ -705,10 +980,10 @@ pub fn drawQuickLaunchTile(
                 .margin = R.all(0),
                 .background = false,
             });
-            if (inner.h >= 40) {
-                dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true }, .{
+            if (main_h >= 78) {
+                dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true, .align_x = sq_align }, .{
                     .font = theme.captionFont(),
-                    .color_text = .{ .color = if (running) theme.colors.accent else theme.colors.muted },
+                    .color_text = .{ .color = subtitle_color },
                     .expand = .horizontal,
                     .max_size_content = .width(0),
                     .padding = R.all(0),
@@ -717,9 +992,66 @@ pub fn drawQuickLaunchTile(
                 });
             }
         },
+        .strip, .landscape => {
+            const lead_x = horizontalInset(shape, rect);
+            const row_pad: R = if (align_right)
+                .{ .x = lead_x * 0.35, .w = lead_x, .y = 0, .h = 0 }
+            else
+                .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 };
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .padding = row_pad,
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+
+            if (inline_badge) |si| {
+                drawServerStatusBadge(si, inner_w * 0.44, badge_enabled, .{ .x = 8 });
+            }
+
+            if (align_right) {
+                // Reserve trailing icon on the right before expanding right-aligned text.
+                if (use_rounded) {
+                    const sz: f32 = if (shape == .strip)
+                        std.math.clamp(@min(main_h * 0.84, 40.0), 24.0, 40.0)
+                    else
+                        std.math.clamp(@min(main_h * 0.70, inner_w * 0.32), 42.0, 84.0);
+                    icons.drawRoundedIcon(artwork.?, sz, .{ .x = if (shape == .strip) 10 else 14 }, 1.0, 0.5);
+                } else if (!hide_icon) {
+                    const icon_sz: f32 = if (shape == .strip) 18.0 else std.math.clamp(main_h * 0.36, 20.0, 32.0);
+                    const icon_gap: f32 = if (shape == .strip) 12 else 16 + @round(lead_x * 0.6);
+                    components.fixedIcon(@src(), "ql-icon", fallback_icon, icon_sz, .{
+                        .gravity_x = 1.0,
+                        .gravity_y = 0.5,
+                        .color_text = .{ .color = theme.colors.accent },
+                        .margin = .{ .x = icon_gap },
+                        .background = false,
+                    });
+                }
+                drawQuickLaunchTextColumn(primary_title, subtitle, subtitle_color, shape, main_h, text_align_x);
+            } else {
+                if (use_rounded) {
+                    const sz: f32 = if (shape == .strip)
+                        std.math.clamp(@min(main_h * 0.84, 40.0), 24.0, 40.0)
+                    else
+                        std.math.clamp(@min(main_h * 0.70, inner_w * 0.32), 42.0, 84.0);
+                    icons.drawRoundedIcon(artwork.?, sz, .{ .w = if (shape == .strip) 10 else 14 }, 0.0, 0.5);
+                } else if (!hide_icon) {
+                    const icon_sz: f32 = if (shape == .strip) 18.0 else std.math.clamp(main_h * 0.36, 20.0, 32.0);
+                    const icon_gap: f32 = if (shape == .strip) 12 else 16 + @round(lead_x * 0.6);
+                    components.fixedIcon(@src(), "ql-icon", fallback_icon, icon_sz, .{
+                        .gravity_y = 0.5,
+                        .color_text = .{ .color = theme.colors.accent },
+                        .margin = .{ .w = icon_gap },
+                        .background = false,
+                    });
+                }
+                drawQuickLaunchTextColumn(primary_title, subtitle, subtitle_color, shape, main_h, text_align_x);
+            }
+        },
     }
-    theme.drawCardOutline(btn.data(), btn.focused());
-    return !disabled and btn.clicked();
 }
 
 pub fn drawFeatureTile(tile: home_tiles.Tile, rect: R) bool {

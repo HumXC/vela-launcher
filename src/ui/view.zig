@@ -287,7 +287,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         if (delay_ms != std.math.maxInt(u32)) dvui.timer(dvui.parentGet().data().id.update("player-avatar-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
     }
     try services.servers.updateSelected(services.configuration.snapshot(), services.allow_mutations);
-    const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game or home_ui.isGamePickerOpen();
+    const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game or home_ui.isGamePickerOpen() or (model.panel == .home and home_tiles_view.hasServerTiles(services.configuration.snapshot()));
     try services.servers.updatePicker(services.configuration.snapshot().servers, server_cards_open and services.allow_mutations);
     if (services.allow_mutations and services.configuration.snapshot().selected_server != null) {
         const delay_ms = services.servers.selectedRefreshDelay();
@@ -319,6 +319,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             .avatars = services.avatars,
             .servers = services.servers,
             .worlds = services.worlds,
+            .paths = services.paths,
             .allow_mutations = services.allow_mutations,
             .launch_disabled = launch_disabled,
             .selection_enabled = !gates.instances,

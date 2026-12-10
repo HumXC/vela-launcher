@@ -76,6 +76,9 @@ pub const QuickLaunchEditor = struct {
     server_len: usize = 0,
     world_buf: [200]u8 = undefined,
     world_len: usize = 0,
+    icon_source: home_tiles.QuickLaunchIcon = .default,
+    icon_style: home_tiles.QuickLaunchIconStyle = .rounded,
+    text_align: home_tiles.QuickLaunchTextAlign = .left,
 
     pub fn openNew(self: *QuickLaunchEditor, page: usize, col: ?u8, row: ?u8, defaults: LaunchTarget) void {
         self.* = .{
@@ -105,6 +108,9 @@ pub const QuickLaunchEditor = struct {
             self.instance_len = copyOpt(&self.instance_buf, ql.instance_id);
             self.server_len = copyOpt(&self.server_buf, ql.server_id);
             self.world_len = copyOpt(&self.world_buf, ql.world_folder);
+            self.icon_source = ql.icon_source;
+            self.icon_style = ql.icon_style;
+            self.text_align = ql.text_align;
         }
     }
 
@@ -193,6 +199,7 @@ pub const Context = struct {
     avatars: ?*avatar_manager.Manager,
     servers: *server_manager.Manager,
     worlds: *worlds_manager.Manager,
+    paths: ?*const instances.Paths = null,
     allow_mutations: bool,
     launch_disabled: bool,
     selection_enabled: bool,
@@ -375,6 +382,9 @@ pub fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEdito
         .instance_id = editor.instanceId(),
         .server_id = editor.serverId(),
         .world_folder = if (editor.serverId() == null) editor.worldFolder() else null,
+        .icon_source = editor.icon_source,
+        .icon_style = editor.icon_style,
+        .text_align = editor.text_align,
     };
 
     if (editor.editing_tile_id) |tile_id| {
@@ -403,4 +413,20 @@ pub fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEdito
         ) catch return;
         persistPages(store, next_pages);
     }
+}
+
+pub fn hasServerTiles(doc: *const config.Document) bool {
+    const pages = home_tiles.resolve(doc.home_pages);
+    for (pages, 0..) |page, p| {
+        const target = resolvePageTarget(doc, page, p);
+        if (target.server_id != null) return true;
+        for (page.tiles) |tile| {
+            if (tile.kind == .quick_launch) {
+                if (tile.quick_launch) |ql| {
+                    if (ql.server_id != null) return true;
+                }
+            }
+        }
+    }
+    return false;
 }

@@ -25,6 +25,7 @@ pub const TileDrag = tiles_state.TileDrag;
 pub const Ui = tiles_state.Ui;
 pub const Context = tiles_state.Context;
 pub const resolvePageTarget = tiles_state.resolvePageTarget;
+pub const hasServerTiles = tiles_state.hasServerTiles;
 
 const triggerFeatureNavigation = tiles_state.triggerFeatureNavigation;
 const drawAccountTile = render.drawAccountTile;
@@ -165,7 +166,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                 }
             },
             .quick_launch => {
-                if (drawQuickLaunchTile(tile, tile_rect, ctx.store.snapshot(), ctx.launcher, ctx.launch_disabled) and allow_click) {
+                if (drawQuickLaunchTile(tile, tile_rect, ctx.store.snapshot(), ctx.launcher, ctx.servers, ctx.paths, ctx.launch_disabled) and allow_click) {
                     const ql = tile.quick_launch orelse home_tiles.QuickLaunch{};
                     if (ql.account_id != null and (ql.instance_id != null or ql.server_id != null)) {
                         ctx.launch_target_out.* = OwnedLaunchTarget.from(.{

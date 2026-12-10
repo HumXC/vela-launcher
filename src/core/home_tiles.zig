@@ -43,12 +43,39 @@ pub fn isFeature(kind: Kind) bool {
     return !isPageCombo(kind) and kind != .quick_launch;
 }
 
+pub const QuickLaunchIcon = enum {
+    default,
+    server,
+    instance,
+    world,
+    none,
+};
+
+pub const QuickLaunchIconStyle = enum {
+    rounded,
+    backdrop,
+    backdrop_right,
+    backdrop_fill,
+
+    pub fn isBackdrop(self: QuickLaunchIconStyle) bool {
+        return self == .backdrop or self == .backdrop_right or self == .backdrop_fill;
+    }
+};
+
+pub const QuickLaunchTextAlign = enum {
+    left,
+    right,
+};
+
 pub const QuickLaunch = struct {
     label: ?[]const u8 = null,
     account_id: ?[]const u8 = null,
     instance_id: ?[]const u8 = null,
     server_id: ?[]const u8 = null,
     world_folder: ?[]const u8 = null,
+    icon_source: QuickLaunchIcon = .default,
+    icon_style: QuickLaunchIconStyle = .rounded,
+    text_align: QuickLaunchTextAlign = .left,
 };
 
 pub const Tile = struct {

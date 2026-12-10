@@ -170,7 +170,7 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
     const home_t = i18n.t().home;
     const doc = ctx.store.snapshot();
     var open = ui.ql_editor.open;
-    const window = components.modalWithClose(@src(), home_t.ql_editor_title, 430, &open);
+    const window = components.modalWithClose(@src(), home_t.ql_editor_title, 540, &open);
     defer window.deinit();
 
     const footer_action = components.modalFormActions(@src(), .{
@@ -180,27 +180,25 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
 
-    components.fieldLabel(@src(), home_t.ql_label);
-    var te = dvui.textEntry(@src(), .{
-        .text = .{ .buffer = &ui.ql_editor.label_buf },
-        .placeholder = home_t.ql_label_placeholder,
-    }, components.entryOptions(home_t.ql_label, .{}));
-    ui.ql_editor.label_len = te.getText().len;
-    te.deinit();
+    _ = components.field(@src(), home_t.ql_label, &ui.ql_editor.label_buf, .{
+        .tag = "ql-label-input",
+        .gap_after = theme.spacing.field_gap,
+    });
+    ui.ql_editor.label_len = std.mem.indexOfScalar(u8, &ui.ql_editor.label_buf, 0) orelse ui.ql_editor.label_buf.len;
 
-    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
     components.fieldLabel(@src(), home_t.ql_account);
     const acc_name = if (findAccount(doc, ui.ql_editor.accountId())) |a| a.name else home_t.choose_player;
     if (components.button(@src(), acc_name, .{
         .icon = dvui.entypo.user,
         .expand = true,
+        .placement = .footer,
         .label_alignment = 0.0,
         .tag = "ql-pick-account",
     })) {
         ui.active_picker = .ql_account;
     }
 
-    _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
+    _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
     components.fieldLabel(@src(), home_t.ql_game);
     const game_name: []const u8 = if (findServer(doc, ui.ql_editor.serverId())) |s|
         s.name
@@ -211,6 +209,7 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
     if (components.button(@src(), game_name, .{
         .icon = if (ui.ql_editor.serverId() != null) dvui.entypo.network else dvui.entypo.game_controller,
         .expand = true,
+        .placement = .footer,
         .label_alignment = 0.0,
         .tag = "ql-pick-game",
     })) {
@@ -223,18 +222,124 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
         .server_id = ui.ql_editor.serverId(),
         .world_folder = ui.ql_editor.worldFolder(),
     };
+    const has_server = ui.ql_editor.serverId() != null;
+    const has_world = !has_server and ui.ql_editor.worldFolder() != null;
     if (resolveQuickPlayInstance(doc, ql_target) != null) {
-        _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.row_gap } });
+        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
         components.fieldLabel(@src(), home_t.ql_world);
         const world_name = ui.ql_editor.worldFolder() orelse i18n.t().worlds.no_auto_join;
         if (components.button(@src(), world_name, .{
             .icon = dvui.entypo.folder,
             .expand = true,
+            .placement = .footer,
             .label_alignment = 0.0,
             .tag = "ql-pick-world",
         })) {
             ui.active_picker = .ql_world;
         }
+    }
+
+    // Build context-aware icon source options for server vs instance targets.
+    var icon_kinds_buf: [4]home_tiles.QuickLaunchIcon = undefined;
+    var icon_labels_buf: [4][]const u8 = undefined;
+    var icon_count: usize = 0;
+
+    icon_kinds_buf[icon_count] = .default;
+    icon_labels_buf[icon_count] = home_t.ql_icon_default;
+    icon_count += 1;
+
+    if (has_server) {
+        icon_kinds_buf[icon_count] = .server;
+        icon_labels_buf[icon_count] = home_t.ql_icon_server;
+        icon_count += 1;
+    } else if (ui.ql_editor.instanceId() != null) {
+        icon_kinds_buf[icon_count] = .instance;
+        icon_labels_buf[icon_count] = home_t.ql_icon_instance;
+        icon_count += 1;
+        if (has_world) {
+            icon_kinds_buf[icon_count] = .world;
+            icon_labels_buf[icon_count] = home_t.ql_icon_world;
+            icon_count += 1;
+        }
+    }
+
+    icon_kinds_buf[icon_count] = .none;
+    icon_labels_buf[icon_count] = home_t.ql_icon_none;
+    icon_count += 1;
+
+    var icon_idx: usize = 0;
+    var found_icon_kind = false;
+    for (icon_kinds_buf[0..icon_count], 0..) |k, i| {
+        if (k == ui.ql_editor.icon_source) {
+            icon_idx = i;
+            found_icon_kind = true;
+            break;
+        }
+    }
+    if (!found_icon_kind) {
+        ui.ql_editor.icon_source = .default;
+        icon_idx = 0;
+    }
+
+    const show_style = ui.ql_editor.icon_source == .server or ui.ql_editor.icon_source == .instance or ui.ql_editor.icon_source == .world;
+    _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+    components.fieldLabel(@src(), home_t.ql_icon_source);
+    if (components.dropdown(
+        @src(),
+        home_t.ql_icon_source,
+        icon_labels_buf[0..icon_count],
+        .{ .choice = &icon_idx },
+        .{},
+        .{
+            .tag = "ql-icon-source",
+            .margin = .{ .h = theme.spacing.field_gap },
+        },
+    )) {
+        ui.ql_editor.icon_source = icon_kinds_buf[icon_idx];
+    }
+
+    if (show_style) {
+        var style_idx: usize = switch (ui.ql_editor.icon_style) {
+            .rounded => 0,
+            .backdrop => 1,
+            .backdrop_right => 2,
+            .backdrop_fill => 3,
+        };
+        components.fieldLabel(@src(), home_t.ql_icon_style);
+        if (components.dropdown(
+            @src(),
+            home_t.ql_icon_style,
+            &.{ home_t.ql_style_rounded, home_t.ql_style_backdrop_left, home_t.ql_style_backdrop_right, home_t.ql_style_backdrop_fill },
+            .{ .choice = &style_idx },
+            .{},
+            .{
+                .tag = "ql-icon-style",
+                .margin = .{ .h = theme.spacing.field_gap },
+            },
+        )) {
+            ui.ql_editor.icon_style = switch (style_idx) {
+                1 => .backdrop,
+                2 => .backdrop_right,
+                3 => .backdrop_fill,
+                else => .rounded,
+            };
+        }
+    }
+
+    var align_idx: usize = if (ui.ql_editor.text_align == .right) 1 else 0;
+    components.fieldLabel(@src(), home_t.ql_text_align);
+    if (components.dropdown(
+        @src(),
+        home_t.ql_text_align,
+        &.{ home_t.ql_align_left, home_t.ql_align_right },
+        .{ .choice = &align_idx },
+        .{},
+        .{
+            .tag = "ql-text-align",
+            .margin = R.all(0),
+        },
+    )) {
+        ui.ql_editor.text_align = if (align_idx == 1) .right else .left;
     }
 
     switch (footer_action) {
