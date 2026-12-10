@@ -47,6 +47,14 @@ fn tilePadding(shape: TileShape, rect: R) f32 {
     };
 }
 
+fn horizontalInset(shape: TileShape, rect: R) f32 {
+    return switch (shape) {
+        .strip => std.math.clamp(rect.w * 0.035, 4.0, 10.0),
+        .landscape => std.math.clamp(rect.w * 0.055, 10.0, 22.0),
+        .micro, .portrait_or_square => 0.0,
+    };
+}
+
 fn drawAvatarSized(account: ?config.Account, avatars: ?*avatar_manager.Manager, size: f32) void {
     const av_box = dvui.box(@src(), .{}, .{
         .min_size_content = dvui.Size.all(size),
@@ -164,10 +172,11 @@ pub fn drawAccountTile(
                 std.math.clamp(@min(inner.h * 0.86, 40.0), 24.0, 40.0)
             else
                 std.math.clamp(@min(inner.h * 0.72, inner.w * 0.34), 44.0, 88.0);
+            const lead_x = horizontalInset(shape, rect);
             const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
                 .expand = .horizontal,
                 .gravity_y = 0.5,
-                .padding = R.all(0),
+                .padding = .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
                 .margin = R.all(0),
                 .background = false,
             });
@@ -334,18 +343,20 @@ pub fn drawGameTile(
                     std.math.clamp(inner.h * 0.52, 18.0, 26.0)
                 else
                     std.math.clamp(@min(inner.h * 0.42, 38.0), 22.0, 38.0);
+                const lead_x = horizontalInset(shape, main_rect);
                 const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
                     .expand = .horizontal,
                     .gravity_y = 0.5,
-                    .padding = R.all(0),
+                    .padding = .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
                     .margin = R.all(0),
                     .background = false,
                 });
                 defer row.deinit();
+                const icon_gap: f32 = if (shape == .strip) 12 else 14 + @round(lead_x * 0.55);
                 components.fixedIcon(@src(), "game-icon", icon_asset, icon_sz, .{
                     .gravity_y = 0.5,
                     .color_text = .{ .color = theme.colors.accent },
-                    .margin = .{ .w = if (shape == .strip) 10 else 14 },
+                    .margin = .{ .w = icon_gap },
                     .background = false,
                 });
                 const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
@@ -391,7 +402,7 @@ pub fn drawGameTile(
             .id_extra = tile.id * 4 + 1,
             .tag = fmt("home-tile-world-{d}", .{tile.id}),
             .rect = pill_rect,
-            .padding = .{ .x = 10, .w = 10, .y = 4, .h = 4 },
+            .padding = .{ .x = 16, .w = 12, .y = 4, .h = 4 },
             .margin = R.all(0),
             .border = R.all(1),
             .corners = .all(theme.controlRadius()),
@@ -411,7 +422,7 @@ pub fn drawGameTile(
         components.fixedIcon(@src(), "world-icon", dvui.entypo.folder, 14, .{
             .gravity_y = 0.5,
             .color_text = .{ .color = if (target.world_folder != null) theme.colors.accent else theme.colors.muted },
-            .margin = .{ .w = 6 },
+            .margin = .{ .w = 10 },
             .background = false,
         });
         dvui.labelNoFmt(@src(), world_label, .{ .ellipsize = true, .align_y = 0.5 }, .{
@@ -660,18 +671,20 @@ pub fn drawQuickLaunchTile(
         },
         .strip, .landscape => {
             const icon_sz: f32 = if (shape == .strip) 18.0 else std.math.clamp(inner.h * 0.36, 20.0, 32.0);
+            const lead_x = horizontalInset(shape, rect);
             const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
                 .expand = .horizontal,
                 .gravity_y = 0.5,
-                .padding = R.all(0),
+                .padding = .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
                 .margin = R.all(0),
                 .background = false,
             });
             defer row.deinit();
+            const icon_gap: f32 = if (shape == .strip) 12 else 16 + @round(lead_x * 0.6);
             components.fixedIcon(@src(), "ql-icon", dvui.entypo.flash, icon_sz, .{
                 .gravity_y = 0.5,
                 .color_text = .{ .color = theme.colors.accent },
-                .margin = .{ .w = if (shape == .strip) 8 else 12 },
+                .margin = .{ .w = icon_gap },
                 .background = false,
             });
             const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
@@ -773,18 +786,20 @@ pub fn drawFeatureTile(tile: home_tiles.Tile, rect: R) bool {
                 std.math.clamp(inner.h * 0.46, 16.0, 24.0)
             else
                 std.math.clamp(inner.h * 0.34, 22.0, 34.0);
+            const lead_x = horizontalInset(shape, rect);
             const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
                 .expand = .horizontal,
                 .gravity_y = 0.5,
-                .padding = R.all(0),
+                .padding = .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
                 .margin = R.all(0),
                 .background = false,
             });
             defer row.deinit();
+            const icon_gap: f32 = if (shape == .strip) 12 else 14 + @round(lead_x * 0.55);
             components.fixedIcon(@src(), meta.label, meta.icon, icon_sz, .{
                 .gravity_y = 0.5,
                 .color_text = .{ .color = theme.colors.accent },
-                .margin = .{ .w = if (shape == .strip) 10 else 14 },
+                .margin = .{ .w = icon_gap },
                 .background = false,
             });
             dvui.labelNoFmt(@src(), meta.label, .{ .ellipsize = true, .align_y = 0.5 }, .{
