@@ -9,6 +9,7 @@ const proxy_policy = @import("../core/proxy_policy.zig");
 const providers = @import("../core/content_providers.zig");
 const local = @import("../core/local_content.zig");
 const theme = @import("theme.zig");
+const i18n = @import("i18n.zig");
 const A = std.mem.Allocator;
 pub const side = 64;
 pub const Bitmap = [side * side]dvui.Color.PMA;
@@ -347,7 +348,7 @@ pub fn draw(src: std.builtin.SourceLocation, bitmap: ?*const Bitmap, size: f32, 
     const options: dvui.Options = .{ .rect = rect, .min_size_content = .all(size), .max_size_content = .size(.all(size)), .padding = .all(0), .margin = .{ .w = if (rect == null) 16 else 0 }, .corners = .all(theme.controlRadius()), .gravity_y = 0.5 };
     if (bitmap) |pixels| {
         _ = @import("surface.zig").image(src, .{ .source = .{ .pixelsPMA = .{ .rgba = @constCast(pixels)[0..], .width = side, .height = side, .invalidation = .bytes } } }, options);
-    } else dvui.icon(src, "资源图标", dvui.entypo.archive, .{}, options.override(.{ .color_text = .{ .color = theme.colors.accent } }));
+    } else dvui.icon(src, i18n.t().resources.icon_alt, dvui.entypo.archive, .{}, options.override(.{ .color_text = .{ .color = theme.colors.accent } }));
 }
 
 const IconFixture = struct {

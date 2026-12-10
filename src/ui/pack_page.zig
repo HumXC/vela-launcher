@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const catalog = @import("../application/pack_catalog.zig");
 const install = @import("../application/pack_install_controller.zig");
 const view = @import("pack_view.zig");
+const i18n = @import("i18n.zig");
 const instances_ui = @import("instances_view.zig");
 const config = @import("../core/config.zig");
 const paths_mod = @import("../core/instances.zig");
@@ -210,7 +211,7 @@ pub const Page = struct {
             if (!file.required) try choices.append(self.allocator, .{ .path = file.record.path, .include = file.selected orelse false });
         }
         try self.installer.setDecisions(state.manual_files, choices.items);
-        try view.setText(&self.ui.name, "整合包实例");
+        try view.setText(&self.ui.name, i18n.t().pack.default_instance_name);
         if (pack.name.len < self.ui.name.len and config.validId(pack.name)) try view.setText(&self.ui.name, pack.name);
         var suffix: usize = 2;
         const base = try self.allocator.dupe(u8, view.text(&self.ui.name));
@@ -412,7 +413,7 @@ pub const Page = struct {
             },
             .choose_archive, .manual => {
                 const picker = self.ui.picker_service orelse return error.FilePickerUnavailable;
-                self.ui.picker_ticket = try picker.request(.{ .kind = .file, .title = if (intent == .manual) "选择下载的整合包文件" else "选择整合包归档", .extensions = if (intent == .manual) null else "mrpack;zip" });
+                self.ui.picker_ticket = try picker.request(.{ .kind = .file, .title = if (intent == .manual) i18n.t().pack.picker_manual_title else i18n.t().pack.picker_archive_title, .extensions = if (intent == .manual) null else "mrpack;zip" });
                 self.ui.picker_manual = if (intent == .manual) intent.manual else null;
             },
             .inspect_archive => try self.readArchive(services),
@@ -513,29 +514,29 @@ pub const Page = struct {
         const phase = state.creation.phase;
         const details = self.installer.details();
         const stage: []const u8 = switch (state.phase) {
-            .idle => "等待选择整合包",
+            .idle => i18n.t().pack.stage_idle,
             .inspecting => switch (details.stage) {
-                .downloading => "正在下载整合包归档",
-                .verifying => "正在校验整合包归档",
-                .extracting => "正在解压并读取整合包",
-                else => "正在准备整合包来源",
+                .downloading => i18n.t().pack.stage_downloading_archive,
+                .verifying => i18n.t().pack.stage_verifying_archive,
+                .extracting => i18n.t().pack.stage_extracting_archive,
+                else => i18n.t().pack.stage_preparing_source,
             },
-            .ready => "整合包已准备",
-            .complete => "整合包文件已校验，实例创建完成。",
-            .failed => "安装失败，请检查后重新创建。",
-            .canceled => "安装已取消。",
+            .ready => i18n.t().pack.stage_ready,
+            .complete => i18n.t().pack.stage_complete,
+            .failed => i18n.t().pack.stage_failed,
+            .canceled => i18n.t().pack.stage_canceled,
             .creating => switch (phase) {
-                .preparing => "正在准备游戏元数据",
-                .discovering_java, .probing_java => "正在选择并验证 Java",
-                .downloading_java => "正在下载 Java",
-                .awaiting_publication => "正在保存实例",
-                .cleaning => "正在取消并清理",
+                .preparing => i18n.t().pack.stage_preparing_game,
+                .discovering_java, .probing_java => i18n.t().pack.stage_discovering_java,
+                .downloading_java => i18n.t().pack.stage_downloading_java,
+                .awaiting_publication => i18n.t().pack.stage_saving_instance,
+                .cleaning => i18n.t().pack.stage_cleaning,
                 else => switch (details.stage) {
-                    .downloading => "正在下载游戏与整合包文件",
-                    .verifying => "正在校验游戏与整合包文件",
-                    .extracting => "正在解压整合包文件",
-                    .finalizing => "正在完成实例安装",
-                    else => "正在安装游戏与整合包文件",
+                    .downloading => i18n.t().pack.stage_downloading_files,
+                    .verifying => i18n.t().pack.stage_verifying_files,
+                    .extracting => i18n.t().pack.stage_extracting_files,
+                    .finalizing => i18n.t().pack.stage_finalizing,
+                    else => i18n.t().pack.stage_installing_files,
                 },
             },
         };

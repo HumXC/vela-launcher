@@ -8,6 +8,7 @@ const providers = @import("../core/content_providers.zig");
 const manifest = @import("../core/content_manifest.zig");
 const favorites = @import("../core/favorites.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const footer_button_width: f32 = 96;
 const footer_button_step = footer_button_width + theme.spacing.action_gap;
@@ -15,9 +16,9 @@ const footer_button_step = footer_button_width + theme.spacing.action_gap;
 const fmt = components.fmt;
 pub fn kindName(ui: *const state.Ui) []const u8 {
     return switch (ui.kind) {
-        .mod => "模组",
-        .resourcepack => "资源包",
-        .shader => "光影",
+        .mod => i18n.t().resources.kind_mod,
+        .resourcepack => i18n.t().resources.kind_resourcepack,
+        .shader => i18n.t().resources.kind_shader,
     };
 }
 fn plain(src: std.builtin.SourceLocation, dir: @FieldType(dvui.BoxWidget.InitOptions, "dir"), options: dvui.Options) *dvui.BoxWidget {
@@ -29,15 +30,15 @@ fn rememberedScroll(src: std.builtin.SourceLocation, info: *dvui.ScrollInfo) *dv
 fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");
     return switch (err) {
-        error.DisabledRequiredDependency => "必需依赖已安装但被禁用，请返回资源管理启用后重试。",
-        error.ReceiptUpgradeRequired => "当前实例的资源记录需要升级后才能安装。",
-        error.ContentControlsLocked, error.InstanceBusy, error.ContentWorkerBusy => "当前实例正在执行其他操作，请稍后重试。",
-        error.NoVersion, error.MissingDependencyVersion => "没有适用于当前实例的版本。",
+        error.DisabledRequiredDependency => i18n.t().resources.err_disabled_required_dep,
+        error.ReceiptUpgradeRequired => i18n.t().resources.err_receipt_upgrade_required,
+        error.ContentControlsLocked, error.InstanceBusy, error.ContentWorkerBusy => i18n.t().resources.err_busy,
+        error.NoVersion, error.MissingDependencyVersion => i18n.t().resources.err_no_version,
         else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
 fn errorHint(ui: *state.Ui) void {
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().resources.op_failed_title, failureMessage(err));
 }
 fn enabled(ui: *const state.Ui, snapshot: content.Snapshot, allowed: bool) bool {
     return allowed and ui.job == .idle and !snapshot.busy and !snapshot.recovery_required and ui.pending == null;
@@ -49,7 +50,7 @@ fn footer() *dvui.BoxWidget {
 fn installedBadge(snapshot: content.Snapshot, entries: []const local.Entry, provider: providers.Provider, project: []const u8) ?[]const u8 {
     const file = state.installed(snapshot, provider, project) orelse return null;
     const version = state.installedVersion(snapshot, file, entries);
-    return fmt("已安装{s}{s}", .{ if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else " · 已禁用" });
+    return fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else i18n.t().resources.disabled_suffix });
 }
 fn installedLabel(snapshot: content.Snapshot, entries: []const local.Entry, provider: providers.Provider, project: []const u8) void {
     if (installedBadge(snapshot, entries, provider, project)) |badge| components.text(@src(), badge, theme.colors.accent);
@@ -84,7 +85,7 @@ pub fn drawWithFavorites(ui: *state.Ui, snapshot: content.Snapshot, allowed: boo
         defer heading.deinit();
         const title = plain(@src(), .vertical, .{ .gravity_y = 0.5 });
         defer title.deinit();
-        components.title(@src(), fmt("{s}{s}", .{ if (ui.route == .catalog) "下载" else "", if (ui.route == .catalog) kindName(ui) else fmt("{s}详情", .{kindName(ui)}) }));
+        components.title(@src(), if (ui.route == .catalog) i18n.fmt(i18n.t().resources.download_title_fmt, .{ .kind = kindName(ui) }) else i18n.fmt(i18n.t().resources.detail_title_fmt, .{ .kind = kindName(ui) }));
     }
     if (ui.instance) |instance| components.hint(@src(), fmt("{s} · Minecraft {s} · {s}", .{ instance.name, instance.minecraft_version, @tagName(instance.loader) }));
     if (ui.route != .catalog) _ = dvui.spacer(@src(), .{ .min_size_content = .height(2 * theme.spacing.card_gap) });
@@ -101,7 +102,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             var input: dvui.TextEntryWidget = undefined;
             const font = theme.bodyFont();
             const geometry = theme.textEntryGeometry(font.textHeight(), 0);
-            input.init(@src(), .{ .text = .{ .buffer = &ui.query } }, theme.controlOptions(font.textHeight()).override(.{ .tag = "resource-query", .label = .{ .text = "搜索资源" }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .color_border = .{ .color = dvui.Color.transparent } }));
+            input.init(@src(), .{ .text = .{ .buffer = &ui.query } }, theme.controlOptions(font.textHeight()).override(.{ .tag = "resource-query", .label = .{ .text = i18n.t().resources.search_label }, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = geometry.content, .padding = geometry.padding, .margin = .all(0), .background = false, .color_fill = .{ .color = theme.panelColor(theme.colors.surface) }, .color_border = .{ .color = dvui.Color.transparent } }));
             const was_empty = input.len == 0;
             if (was_empty) _ = input.textLayout.selectionGet(0);
             input.processEvents();
@@ -109,7 +110,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             theme.drawEntry(&input, true);
             const placeholder = components.EntryPlaceholder.capture(&input, true);
             theme.deinitEntry(&input);
-            placeholder.draw(@src(), "搜索名称或关键词");
+            placeholder.draw(@src(), i18n.t().resources.search_placeholder);
         }
         {
             const source = plain(@src(), .vertical, .{ .expand = if (narrow) .horizontal else .none, .min_size_content = .width(if (narrow) 0 else 324), .max_size_content = .width(if (narrow) 0 else 324) });
@@ -123,8 +124,9 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
                 .favorites => 3,
             };
             const previous = choice;
-            _ = components.standaloneDropdown(@src(), "资源来源", &.{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载", "已收藏" }, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
-            if (components.button(@src(), if (ui.job == .search) "搜索中…" else "搜索", .{ .standalone = true, .enabled = ready, .primary = true, .placement = .footer, .min_width = 96, .tag = "resource-search" })) ui.queue(.search);
+            const provider_items = [_][]const u8{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else i18n.t().resources.curseforge_unconfigured, i18n.t().resources.source_downloaded, i18n.t().resources.source_favorites };
+            _ = components.standaloneDropdown(@src(), i18n.t().resources.source_label, &provider_items, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
+            if (components.button(@src(), if (ui.job == .search) i18n.t().resources.searching else i18n.t().resources.search, .{ .standalone = true, .enabled = ready, .primary = true, .placement = .footer, .min_width = 96, .tag = "resource-search" })) ui.queue(.search);
             if (choice != previous and ready) {
                 if (choice == 1 and !snapshot.curseforge_available) ui.failure = error.ProviderDisabled else ui.queue(.{ .source = switch (choice) {
                     0 => .modrinth,
@@ -145,15 +147,15 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
         backButtonAt(ui, .{ .w = footer_button_width, .h = theme.sizing.control_height });
         pagination(ui, ready);
         const refresh_x = @max(3 * footer_button_step, actions.data().contentRect().w - footer_button_width);
-        if (components.button(@src(), "刷新", .{ .standalone = true, .enabled = ready, .placement = .footer, .rect = .{ .x = refresh_x, .w = footer_button_width, .h = theme.sizing.control_height }, .min_width = footer_button_width, .tag = "resource-refresh" })) ui.queue(.search);
+        if (components.button(@src(), i18n.t().resources.refresh, .{ .standalone = true, .enabled = ready, .placement = .footer, .rect = .{ .x = refresh_x, .w = footer_button_width, .h = theme.sizing.control_height }, .min_width = footer_button_width, .tag = "resource-refresh" })) ui.queue(.search);
     }
     const scroll = rememberedScroll(@src(), &ui.catalog_scroll);
     defer scroll.deinit();
     errorHint(ui);
     if (ui.catalog.len == 0 and ui.job == .idle and ui.failure == null) components.emptyState(@src(), switch (ui.source) {
-        .downloaded => fmt("暂无已下载的{s}，在 Modrinth 或 CurseForge 安装后会自动出现在这里。", .{kindName(ui)}),
-        .favorites => fmt("暂无已收藏的{s}，在 Modrinth 或 CurseForge 点击星标收藏后会出现在这里。", .{kindName(ui)}),
-        .modrinth, .curseforge => if (ui.searched) "没有找到兼容的资源，请尝试其他关键词" else "输入关键词，查找适用于当前实例的资源",
+        .downloaded => i18n.fmt(i18n.t().resources.empty_downloaded_fmt, .{ .kind = kindName(ui) }),
+        .favorites => i18n.fmt(i18n.t().resources.empty_favorites_fmt, .{ .kind = kindName(ui) }),
+        .modrinth, .curseforge => if (ui.searched) i18n.t().resources.empty_searched else i18n.t().resources.empty_initial,
     });
     const fav_kind = favoriteKind(ui.kind);
     for (ui.catalog, 0..) |project, i| {
@@ -193,7 +195,7 @@ fn loaderTitle(loader: anytype) []const u8 {
         .forge => "Forge",
         .neoforge => "NeoForge",
         .quilt => "Quilt Loader",
-        else => "原版",
+        else => i18n.t().common.vanilla,
     };
 }
 fn platformRow(src: std.builtin.SourceLocation, name: []const u8, version: []const u8, compatible: bool) void {
@@ -203,8 +205,8 @@ fn platformRow(src: std.builtin.SourceLocation, name: []const u8, version: []con
     const width = row.data().contentRect().w;
     const left = @min(260, width * 0.48);
     fixedText(@src(), name, theme.headingFont(), .{ .w = left, .h = 28 }, theme.colors.foreground);
-    fixedText(@src(), fmt("当前实例 {s}", .{version}), theme.fontSized(14), .{ .y = 28, .w = left, .h = 24 }, theme.colors.muted);
-    fixedText(@src(), if (compatible) "所选发布版支持" else "兼容信息未提供", theme.fontSized(14), .{ .x = left + 24, .y = 28, .w = @max(0, width - left - 24), .h = 24 }, if (compatible) theme.colors.accent else theme.colors.muted);
+    fixedText(@src(), i18n.fmt(i18n.t().resources.current_instance_fmt, .{ .version = version }), theme.fontSized(14), .{ .y = 28, .w = left, .h = 24 }, theme.colors.muted);
+    fixedText(@src(), if (compatible) i18n.t().resources.compat_supported else i18n.t().resources.compat_unknown, theme.fontSized(14), .{ .x = left + 24, .y = 28, .w = @max(0, width - left - 24), .h = 24 }, if (compatible) theme.colors.accent else theme.colors.muted);
 }
 fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: []const local.Entry, favs: ?*favorites.Store) void {
     const detail = ui.frame() orelse return;
@@ -218,9 +220,9 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
         backButton(ui);
         if (!compact) resourceLinks(ui, detail.project);
         const installed = state.installed(snapshot, detail.project.provider, detail.project.id);
-        const label = if (installed != null) "安装 / 更新" else "安装";
-        if (ui.failure != null and components.button(@src(), "重试", .{ .standalone = true, .enabled = ready, .tag = "resource-detail-retry" })) ui.queue(.retry);
-        if (components.button(@src(), if (ui.job == .prepare) "检查中…" else label, .{ .standalone = true, .enabled = ready and detail.version() != null and ui.currentProposal(snapshot), .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 144, .tag = "resource-install" })) ui.queue(.confirm);
+        const label = if (installed != null) i18n.t().resources.install_or_update else i18n.t().resources.install;
+        if (ui.failure != null and components.button(@src(), i18n.t().resources.retry, .{ .standalone = true, .enabled = ready, .tag = "resource-detail-retry" })) ui.queue(.retry);
+        if (components.button(@src(), if (ui.job == .prepare) i18n.t().resources.checking else label, .{ .standalone = true, .enabled = ready and detail.version() != null and ui.currentProposal(snapshot), .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 144, .tag = "resource-install" })) ui.queue(.confirm);
     }
     const scroll = rememberedScroll(@src(), &detail.scroll);
     defer scroll.deinit();
@@ -240,12 +242,12 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
         fixedText(@src(), detail.project.summary, theme.bodyFont(), .{ .x = 88, .y = 40, .w = @max(0, width - 88 - fav_reserve), .h = 24 }, theme.colors.muted);
         if (receipt) |file| {
             const version = state.installedVersion(snapshot, file, entries);
-            const text = fmt("已安装{s}{s}", .{ if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else " · 已禁用" });
+            const text = fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else i18n.t().resources.disabled_suffix });
             if (width > 620) fixedText(@src(), text, theme.fontSized(14), .{ .x = width - fav_reserve - 240, .w = 240, .h = 24 }, if (file.enabled) theme.colors.accent else theme.colors.warning);
         }
         if (favs) |store| {
             const is_fav = store.isFavorite(detail.project.provider, favoriteKind(ui.kind), detail.project.id);
-            if (components.iconButton(@src(), if (is_fav) "取消收藏" else "收藏", if (is_fav) dvui.entypo.star else dvui.entypo.star_outlined, .{
+            if (components.iconButton(@src(), if (is_fav) i18n.t().common.unfavorite else i18n.t().common.favorite, if (is_fav) dvui.entypo.star else dvui.entypo.star_outlined, .{
                 .enabled = ready,
                 .selected = is_fav,
                 .tag = "resource-detail-fav",
@@ -260,16 +262,16 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
     {
         const line = plain(@src(), .horizontal, .{ .min_size_content = .height(24), .margin = .{ .h = 4 } });
         defer line.deinit();
-        dvui.labelNoFmt(@src(), "选择版本", .{}, .{ .font = theme.fontSized(14), .min_size_content = .{ .w = 176, .h = 24 }, .padding = .all(0), .margin = .{ .w = 40 }, .color_text = .{ .color = theme.colors.foreground } });
+        dvui.labelNoFmt(@src(), i18n.t().resources.choose_version, .{}, .{ .font = theme.fontSized(14), .min_size_content = .{ .w = 176, .h = 24 }, .padding = .all(0), .margin = .{ .w = 40 }, .color_text = .{ .color = theme.colors.foreground } });
         if (line.data().contentRect().w > 620) if (ui.instance) |instance| {
-            dvui.labelNoFmt(@src(), "兼容条件", .{}, .{ .font = theme.fontSized(14), .padding = .all(0), .margin = .{ .w = 16 }, .color_text = .{ .color = theme.colors.foreground } });
+            dvui.labelNoFmt(@src(), i18n.t().resources.compat_conditions, .{}, .{ .font = theme.fontSized(14), .padding = .all(0), .margin = .{ .w = 16 }, .color_text = .{ .color = theme.colors.foreground } });
             dvui.labelNoFmt(@src(), fmt("Minecraft {s} · {s}", .{ instance.minecraft_version, loaderTitle(instance.loader) }), .{}, .{ .font = theme.fontSized(14), .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
         };
     }
     if (detail.versions.len == 0) {
         const version_slot = plain(@src(), .horizontal, .{ .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .max_size_content = .height(theme.sizing.control_height) });
         defer version_slot.deinit();
-        pendingVersion(@src(), version_slot.data().contentRect().w, if (ui.job != .idle) "正在加载版本…" else if (ui.failure != null) "版本加载失败" else "没有适用于当前实例的版本");
+        pendingVersion(@src(), version_slot.data().contentRect().w, if (ui.job != .idle) i18n.t().resources.loading_versions else if (ui.failure != null) i18n.t().resources.load_versions_failed else i18n.t().resources.no_compatible_versions);
         return;
     }
     const names = dvui.currentWindow().arena().alloc([]const u8, detail.versions.len) catch {
@@ -278,20 +280,20 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
     };
     for (detail.versions, names, 0..) |version, *name, idx| {
         const is_cached = idx < detail.version_cached.len and detail.version_cached[idx];
-        name.* = if (is_cached) fmt("{s}（已下载）", .{version.name}) else version.name;
+        name.* = if (is_cached) i18n.fmt(i18n.t().resources.version_downloaded_fmt, .{ .name = version.name }) else version.name;
     }
     var choice = detail.selected;
-    _ = components.dropdown(@src(), "安装版本", names, .{ .choice = &choice }, .{}, .{ .tag = "resource-version", .expand = .horizontal, .max_size_content = .width(0), .margin = .all(0) });
+    _ = components.dropdown(@src(), i18n.t().resources.install_version_label, names, .{ .choice = &choice }, .{}, .{ .tag = "resource-version", .expand = .horizontal, .max_size_content = .width(0), .margin = .all(0) });
     if (choice != detail.selected and ready) ui.queue(.{ .version = choice });
     _ = dvui.separator(@src(), .{ .expand = .horizontal, .margin = .{ .y = 24, .h = 23 }, .color_border = .{ .color = theme.colors.outline } });
     {
         const header = plain(@src(), .horizontal, .{ .min_size_content = .height(32), .margin = .{ .h = 24 } });
         defer header.deinit();
-        dvui.labelNoFmt(@src(), "依赖", .{}, .{ .font = theme.headingFont(), .padding = .all(0), .margin = .{ .w = 64 }, .color_text = .{ .color = theme.colors.foreground } });
-        dvui.labelNoFmt(@src(), if (ui.failure) |err| failureMessage(err) else "按所选版本识别", .{}, .{ .font = theme.fontSized(14), .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .color_text = .{ .color = if (ui.failure != null) theme.colors.danger else theme.colors.muted } });
+        dvui.labelNoFmt(@src(), i18n.t().resources.dependencies_heading, .{}, .{ .font = theme.headingFont(), .padding = .all(0), .margin = .{ .w = 64 }, .color_text = .{ .color = theme.colors.foreground } });
+        dvui.labelNoFmt(@src(), if (ui.failure) |err| failureMessage(err) else i18n.t().resources.deps_by_version, .{}, .{ .font = theme.fontSized(14), .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .color_text = .{ .color = if (ui.failure != null) theme.colors.danger else theme.colors.muted } });
     }
     const version = detail.version().?;
-    if (version.dependencies.len == 0) components.hint(@src(), "此版本没有声明依赖");
+    if (version.dependencies.len == 0) components.hint(@src(), i18n.t().resources.deps_none);
     for (version.dependencies, 0..) |dep, i| {
         if (i > 0) dependencySeparator(@src(), i);
         drawDependency(ui, snapshot, detail, version, dep, i, ready, entries);
@@ -308,7 +310,7 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
             break;
         };
         platformRow(@src(), "Minecraft", instance.minecraft_version, game_supported);
-        if (instance.loader != .vanilla) platformRow(@src(), loaderTitle(instance.loader), instance.loader_version orelse "版本未知", loader_supported);
+        if (instance.loader != .vanilla) platformRow(@src(), loaderTitle(instance.loader), instance.loader_version orelse i18n.t().resources.version_unknown, loader_supported);
     }
 }
 fn pendingVersion(src: std.builtin.SourceLocation, width: f32, message: []const u8) void {
@@ -326,15 +328,15 @@ fn dependencyDisplayName(ui: *const state.Ui, dep: providers.Dependency, version
     };
     if (versions.len > 0) return state.dependencyName(versions[0]);
     if (dep.file_name) |name| return name;
-    if (ui.failure != null) return "依赖名称加载失败";
-    return if (ui.job != .idle or !ui.proposal_current) "正在加载依赖…" else "未知依赖";
+    if (ui.failure != null) return i18n.t().resources.dep_name_failed;
+    return if (ui.job != .idle or !ui.proposal_current) i18n.t().resources.dep_loading else i18n.t().resources.dep_unknown;
 }
 fn dependencyInclude(src: std.builtin.SourceLocation, value: *bool, ready: bool, index: usize) bool {
     const slot = plain(src, .horizontal, .{ .expand = .none, .rect = .{ .w = 104, .h = theme.sizing.control_height }, .border = .all(theme.sizing.control_border), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.colors.surface }, .color_border = .{ .color = if (value.*) theme.colors.accent else theme.colors.control_outline } });
     defer slot.deinit();
-    const opts = components.checkboxOptions("包含", .{ .tag = fmt("resource-dep-include-{d}", .{index}) }).override(.{ .expand = .none, .rect = .{ .w = 102, .h = 46 }, .min_size_content = .height(0), .max_size_content = .width(102), .margin = .all(0), .padding = .{ .x = 11, .w = 11 }, .border = .all(0), .corners = .all(4), .background = false });
+    const opts = components.checkboxOptions(i18n.t().resources.include_label, .{ .tag = fmt("resource-dep-include-{d}", .{index}) }).override(.{ .expand = .none, .rect = .{ .w = 102, .h = 46 }, .min_size_content = .height(0), .max_size_content = .width(102), .margin = .all(0), .padding = .{ .x = 11, .w = 11 }, .border = .all(0), .corners = .all(4), .background = false });
     const checkbox_src = @src();
-    if (ready) return dvui.checkbox(checkbox_src, value, "包含", opts);
+    if (ready) return dvui.checkbox(checkbox_src, value, i18n.t().resources.include_label, opts);
     const row = dvui.box(checkbox_src, .{ .dir = .horizontal }, opts.override(.{ .tab_index = 0, .color_text = .{ .color = theme.colors.muted } }));
     defer row.deinit();
     // Keep only the current focus target registered while its metadata refreshes.
@@ -346,7 +348,7 @@ fn dependencyInclude(src: std.builtin.SourceLocation, value: *bool, ready: bool,
     const mark = dvui.spacer(@src(), .{ .min_size_content = dvui.Size.all(opts.fontGet().textHeight()), .gravity_y = 0.5 });
     if (row.data().visible()) dvui.checkmark(value.*, false, mark.borderRectScale(), false, 0, opts);
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(dvui.checkbox_defaults.paddingGet().w) });
-    dvui.labelNoFmt(@src(), "包含", .{}, opts.strip().override(.{ .gravity_y = 0.5, .color_text = .{ .color = theme.colors.muted } }));
+    dvui.labelNoFmt(@src(), i18n.t().resources.include_label, .{}, opts.strip().override(.{ .gravity_y = 0.5, .color_text = .{ .color = theme.colors.muted } }));
     return false;
 }
 fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Detail, root: providers.Version, dep: providers.Dependency, index: usize, ready: bool, entries: []const local.Entry) void {
@@ -380,17 +382,17 @@ fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Deta
         const name = dependencyDisplayName(ui, dep, versions, root.provider);
         fixedText(@src(), name, theme.headingFont(), .{ .w = width, .h = 28 }, theme.colors.foreground);
         fixedText(@src(), switch (dep.kind) {
-            .required => "必需依赖",
-            .optional => "可选依赖",
-            .incompatible => "不兼容资源",
-            .embedded => "已内置",
+            .required => i18n.t().resources.dep_required,
+            .optional => i18n.t().resources.dep_optional,
+            .incompatible => i18n.t().resources.dep_incompatible,
+            .embedded => i18n.t().resources.dep_embedded,
         }, theme.fontSized(14), .{ .y = 28, .w = left, .h = 24 }, theme.colors.muted);
         if (versions.len > 0) {
             const receipt = state.installed(snapshot, root.provider, versions[0].project_id);
             const label = if (receipt) |file| block: {
                 const version = state.installedVersion(snapshot, file, entries);
-                break :block fmt("已安装{s}{s}", .{ if (version) |value| fmt(" {s}", .{value}) else "", if (file.enabled) "" else " · 已禁用" });
-            } else if (dep.kind == .required or (if (choice) |value| value.include else false)) "缺失 · 自动补齐" else "未包含";
+                break :block fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (version) |value| fmt(" {s}", .{value}) else "", if (file.enabled) "" else i18n.t().resources.disabled_suffix });
+            } else if (dep.kind == .required or (if (choice) |value| value.include else false)) i18n.t().resources.dep_missing_auto else i18n.t().resources.dep_not_included;
             fixedText(@src(), label, theme.fontSized(14), .{ .x = left + 16, .y = 28, .w = @max(0, width - left - 16), .h = 24 }, if (receipt != null and !receipt.?.enabled) theme.colors.warning else theme.colors.accent);
         }
     }
@@ -417,13 +419,13 @@ fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Deta
             };
         }
         const previous = selected;
-        _ = components.dropdown(@src(), "依赖版本", names, .{ .choice = &selected }, .{}, .{ .tag = fmt("resource-dep-version-{d}", .{index}), .expand = .none, .max_size_content = .width(@max(0, control_width - 56)), .rect = .{ .w = @max(0, control_width - 56), .h = 48 }, .margin = .all(0) });
+        _ = components.dropdown(@src(), i18n.t().resources.dep_version_label, names, .{ .choice = &selected }, .{}, .{ .tag = fmt("resource-dep-version-{d}", .{index}), .expand = .none, .max_size_content = .width(@max(0, control_width - 56)), .rect = .{ .w = @max(0, control_width - 56), .h = 48 }, .margin = .all(0) });
         if (previous != selected and ready) ui.queue(.{ .choice = .{ .dependency_index = index, .version_id = versions[selected].id, .include = if (dep.kind == .required) true else if (choice) |value| value.include else false } });
     } else {
         const loading = ui.failure == null and (ui.job != .idle or !ui.proposal_current);
-        pendingVersion(@src(), @max(0, control_width - 56), if (loading) "正在加载版本…" else "未找到兼容版本");
+        pendingVersion(@src(), @max(0, control_width - 56), if (loading) i18n.t().resources.loading_versions else i18n.t().resources.dep_no_compat_version);
     }
-    if (components.iconButton(@src(), "查看依赖详情", dvui.entypo.chevron_small_right, .{ .enabled = ready and versions.len > 0, .selected = true, .rect = .{ .x = control_width - 48, .w = 48, .h = 48 }, .tag = fmt("resource-dep-detail-{d}", .{index}) })) ui.queue(.{ .dependency = index });
+    if (components.iconButton(@src(), i18n.t().resources.view_dep_detail, dvui.entypo.chevron_small_right, .{ .enabled = ready and versions.len > 0, .selected = true, .rect = .{ .x = control_width - 48, .w = 48, .h = 48 }, .tag = fmt("resource-dep-detail-{d}", .{index}) })) ui.queue(.{ .dependency = index });
 }
 fn openPage(ui: *state.Ui, url: []const u8) void {
     if (!providers.safeHttpsUrl(url)) {
@@ -444,12 +446,12 @@ fn backButton(ui: *state.Ui) void {
     backButtonAt(ui, null);
 }
 fn backButtonAt(ui: *state.Ui, rect: ?dvui.Rect) void {
-    if (components.button(@src(), "返回", .{ .standalone = true, .enabled = !ui.confirm_open and ui.task_state == .none and ui.job != .install and ui.job != .recover, .min_width = footer_button_width, .placement = if (rect != null) .footer else .inline_action, .rect = rect, .tag = "resource-download-back" })) ui.queue(.back);
+    if (components.button(@src(), i18n.t().common.back, .{ .standalone = true, .enabled = !ui.confirm_open and ui.task_state == .none and ui.job != .install and ui.job != .recover, .min_width = footer_button_width, .placement = if (rect != null) .footer else .inline_action, .rect = rect, .tag = "resource-download-back" })) ui.queue(.back);
 }
 fn pagination(ui: *state.Ui, ready: bool) void {
     const paginated = ui.source == .modrinth or ui.source == .curseforge;
-    if (components.button(@src(), "上一页", .{ .standalone = true, .enabled = ready and paginated and ui.offset >= 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-previous" })) ui.queue(.{ .page = ui.offset - 40 });
-    if (components.button(@src(), "下一页", .{ .standalone = true, .enabled = ready and paginated and ui.catalog.len == 40 and ui.offset < std.math.maxInt(u32) - 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = 2 * footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-next" })) ui.queue(.{ .page = ui.offset + 40 });
+    if (components.button(@src(), i18n.t().resources.prev_page, .{ .standalone = true, .enabled = ready and paginated and ui.offset >= 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-previous" })) ui.queue(.{ .page = ui.offset - 40 });
+    if (components.button(@src(), i18n.t().resources.next_page, .{ .standalone = true, .enabled = ready and paginated and ui.catalog.len == 40 and ui.offset < std.math.maxInt(u32) - 40, .min_width = footer_button_width, .placement = .footer, .rect = .{ .x = 2 * footer_button_step, .w = footer_button_width, .h = theme.sizing.control_height }, .tag = "resource-next" })) ui.queue(.{ .page = ui.offset + 40 });
 }
 fn proposalBelongs(ui: *state.Ui, proposal: *const content.Proposal) bool {
     return ui.currentProposal(.{ .proposal = proposal });
@@ -460,7 +462,7 @@ pub fn drawDialogs(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool) voi
         return;
     }
     if (!ui.confirm_open) return;
-    const modal = components.modal(@src(), "安装确认", 600);
+    const modal = components.modal(@src(), i18n.t().resources.confirm_modal_title, 600);
     defer modal.deinit();
     const proposal = snapshot.proposal;
     const ready = enabled(ui, snapshot, allowed) and ui.picker_ticket == null;
@@ -469,14 +471,14 @@ pub fn drawDialogs(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool) voi
         defer area.deinit();
         const actions = plain(@src(), .horizontal, .{});
         defer actions.deinit();
-        if (components.button(@src(), "取消", .{ .enabled = ready, .tag = "resource-confirm-cancel" })) ui.queue(.dismiss);
+        if (components.button(@src(), i18n.t().common.cancel, .{ .enabled = ready, .tag = "resource-confirm-cancel" })) ui.queue(.dismiss);
         const valid = if (proposal) |value| proposalBelongs(ui, value) else false;
         const can_commit = valid and proposal.?.ready;
         if (can_commit) {
-            if (components.button(@src(), "确认安装", .{ .enabled = ready, .primary = true, .gravity_x = 1, .min_width = 144, .tag = "resource-confirm-install" })) ui.queue(.commit);
+            if (components.button(@src(), i18n.t().resources.confirm_install, .{ .enabled = ready, .primary = true, .gravity_x = 1, .min_width = 144, .tag = "resource-confirm-install" })) ui.queue(.commit);
         } else {
             const path = if (proposal) |value| firstManual(value) else null;
-            if (components.button(@src(), if (path != null) "选择文件" else "确认安装", .{ .enabled = ready and path != null, .primary = path != null, .gravity_x = 1, .min_width = 144, .tag = "resource-confirm-files" })) ui.queue(.{ .choose_manual = path.? });
+            if (components.button(@src(), if (path != null) i18n.t().resources.choose_file else i18n.t().resources.confirm_install, .{ .enabled = ready and path != null, .primary = path != null, .gravity_x = 1, .min_width = 144, .tag = "resource-confirm-files" })) ui.queue(.{ .choose_manual = path.? });
         }
     }
     const scroll = components.scrollBody(@src());
@@ -484,47 +486,47 @@ pub fn drawDialogs(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool) voi
     errorHint(ui);
     if (proposal) |value| {
         if (!proposalBelongs(ui, value)) {
-            components.hint(@src(), "安装方案已失效，请返回详情重试。");
+            components.hint(@src(), i18n.t().resources.proposal_expired);
             return;
         }
         if (ui.frame()) |detail| {
             components.section(@src(), detail.project.name);
             if (detail.version()) |version| components.hint(@src(), version.name);
         }
-        if (ui.instance) |instance| components.hint(@src(), fmt("安装到：{s}", .{instance.name}));
+        if (ui.instance) |instance| components.hint(@src(), i18n.fmt(i18n.t().resources.install_to_fmt, .{ .instance = instance.name }));
         if (value.blocker) |err| components.text(@src(), failureMessage(err), theme.colors.warning);
-        if (!value.dependencies_ready) components.hint(@src(), "请返回详情选择依赖的兼容版本，或启用已有的必需依赖。");
-        components.section(@src(), "安装内容与依赖");
+        if (!value.dependencies_ready) components.hint(@src(), i18n.t().resources.deps_not_ready_hint);
+        components.section(@src(), i18n.t().resources.install_contents_section);
         for (value.files, 0..) |file, i| {
             if (file.selected == false) continue;
             const row = components.bentoPanel(@src(), .{ .id_extra = i, .expand = .horizontal, .max_size_content = .width(0), .padding = .all(15), .margin = .{ .h = 8 } });
             defer row.deinit();
             components.text(@src(), std.fs.path.basename(file.record.path), theme.colors.foreground);
             const previous = state.installed(snapshot, file.record.provider, file.record.project_id);
-            components.hint(@src(), if (previous) |old| if (std.mem.eql(u8, old.version_id, file.record.version_id)) (if (old.enabled) "版本相同，保留已有文件" else "已有版本被禁用") else "将更新已有版本" else if (value.root != null and !std.mem.eql(u8, value.root.?.id, file.record.version_id)) "自动补齐依赖" else "将安装此版本");
+            components.hint(@src(), if (previous) |old| if (std.mem.eql(u8, old.version_id, file.record.version_id)) (if (old.enabled) i18n.t().resources.status_same_enabled else i18n.t().resources.status_same_disabled) else i18n.t().resources.status_will_update else if (value.root != null and !std.mem.eql(u8, value.root.?.id, file.record.version_id)) i18n.t().resources.status_auto_dep else i18n.t().resources.status_will_install);
             if (file.download == .manual_required) {
                 const status = for (value.manual_source_status) |mapping| {
                     if (std.mem.eql(u8, mapping.path, file.record.path)) break mapping;
                 } else null;
                 if (status) |mapping| {
-                    if (mapping.verified) components.text(@src(), "文件已匹配", theme.colors.accent) else if (mapping.source_absolute_path != null) components.text(@src(), "文件不匹配，请重新选择", theme.colors.danger) else components.hint(@src(), "需要手动下载并选择文件");
+                    if (mapping.verified) components.text(@src(), i18n.t().resources.manual_matched, theme.colors.accent) else if (mapping.source_absolute_path != null) components.text(@src(), i18n.t().resources.manual_mismatch, theme.colors.danger) else components.hint(@src(), i18n.t().resources.manual_needed);
                 }
                 const actions = plain(@src(), .horizontal, .{});
                 defer actions.deinit();
-                if (components.button(@src(), "手动下载", .{ .enabled = ready, .tag = fmt("resource-manual-web-{d}", .{i}) })) openPage(ui, file.download.manual_required.official_page);
-                if (components.button(@src(), if (status != null and status.?.source_absolute_path != null) "重新选择" else "选择文件", .{ .enabled = ready, .gravity_x = 1, .tag = fmt("resource-manual-file-{d}", .{i}) })) ui.queue(.{ .choose_manual = file.record.path });
+                if (components.button(@src(), i18n.t().resources.manual_download_btn, .{ .enabled = ready, .tag = fmt("resource-manual-web-{d}", .{i}) })) openPage(ui, file.download.manual_required.official_page);
+                if (components.button(@src(), if (status != null and status.?.source_absolute_path != null) i18n.t().resources.rechoose_file else i18n.t().resources.choose_file, .{ .enabled = ready, .gravity_x = 1, .tag = fmt("resource-manual-file-{d}", .{i}) })) ui.queue(.{ .choose_manual = file.record.path });
             }
         }
         for (value.plan.conflicts, 0..) |conflict, i| {
             const row = plain(@src(), .vertical, .{ .id_extra = i, .margin = .{ .h = 8 } });
             defer row.deinit();
-            components.text(@src(), fmt("文件冲突：{s}", .{conflict.path}), theme.colors.warning);
+            components.text(@src(), i18n.fmt(i18n.t().resources.conflict_fmt, .{ .path = conflict.path }), theme.colors.warning);
             const actions = plain(@src(), .horizontal, .{});
             defer actions.deinit();
-            if (components.button(@src(), "保留本地", .{ .enabled = ready, .tag = fmt("resource-keep-{d}", .{i}) })) ui.queue(.{ .conflict = .{ .path = conflict.path, .choice = .keep_local } });
-            if (components.button(@src(), "备份并替换", .{ .enabled = ready, .tag = fmt("resource-replace-{d}", .{i}) })) ui.queue(.{ .conflict = .{ .path = conflict.path, .choice = .replace } });
+            if (components.button(@src(), i18n.t().resources.keep_local, .{ .enabled = ready, .tag = fmt("resource-keep-{d}", .{i}) })) ui.queue(.{ .conflict = .{ .path = conflict.path, .choice = .keep_local } });
+            if (components.button(@src(), i18n.t().resources.backup_and_replace, .{ .enabled = ready, .tag = fmt("resource-replace-{d}", .{i}) })) ui.queue(.{ .conflict = .{ .path = conflict.path, .choice = .replace } });
         }
-    } else components.hint(@src(), "没有可用的安装方案，请返回详情重试。");
+    } else components.hint(@src(), i18n.t().resources.no_proposal_hint);
 }
 fn firstManual(proposal: *const content.Proposal) ?[]const u8 {
     for (proposal.files) |file| {

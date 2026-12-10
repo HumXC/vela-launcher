@@ -5,6 +5,7 @@ const local = @import("../core/local_content.zig");
 const theme = @import("theme.zig");
 const style = @import("style.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const card_grid = @import("card_grid.zig");
 const local_time = @import("local_time.zig");
 const resource_download = @import("resource_download_state.zig");
@@ -221,18 +222,18 @@ fn dependencyTarget(rows: []const Row, id: []const u8) ?Row {
 }
 fn kindTitle(kind: local.Kind) []const u8 {
     return switch (kind) {
-        .mod => "模组",
-        .resourcepack => "资源包",
-        .shader => "光影",
+        .mod => i18n.t().mods.kind_mod,
+        .resourcepack => i18n.t().mods.kind_resourcepack,
+        .shader => i18n.t().mods.kind_shader,
     };
 }
 
 fn modsErrorText(err: anyerror) []const u8 {
     return switch (err) {
-        error.ContentControlsLocked => "当前状态不允许修改内容，请稍后重试。",
-        error.IntentPending => "上一项操作仍在处理中，请稍候。",
-        error.HomepageOpenFailed => "无法打开外部链接。",
-        error.NoSelectedInstance => "尚未选择实例。",
+        error.ContentControlsLocked => i18n.t().mods.err_controls_locked,
+        error.IntentPending => i18n.t().mods.err_intent_pending,
+        error.HomepageOpenFailed => i18n.t().mods.err_homepage_open_failed,
+        error.NoSelectedInstance => i18n.t().mods.err_no_selected_instance,
         else => error_text.common(err) orelse error_text.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
@@ -274,15 +275,15 @@ pub fn draw(ui: *Ui, snapshot: Snapshot) void {
     drawFooter(ui, snapshot);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), "读取失败", modsErrorText(err));
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", modsErrorText(err));
-    if (snapshot.recovery_required) components.text(@src(), "需要先恢复内容状态，修改操作暂不可用", theme.colors.warning);
-    if (snapshot.truncated) components.text(@src(), "目录内容超过扫描上限，当前仅显示部分文件", theme.colors.warning);
+    if (components.shouldAlert(snapshot.failure, &ui.alerted_snapshot_failure)) |err| components.alert(@src(), i18n.t().mods.load_failed_title, modsErrorText(err));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().mods.op_failed_title, modsErrorText(err));
+    if (snapshot.recovery_required) components.text(@src(), i18n.t().mods.recovery_required_warn, theme.colors.warning);
+    if (snapshot.truncated) components.text(@src(), i18n.t().mods.truncated_warn, theme.colors.warning);
     const rows = ui.derived.get(ui, snapshot) catch |err| {
         ui.failure = err;
         return;
     };
-    if (rows.len == 0 and !snapshot.busy and snapshot.failure == null and !snapshot.truncated) components.emptyState(@src(), if (snapshot.rows.len == 0) "此实例尚无本地内容" else "没有符合搜索和筛选条件的内容");
+    if (rows.len == 0 and !snapshot.busy and snapshot.failure == null and !snapshot.truncated) components.emptyState(@src(), if (snapshot.rows.len == 0) i18n.t().mods.empty_local else i18n.t().mods.empty_filtered);
     if (ui.list) {
         for (rows) |index| drawCard(ui, snapshot.rows[index], dvui.parentGet().data().contentRect().w, true);
     } else {
@@ -304,7 +305,7 @@ fn drawSearch(ui: *Ui) void {
     var input: dvui.TextEntryWidget = undefined;
     input.init(@src(), .{ .text = .{ .buffer = &ui.search } }, theme.controlOptions(font.textHeight()).override(.{
         .tag = "mods-search",
-        .label = .{ .text = "搜索名称、文件名或模组 ID" },
+        .label = .{ .text = i18n.t().mods.search_label },
         .expand = .horizontal,
         .max_size_content = .width(0),
         .min_size_content = .height(@max(0, height - 2 * (inset_y + 1))),
@@ -318,7 +319,7 @@ fn drawSearch(ui: *Ui) void {
     theme.drawEntry(&input, true);
     const placeholder = components.EntryPlaceholder.capture(&input, false);
     theme.deinitEntry(&input);
-    placeholder.draw(@src(), "搜索名称 / ID");
+    placeholder.draw(@src(), i18n.t().mods.search_placeholder);
 }
 fn drawToolbar(ui: *Ui) void {
     const width = dvui.parentGet().data().contentRect().w;
@@ -329,7 +330,7 @@ fn drawToolbar(ui: *Ui) void {
     const track = dvui.box(@src(), .{ .dir = if (narrow) .vertical else .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .{ .h = if (compact) 8 else style.spacing.card_gap }, .background = false });
     defer track.deinit();
     const filters = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .{ .h = if (narrow) 8 else 0 }, .background = false });
-    for ([_][]const u8{ "全部", "已启用", "已禁用" }, 0..) |label, i| {
+    for ([_][]const u8{ i18n.t().mods.filter_all, i18n.t().mods.filter_enabled, i18n.t().mods.filter_disabled }, 0..) |label, i| {
         const item = dvui.box(@src(), .{}, .{ .id_extra = i, .expand = if (narrow) .horizontal else .none, .padding = .all(0), .margin = .{ .w = if (i < 2) 8 else 0 }, .background = false });
         defer item.deinit();
         const value: Filter = @fromBackingInt(@intCast(i));
@@ -347,11 +348,12 @@ fn drawToolbar(ui: *Ui) void {
     const controls = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = if (narrow) .horizontal else .none, .gravity_x = if (narrow) 0 else 1, .padding = .all(0), .margin = .all(0), .background = false });
     defer controls.deinit();
     const sort_geometry = theme.controlGeometry(theme.bodyFont().lineHeight(), height, 0, 16, 1);
-    _ = components.standaloneDropdown(@src(), "排序", &.{ "名称 A–Z", "名称 Z–A", "文件时间：最新", "文件时间：最早" }, .{ .choice = &sort_index }, .{}, .{ .tag = "mods-sort", .expand = if (narrow) .horizontal else .none, .min_size_content = .{ .w = if (narrow) 0 else 180, .h = height }, .max_size_content = .width(if (narrow) 0 else 180), .padding = sort_geometry.padding, .margin = .{ .w = 8 } });
-    if (components.iconButton(@src(), "网格", dvui.entypo.grid, .{ .standalone = true, .selected = !ui.list, .size = height, .tag = "mods-grid" })) ui.queue(.{ .list_view = false }) catch |err| {
+    const sort_items = [_][]const u8{ i18n.t().mods.sort_name_asc, i18n.t().mods.sort_name_desc, i18n.t().mods.sort_mtime_newest, i18n.t().mods.sort_mtime_oldest };
+    _ = components.standaloneDropdown(@src(), i18n.t().mods.sort_label, &sort_items, .{ .choice = &sort_index }, .{}, .{ .tag = "mods-sort", .expand = if (narrow) .horizontal else .none, .min_size_content = .{ .w = if (narrow) 0 else 180, .h = height }, .max_size_content = .width(if (narrow) 0 else 180), .padding = sort_geometry.padding, .margin = .{ .w = 8 } });
+    if (components.iconButton(@src(), i18n.t().mods.view_grid, dvui.entypo.grid, .{ .standalone = true, .selected = !ui.list, .size = height, .tag = "mods-grid" })) ui.queue(.{ .list_view = false }) catch |err| {
         ui.failure = err;
     };
-    if (components.iconButton(@src(), "列表", dvui.entypo.list, .{ .standalone = true, .selected = ui.list, .size = height, .tag = "mods-list" })) ui.queue(.{ .list_view = true }) catch |err| {
+    if (components.iconButton(@src(), i18n.t().mods.view_list, dvui.entypo.list, .{ .standalone = true, .selected = ui.list, .size = height, .tag = "mods-list" })) ui.queue(.{ .list_view = true }) catch |err| {
         ui.failure = err;
     };
     ui.sort = @fromBackingInt(@intCast(sort_index));
@@ -370,8 +372,8 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
     const modal_open = ui.info_open or ui.updates.open;
     const allowed = snapshot.can_mutate and !snapshot.busy and !snapshot.recovery_required and ui.pending == null and !modal_open;
     const managed = if (selected) |row| row.entry.kind == .mod else false;
-    const label = if (selected) |row| if (row.entry.enabled) "禁用" else "启用" else "禁用";
-    const hint: ?[:0]const u8 = if (selected == null) "先选择一项内容" else if (!managed) "仅模组支持启用或禁用" else if (snapshot.recovery_required) "需要先恢复内容状态" else if (!snapshot.can_mutate) "当前实例状态不允许修改" else null;
+    const label = if (selected) |row| if (row.entry.enabled) i18n.t().mods.action_disable else i18n.t().mods.action_enable else i18n.t().mods.action_disable;
+    const hint: ?[]const u8 = if (selected == null) i18n.t().mods.hint_select_first else if (!managed) i18n.t().mods.hint_mod_only else if (snapshot.recovery_required) i18n.t().mods.hint_recovery_required else if (!snapshot.can_mutate) i18n.t().mods.hint_cannot_mutate else null;
     const width = if (narrow) @max(0, (available - 2 * gap) / 3) else @min(theme.footerButtonWidth(available), 132);
     if (components.button(@src(), label, .{ .enabled = allowed and managed, .primary = allowed and managed, .placement = .footer, .standalone = true, .min_width = width, .tooltip = hint, .tag = "mods-toggle" })) {
         const row = selected.?;
@@ -380,16 +382,16 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
         };
     }
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(gap) });
-    if (components.button(@src(), "刷新", .{ .enabled = !snapshot.busy and ui.pending == null and !modal_open, .placement = .footer, .standalone = true, .min_width = width, .tag = "mods-refresh" })) ui.queue(.refresh) catch |err| {
+    if (components.button(@src(), i18n.t().mods.refresh, .{ .enabled = !snapshot.busy and ui.pending == null and !modal_open, .placement = .footer, .standalone = true, .min_width = width, .tag = "mods-refresh" })) ui.queue(.refresh) catch |err| {
         ui.failure = err;
     };
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(gap) });
     const update_label: []const u8 = if (ui.updates_checking)
-        "检测中…"
+        i18n.t().mods.checking_updates
     else if (ui.updates_available_count > 0)
-        frameFmt("可更新 ({d})", .{ui.updates_available_count})
+        i18n.fmt(i18n.t().mods.updates_available_fmt, .{ .count = ui.updates_available_count })
     else
-        "检查更新";
+        i18n.t().mods.check_updates;
     if (components.button(@src(), update_label, .{
         .enabled = !snapshot.busy and ui.pending == null and !modal_open,
         .primary = ui.updates_available_count > 0 and !ui.updates_checking,
@@ -403,9 +405,9 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
     }
     left.deinit();
     if (components.button(@src(), switch (ui.kind) {
-        .mod => "获取模组",
-        .resourcepack => "获取资源包",
-        .shader => "获取光影",
+        .mod => i18n.t().mods.get_mod,
+        .resourcepack => i18n.t().mods.get_resourcepack,
+        .shader => i18n.t().mods.get_shader,
     }, .{ .enabled = snapshot.can_mutate and !snapshot.busy and !modal_open, .primary = true, .placement = .footer, .standalone = true, .gravity_x = if (narrow) 0 else 1, .min_width = if (narrow) available else width, .tag = "mods-download" })) ui.acquisition.open();
 }
 fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
@@ -448,19 +450,19 @@ fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
         }
         const title_font = theme.fontSized(18);
         var buffer: [16]u8 = undefined;
-        const date = local_time.format(&buffer, entry.mtime_ms) orelse "未知";
+        const date = local_time.format(&buffer, entry.mtime_ms) orelse i18n.t().mods.unknown;
         if (list) {
             localIcon(ui, entry.icon_png, 32, .{ .y = (content_height - 32) / 2, .w = 32, .h = 32 }, entry.enabled);
             const usable = @max(0, content_width - 32 - 44);
             const title_w = usable * 0.44;
             const version_w = usable * 0.24;
             rowLabel(@src(), entry.name, title_font, .{ .x = 44, .y = 0, .w = @max(0, title_w - 8), .h = content_height }, theme.colors.foreground);
-            versionCaption(@src(), entry.version orelse "版本未知", entry.enabled, .{ .x = 44 + title_w, .w = @max(0, version_w - 8), .h = content_height });
+            versionCaption(@src(), entry.version orelse i18n.t().mods.version_unknown, entry.enabled, .{ .x = 44 + title_w, .w = @max(0, version_w - 8), .h = content_height });
             rowLabel(@src(), date, theme.fontSized(14), .{ .x = 44 + title_w + version_w, .w = usable - title_w - version_w, .h = content_height }, theme.colors.muted);
         } else {
             localIcon(ui, entry.icon_png, 48, .{ .w = 48, .h = 48 }, entry.enabled);
             rowLabel(@src(), entry.name, title_font, .{ .x = 64, .w = @max(0, content_width - 64), .h = 28 }, theme.colors.foreground);
-            versionCaption(@src(), entry.version orelse "版本未知", entry.enabled, .{ .x = 64, .y = 36, .w = @max(0, content_width - 64), .h = 24 });
+            versionCaption(@src(), entry.version orelse i18n.t().mods.version_unknown, entry.enabled, .{ .x = 64, .y = 36, .w = @max(0, content_width - 64), .h = 24 });
             caption(@src(), date, theme.fontSized(14), .{ .y = 64, .w = @max(0, content_width - 32), .h = 20 });
         }
     }
@@ -483,24 +485,24 @@ fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
             ui.locate_path = null;
         }
     }
-    if (visible) components.tooltip(@src(), card.data().id, card.data().borderRectScale().r, frameFmt("{s}\n{s}{s}", .{ entry.name, entry.path, if (entry.parse_failure != null) "\n元数据读取失败" else "" }));
+    if (visible) components.tooltip(@src(), card.data().id, card.data().borderRectScale().r, frameFmt("{s}\n{s}{s}", .{ entry.name, entry.path, if (entry.parse_failure != null) i18n.t().mods.metadata_parse_failed_suffix else "" }));
 }
 fn versionCaption(src: std.builtin.SourceLocation, value: []const u8, enabled: bool, rect: R) void {
     if (enabled) return rowLabel(src, value, theme.bodyFont(), rect, theme.colors.muted);
     const line = dvui.box(src, .{ .dir = .horizontal }, .{ .rect = rect, .padding = .all(0), .margin = .all(0), .background = false });
     defer line.deinit();
     dvui.labelNoFmt(@src(), components.ellipsize(value, theme.bodyFont(), @max(0, rect.w - 64)), .{}, .{ .font = theme.bodyFont(), .gravity_y = 0.5, .padding = .all(0), .margin = .{ .w = 8 }, .color_text = .{ .color = theme.colors.muted } });
-    dvui.labelNoFmt(@src(), "· 已禁用", .{}, .{ .font = theme.fontSized(14), .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
+    dvui.labelNoFmt(@src(), i18n.t().mods.disabled_badge, .{}, .{ .font = theme.fontSized(14), .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
 }
 fn rowLabel(src: std.builtin.SourceLocation, value: []const u8, font: dvui.Font, rect: R, color: dvui.Color) void {
     dvui.labelNoFmt(src, components.ellipsize(value, font, rect.w), .{ .align_y = 0.5 }, .{ .rect = rect, .font = font, .padding = .all(0), .margin = .all(0), .background = false, .color_text = .{ .color = color }, .role = .none });
 }
 fn infoButton(ui: *Ui, rect: R, path: []const u8) bool {
     var button: dvui.ButtonWidget = undefined;
-    button.init(@src(), .{ .draw_focus = false }, .{ .rect = rect, .tag = frameFmt("mods-info-{s}", .{path}), .label = .{ .text = "查看信息" }, .min_size_content = .all(24), .max_size_content = .size(.all(24)), .padding = .all(0), .margin = .all(0), .border = .all(0), .background = false, .color_text = .{ .color = theme.colors.accent } });
+    button.init(@src(), .{ .draw_focus = false }, .{ .rect = rect, .tag = frameFmt("mods-info-{s}", .{path}), .label = .{ .text = i18n.t().mods.view_info }, .min_size_content = .all(24), .max_size_content = .size(.all(24)), .padding = .all(0), .margin = .all(0), .border = .all(0), .background = false, .color_text = .{ .color = theme.colors.accent } });
     defer button.deinit();
     button.processEvents();
-    dvui.icon(@src(), "查看信息", dvui.entypo.info_with_circle, .{}, .{ .min_size_content = .all(24), .max_size_content = .size(.all(24)), .padding = .all(0), .margin = .all(0), .role = .none, .color_text = .{ .color = theme.colors.accent } });
+    dvui.icon(@src(), i18n.t().mods.view_info, dvui.entypo.info_with_circle, .{}, .{ .min_size_content = .all(24), .max_size_content = .size(.all(24)), .padding = .all(0), .margin = .all(0), .role = .none, .color_text = .{ .color = theme.colors.accent } });
     if (button.focused()) {
         theme.surface.outline(button.data(), 1, .{ .color = button.data().options.themeGet().focus });
         // Keep the pure icon visible when keyboard focus moves from the card.
@@ -521,7 +523,7 @@ fn legitimateHomepage(url: []const u8) bool {
 fn localIcon(ui: *Ui, bytes: ?[]const u8, size: f32, rect: ?R, enabled: bool) void {
     const bitmap = if (ui.acquisition.icons) |*cache| if (bytes) |png| (if (enabled) cache.local(png) else cache.localDisabled(png)) else null else null;
     if (!enabled and bitmap == null) {
-        dvui.icon(@src(), "模组图标", dvui.entypo.archive, .{}, .{ .rect = rect, .min_size_content = .all(size), .max_size_content = .size(.all(size)), .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
+        dvui.icon(@src(), i18n.t().mods.mod_icon, dvui.entypo.archive, .{}, .{ .rect = rect, .min_size_content = .all(size), .max_size_content = .size(.all(size)), .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
     } else @import("resource_icons.zig").draw(@src(), bitmap, size, rect);
 }
 pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
@@ -532,14 +534,14 @@ pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
     };
     const entry = row.entry;
     const compact = dvui.windowRect().h < style.layout.compact_height;
-    const modal = components.modalWithClose(@src(), frameFmt("{s}信息", .{kindTitle(entry.kind)}), 512, &ui.info_open);
+    const modal = components.modalWithClose(@src(), i18n.fmt(i18n.t().mods.info_title_fmt, .{ .kind = kindTitle(entry.kind) }), 512, &ui.info_open);
     defer modal.deinit();
     {
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .padding = .{ .y = 16 }, .margin = .all(0), .background = false });
         defer actions.deinit();
         const homepage = if (entry.homepage) |url| if (legitimateHomepage(url)) url else null else null;
         if (!@import("resource_links.zig").draw(entry.name, homepage, null, "mods")) ui.failure = error.HomepageOpenFailed;
-        if (components.button(@src(), "关闭", .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "mods-info-close" })) ui.info_open = false;
+        if (components.button(@src(), i18n.t().common.close, .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "mods-info-close" })) ui.info_open = false;
     }
     {
         const heading = dvui.box(@src(), .{}, .{ .expand = .horizontal, .min_size_content = .height(64), .max_size_content = .height(64), .padding = .all(0), .margin = .{ .h = if (compact) 16 else 40 }, .background = false });
@@ -547,18 +549,18 @@ pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
         localIcon(ui, entry.icon_png, 64, .{ .x = 0, .y = 0, .w = 64, .h = 64 }, true);
         const width = @max(0, heading.data().contentRect().w - 88);
         dvui.labelNoFmt(@src(), components.ellipsize(entry.name, theme.headingFont(), width), .{}, .{ .rect = .{ .x = 88, .y = 4, .w = width, .h = 28 }, .font = theme.headingFont(), .color_text = .{ .color = theme.colors.foreground }, .padding = .all(0), .margin = .all(0), .background = false });
-        dvui.labelNoFmt(@src(), components.ellipsize(entry.version orelse "版本未知", theme.bodyFont(), width), .{}, .{ .rect = .{ .x = 88, .y = 40, .w = width, .h = 24 }, .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = .all(0), .margin = .all(0), .background = false });
+        dvui.labelNoFmt(@src(), components.ellipsize(entry.version orelse i18n.t().mods.version_unknown, theme.bodyFont(), width), .{}, .{ .rect = .{ .x = 88, .y = 40, .w = width, .h = 24 }, .font = theme.bodyFont(), .color_text = .{ .color = theme.colors.muted }, .padding = .all(0), .margin = .all(0), .background = false });
     }
-    dvui.labelNoFmt(@src(), "依赖", .{}, .{ .font = theme.headingFont(), .min_size_content = .height(24), .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (compact) 8 else 16 }, .background = false, .color_text = .{ .color = theme.colors.foreground } });
+    dvui.labelNoFmt(@src(), i18n.t().mods.dependencies_heading, .{}, .{ .font = theme.headingFont(), .min_size_content = .height(24), .expand = .horizontal, .padding = .all(0), .margin = .{ .h = if (compact) 8 else 16 }, .background = false, .color_text = .{ .color = theme.colors.foreground } });
     const dependencies = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .expand = .both, .max_size_content = .width(0), .padding = .{ .x = 8, .w = 8, .y = 4, .h = 4 }, .margin = .{ .h = if (compact) 8 else 24 }, .border = .all(1), .corners = .all(theme.cardRadius()), .background = true, .color_fill = .{ .color = theme.colors.inset }, .color_border = .{ .color = theme.colors.outline }, .tag = "mods-dependencies" });
     defer dependencies.deinit();
-    if (entry.dependencies.len == 0) components.hint(@src(), if (entry.parse_failure != null) "无法读取依赖" else "没有声明依赖");
+    if (entry.dependencies.len == 0) components.hint(@src(), if (entry.parse_failure != null) i18n.t().mods.deps_unreadable else i18n.t().mods.deps_none);
     for (entry.dependencies, 0..) |dependency, i| {
         const target = dependencyTarget(snapshot.rows, dependency.id);
         const name = if (target) |match| match.entry.name else if (std.mem.eql(u8, dependency.id, "fabricloader")) "Fabric Loader" else if (std.mem.eql(u8, dependency.id, "minecraft")) "Minecraft" else dependency.id;
-        const version = if (target) |match| match.entry.version orelse dependency.version orelse "任意版本" else dependency.version orelse "任意版本";
+        const version = if (target) |match| match.entry.version orelse dependency.version orelse i18n.t().mods.any_version else dependency.version orelse i18n.t().mods.any_version;
         var track: dvui.ButtonWidget = undefined;
-        track.init(@src(), .{ .draw_focus = target != null }, .{ .id_extra = i, .tag = frameFmt("mods-dependency-{d}", .{i}), .label = .{ .text = frameFmt("{s}{s}", .{ if (target != null) "定位 " else "", name }) }, .role = if (target != null) .button else .none, .tab_index = if (target != null) null else 0, .expand = .horizontal, .min_size_content = .height(56), .max_size_content = .width(0), .padding = .{ .x = 12, .w = 4 }, .margin = .all(0), .border = .all(0), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.style.colors.transparent }, .color_fill_hover = .{ .color = if (target != null) theme.colors.selected_surface else theme.style.colors.transparent }, .color_fill_press = .{ .color = if (target != null) theme.colors.pressed_surface else theme.style.colors.transparent } });
+        track.init(@src(), .{ .draw_focus = target != null }, .{ .id_extra = i, .tag = frameFmt("mods-dependency-{d}", .{i}), .label = .{ .text = frameFmt("{s}{s}", .{ if (target != null) i18n.t().mods.locate_prefix else "", name }) }, .role = if (target != null) .button else .none, .tab_index = if (target != null) null else 0, .expand = .horizontal, .min_size_content = .height(56), .max_size_content = .width(0), .padding = .{ .x = 12, .w = 4 }, .margin = .all(0), .border = .all(0), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.style.colors.transparent }, .color_fill_hover = .{ .color = if (target != null) theme.colors.selected_surface else theme.style.colors.transparent }, .color_fill_press = .{ .color = if (target != null) theme.colors.pressed_surface else theme.style.colors.transparent } });
         defer track.deinit();
         if (target != null) {
             track.processHover();
@@ -569,14 +571,14 @@ pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
         const version_width = @min(192, @max(0, width * 0.36));
         const version_x = @max(0, arrow_x - 20 - version_width);
         const name_width = @max(0, version_x - 16);
-        const display_name = frameFmt("{s}{s}", .{ name, if (dependency.optional) " · 可选" else "" });
+        const display_name = frameFmt("{s}{s}", .{ name, if (dependency.optional) i18n.t().mods.optional_suffix else "" });
         const name_font = theme.bodyFont();
         const version_font = theme.captionFont();
         dvui.labelNoFmt(@src(), components.ellipsize(display_name, name_font, name_width), .{}, .{ .rect = .{ .x = 0, .y = (56 - name_font.textHeight()) / 2, .w = name_width, .h = name_font.textHeight() }, .font = name_font, .padding = .all(0), .margin = .all(0), .background = false, .color_text = .{ .color = theme.colors.foreground } });
         dvui.labelNoFmt(@src(), components.ellipsize(version, version_font, version_width), .{}, .{ .rect = .{ .x = version_x, .y = (56 - version_font.textHeight()) / 2, .w = version_width, .h = version_font.textHeight() }, .font = version_font, .padding = .all(0), .margin = .all(0), .background = false, .color_text = .{ .color = theme.colors.muted } });
         if (target) |match| {
             const arrow = dvui.box(@src(), .{}, .{ .rect = .{ .x = arrow_x, .y = 4, .w = 48, .h = 48 }, .padding = .all(0), .margin = .all(0), .border = .all(0), .corners = .all(theme.controlRadius()), .background = false, .color_border = .{ .color = if (track.hovered() or track.focused()) theme.colors.accent else theme.colors.outline } });
-            if (components.iconButton(@src(), "定位模组", dvui.entypo.chevron_small_right, .{ .size = 48, .selected = true, .tag = frameFmt("mods-dependency-arrow-{d}", .{i}) })) ui.locate(match) catch |err| {
+            if (components.iconButton(@src(), i18n.t().mods.locate_mod, dvui.entypo.chevron_small_right, .{ .size = 48, .selected = true, .tag = frameFmt("mods-dependency-arrow-{d}", .{i}) })) ui.locate(match) catch |err| {
                 ui.failure = err;
             };
             arrow.deinit();
@@ -589,7 +591,7 @@ pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
             const divider = dvui.box(@src(), .{}, .{ .rect = .{ .x = 0, .y = 55, .w = @max(0, width - 8), .h = 1 }, .padding = .all(0), .margin = .all(0), .background = true, .color_fill = .{ .color = theme.colors.outline }, .role = .none });
             divider.deinit();
         }
-        components.tooltip(@src(), track.data().id, track.data().borderRectScale().r, frameFmt("{s}\n要求 {s}", .{ name, dependency.version orelse "任意版本" }));
+        components.tooltip(@src(), track.data().id, track.data().borderRectScale().r, i18n.fmt(i18n.t().mods.requires_fmt, .{ .name = name, .version = dependency.version orelse i18n.t().mods.any_version }));
     }
 }
 

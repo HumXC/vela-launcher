@@ -2,6 +2,7 @@
 const std = @import("std");
 const dvui = @import("dvui");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const config = @import("../core/config.zig");
 const providers = @import("../core/content_providers.zig");
@@ -28,7 +29,7 @@ pub const Presentation = struct {
     manual: []const Manual = &.{},
     ready: bool = false,
     task: Task = .none,
-    stage: []const u8 = "正在准备",
+    stage: ?[]const u8 = null,
     fraction: ?f32 = null,
     details: @import("../core/tasks.zig").Details = .{},
     publication_pending: bool = false,
@@ -200,12 +201,12 @@ fn entry(src: std.builtin.SourceLocation, label: []const u8, placeholder: []cons
 pub fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");
     return switch (err) {
-        error.UnsupportedPackArchive, error.PackFormatMismatch => "请选择有效的 .mrpack 或 CurseForge 整合包 .zip 文件。",
-        error.SourcePolicyChanged => "来源设置已改变，请返回并重新读取整合包。",
-        error.ManualArchiveRequired => "此整合包需要手动下载，请从项目主页下载后选择从文件导入。",
-        error.UnresolvedPackReferences => "整合包文件信息尚未解析完成，请检查来源设置后重新读取。",
-        error.ManualFileRequired => "请选择所有必需的手动下载文件。",
-        error.PackGameCollision => "整合包文件与实例已有文件冲突，已停止安装。",
+        error.UnsupportedPackArchive, error.PackFormatMismatch => i18n.t().pack.err_unsupported_archive,
+        error.SourcePolicyChanged => i18n.t().pack.err_source_policy_changed,
+        error.ManualArchiveRequired => i18n.t().pack.err_manual_archive_required,
+        error.UnresolvedPackReferences => i18n.t().pack.err_unresolved_refs,
+        error.ManualFileRequired => i18n.t().pack.err_manual_file_required,
+        error.PackGameCollision => i18n.t().pack.err_game_collision,
         else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
@@ -217,10 +218,10 @@ pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {
         const heading = plain(@src(), .horizontal, .{ .margin = .{ .h = 16 } });
         defer heading.deinit();
         components.title(@src(), switch (ui.route) {
-            .catalog => "获取整合包",
-            .detail => "整合包详情",
-            .local => "从文件导入",
-            .confirm => "创建整合包实例",
+            .catalog => i18n.t().pack.title_catalog,
+            .detail => i18n.t().pack.title_detail,
+            .local => i18n.t().pack.title_local,
+            .confirm => i18n.t().pack.title_confirm,
         });
     }
     if (ui.route == .catalog) searchControls(ui, state, ready);
@@ -229,17 +230,17 @@ pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {
         defer footer.deinit();
         const w = footer.data().contentRect().w;
         const bw: f32 = if (w < 480) 64 else 96;
-        if (components.button(@src(), "返回", .{ .standalone = true, .enabled = allowed and state.task != .working, .rect = .{ .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-back" })) ui.queue(.back);
+        if (components.button(@src(), i18n.t().common.back, .{ .standalone = true, .enabled = allowed and state.task != .working, .rect = .{ .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-back" })) ui.queue(.back);
         if (ui.route == .catalog) {
-            if (components.button(@src(), "上一页", .{ .standalone = true, .enabled = ready and ui.offset >= 40, .rect = .{ .x = bw + 8, .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-previous" })) ui.queue(.{ .page = ui.offset - 40 });
-            if (components.button(@src(), "下一页", .{ .standalone = true, .enabled = ready and @as(u64, ui.offset) + ui.catalog.len < ui.total and ui.offset <= std.math.maxInt(u32) - 40, .rect = .{ .x = 2 * (bw + 8), .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-next" })) ui.queue(.{ .page = ui.offset + 40 });
+            if (components.button(@src(), i18n.t().pack.prev_page, .{ .standalone = true, .enabled = ready and ui.offset >= 40, .rect = .{ .x = bw + 8, .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-previous" })) ui.queue(.{ .page = ui.offset - 40 });
+            if (components.button(@src(), i18n.t().pack.next_page, .{ .standalone = true, .enabled = ready and @as(u64, ui.offset) + ui.catalog.len < ui.total and ui.offset <= std.math.maxInt(u32) - 40, .rect = .{ .x = 2 * (bw + 8), .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-next" })) ui.queue(.{ .page = ui.offset + 40 });
             const import_x = @max(3 * (bw + 8), w - bw - 152);
-            if (components.button(@src(), "从文件导入", .{ .standalone = true, .enabled = ready, .rect = .{ .x = import_x, .w = 144, .h = 48 }, .placement = .footer, .min_width = 144, .tag = "pack-import" })) ui.queue(.import_file);
-            if (components.button(@src(), "刷新", .{ .standalone = true, .enabled = ready, .rect = .{ .x = import_x + 152, .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-refresh" })) ui.queue(.refresh);
+            if (components.button(@src(), i18n.t().pack.import_from_file, .{ .standalone = true, .enabled = ready, .rect = .{ .x = import_x, .w = 144, .h = 48 }, .placement = .footer, .min_width = 144, .tag = "pack-import" })) ui.queue(.import_file);
+            if (components.button(@src(), i18n.t().pack.refresh, .{ .standalone = true, .enabled = ready, .rect = .{ .x = import_x + 152, .w = bw, .h = 48 }, .placement = .footer, .min_width = bw, .tag = "pack-refresh" })) ui.queue(.refresh);
         } else if (ui.route == .detail) {
-            if (components.button(@src(), "安装为新实例", .{ .standalone = true, .enabled = ready and ui.version() != null, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-prepare" })) ui.queue(.prepare);
+            if (components.button(@src(), i18n.t().pack.install_new_instance, .{ .standalone = true, .enabled = ready and ui.version() != null, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-prepare" })) ui.queue(.prepare);
         } else if (ui.route == .local) {
-            if (components.button(@src(), "下一步", .{ .standalone = true, .enabled = ready and state.pack != null, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-next-import" })) ui.queue(.prepare);
+            if (components.button(@src(), i18n.t().pack.next_step, .{ .standalone = true, .enabled = ready and state.pack != null, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "pack-next-import" })) ui.queue(.prepare);
         } else {
             const pack_mc: ?[]const u8 = if (state.pack) |p| p.minecraft_version else null;
             ui.java_choice.sync(java_picker.previewMajor(state.java_preview, pack_mc), state.registered_java);
@@ -252,7 +253,7 @@ pub fn draw(ui: *Ui, state: Presentation, allowed: bool) void {
     defer scroll.deinit();
     // Task failures belong to the task dialog, including after it is dismissed.
     const display_failure: ?anyerror = if (state.task == .none and ui.failure != state.failure) ui.failure else null;
-    if (components.shouldAlert(display_failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
+    if (components.shouldAlert(display_failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().pack.op_failed_title, failureMessage(err));
     switch (ui.route) {
         .catalog => catalog(ui, state, ready),
         .detail => detail(ui, state, ready),
@@ -268,28 +269,30 @@ fn searchControls(ui: *Ui, state: Presentation, ready: bool) void {
         {
             const query = plain(@src(), .vertical, .{ .margin = .{ .w = if (narrow) 0 else 16 } });
             defer query.deinit();
-            entry(@src(), "搜索整合包", "搜索名称或关键词", &ui.query, true);
+            entry(@src(), i18n.t().pack.search_label, i18n.t().pack.search_placeholder, &ui.query, true);
         }
         const source = plain(@src(), .horizontal, .{ .expand = if (narrow) .horizontal else .none, .min_size_content = .width(if (narrow) 0 else 324), .max_size_content = .width(if (narrow) 0 else 324), .margin = .{ .y = if (narrow) 8 else 0 } });
         defer source.deinit();
-        if (components.standaloneDropdown(@src(), "整合包来源", &.{ "Modrinth", if (state.curseforge_available) "CurseForge" else "CurseForge（未配置）", "已下载", "已收藏" }, .{ .choice = &ui.provider_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .w = 8 }, .tag = "pack-source" }) and ready and (ui.provider_choice == 2 or ui.provider_choice == 3)) ui.queue(.search);
-        if (components.button(@src(), if (state.busy) "搜索中…" else "搜索", .{ .enabled = ready, .primary = true, .min_width = 96, .placement = .footer, .tag = "pack-search" })) ui.queue(.search);
+        const source_items = [_][]const u8{ "Modrinth", if (state.curseforge_available) "CurseForge" else i18n.t().pack.curseforge_unconfigured, i18n.t().pack.source_downloaded, i18n.t().pack.source_favorites };
+        if (components.standaloneDropdown(@src(), i18n.t().pack.source_label, &source_items, .{ .choice = &ui.provider_choice }, .{}, .{ .expand = .horizontal, .margin = .{ .w = 8 }, .tag = "pack-source" }) and ready and (ui.provider_choice == 2 or ui.provider_choice == 3)) ui.queue(.search);
+        if (components.button(@src(), if (state.busy) i18n.t().pack.searching else i18n.t().pack.search, .{ .enabled = ready, .primary = true, .min_width = 96, .placement = .footer, .tag = "pack-search" })) ui.queue(.search);
     }
     const filters = plain(@src(), .horizontal, .{ .margin = .{ .h = 16 } });
     defer filters.deinit();
     {
         const game = plain(@src(), .vertical, .{ .margin = .{ .w = 16 } });
         defer game.deinit();
-        entry(@src(), "游戏版本筛选", "全部游戏版本", &ui.minecraft, true);
+        entry(@src(), i18n.t().pack.mc_version_filter, i18n.t().pack.all_mc_versions, &ui.minecraft, true);
     }
-    _ = components.standaloneDropdown(@src(), "加载器筛选", &.{ "全部加载器", "Fabric", "Forge", "NeoForge", "Quilt" }, .{ .choice = &ui.loader_choice }, .{}, .{ .expand = .horizontal, .margin = .all(0), .tag = "pack-loader" });
+    const loader_items = [_][]const u8{ i18n.t().pack.all_loaders, "Fabric", "Forge", "NeoForge", "Quilt" };
+    _ = components.standaloneDropdown(@src(), i18n.t().pack.loader_filter, &loader_items, .{ .choice = &ui.loader_choice }, .{}, .{ .expand = .horizontal, .margin = .all(0), .tag = "pack-loader" });
 }
 fn catalog(ui: *Ui, state: Presentation, ready: bool) void {
     if (state.busy) {
-        components.hint(@src(), "正在搜索整合包…");
+        components.hint(@src(), i18n.t().pack.searching_packs);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
     }
-    if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.submitted_provider == 2) "暂无已下载的整合包，在 Modrinth 或 CurseForge 下载后会自动出现在这里。" else if (ui.submitted_provider == 3) "暂无已收藏的整合包，在 Modrinth 或 CurseForge 点击星标收藏后会出现在这里。" else if (ui.searched) "没有找到整合包，试试其他关键词或筛选条件。" else "搜索整合包，或从本地文件导入。");
+    if (ui.catalog.len == 0 and !state.busy and ui.failure == null and state.failure == null) components.emptyState(@src(), if (ui.submitted_provider == 2) i18n.t().pack.empty_downloaded else if (ui.submitted_provider == 3) i18n.t().pack.empty_favorites else if (ui.searched) i18n.t().pack.empty_searched else i18n.t().pack.empty_initial);
     const narrow = dvui.parentGet().data().contentRect().w < 540;
     for (ui.catalog, 0..) |project, i| {
         var fav_toggled = false;
@@ -345,7 +348,7 @@ fn detail(ui: *Ui, state: Presentation, ready: bool) void {
                 const fav_box = plain(@src(), .horizontal, .{ .expand = .none, .gravity_x = 1, .gravity_y = 0.5, .margin = .{ .x = 12 } });
                 defer fav_box.deinit();
                 const is_fav = store.isFavorite(project.provider, .modpack, project.id);
-                if (components.iconButton(@src(), if (is_fav) "取消收藏" else "收藏", if (is_fav) dvui.entypo.star else dvui.entypo.star_outlined, .{
+                if (components.iconButton(@src(), if (is_fav) i18n.t().common.unfavorite else i18n.t().common.favorite, if (is_fav) dvui.entypo.star else dvui.entypo.star_outlined, .{
                     .enabled = ready,
                     .selected = is_fav,
                     .tag = "pack-detail-fav",
@@ -376,25 +379,25 @@ fn detail(ui: *Ui, state: Presentation, ready: bool) void {
         }
         const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 } });
         defer card.deinit();
-        components.fieldLabel(@src(), "选择版本");
+        components.fieldLabel(@src(), i18n.t().pack.choose_version);
         if (state.busy and state.task == .none) {
-            components.hint(@src(), "正在读取版本…");
+            components.hint(@src(), i18n.t().pack.loading_versions);
             return;
         }
         if (ui.versions.len == 0) {
-            components.emptyState(@src(), "没有符合条件的版本。");
-            if (components.button(@src(), "重试", .{ .enabled = ready })) ui.queue(.refresh);
+            components.emptyState(@src(), i18n.t().pack.no_matching_versions);
+            if (components.button(@src(), i18n.t().pack.retry, .{ .enabled = ready })) ui.queue(.refresh);
             return;
         }
         const labels = dvui.currentWindow().arena().alloc([]const u8, ui.versions.len) catch return;
         for (ui.versions, labels, 0..) |version, *label, i| {
             const is_cached = i < ui.version_cached.len and ui.version_cached[i];
-            label.* = if (is_cached) fmt("{s}（已下载）", .{version.name}) else version.name;
+            label.* = if (is_cached) i18n.fmt(i18n.t().pack.version_downloaded_fmt, .{ .name = version.name }) else version.name;
         }
-        _ = components.dropdown(@src(), "整合包版本", labels, .{ .choice = &ui.selected_version }, .{}, .{ .expand = .horizontal, .tag = "pack-version" });
+        _ = components.dropdown(@src(), i18n.t().pack.pack_version_label, labels, .{ .choice = &ui.selected_version }, .{}, .{ .expand = .horizontal, .tag = "pack-version" });
         if (ui.version()) |version| {
-            components.hint(@src(), fmt("Minecraft：{s}", .{if (version.minecraft_versions.len > 0) version.minecraft_versions[0] else "以包内清单为准"}));
-            components.hint(@src(), fmt("加载器：{s}", .{if (version.loaders.len > 0) version.loaders[0] else "以包内清单为准"}));
+            components.hint(@src(), i18n.fmt(i18n.t().pack.mc_version_fmt, .{ .version = if (version.minecraft_versions.len > 0) version.minecraft_versions[0] else i18n.t().pack.manifest_defined }));
+            components.hint(@src(), i18n.fmt(i18n.t().pack.loader_fmt, .{ .loader = if (version.loaders.len > 0) version.loaders[0] else i18n.t().pack.manifest_defined }));
         }
     }
 }
@@ -402,13 +405,13 @@ fn local(ui: *Ui, state: Presentation, ready: bool) void {
     {
         const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 }, .margin = .{ .h = 16 } });
         defer card.deinit();
-        components.fieldLabel(@src(), "整合包文件");
-        entry(@src(), "整合包归档", "选择 .mrpack 或 .zip 文件", &ui.archive, false);
-        if (components.button(@src(), "选择文件", .{ .enabled = ready, .tag = "pack-choose-archive" })) ui.queue(.choose_archive);
-        if (components.button(@src(), "读取文件", .{ .enabled = ready and text(&ui.archive).len != 0 })) ui.queue(.inspect_archive);
-        components.hint(@src(), "支持 Modrinth .mrpack 与 CurseForge 整合包 .zip。");
+        components.fieldLabel(@src(), i18n.t().pack.pack_file_label);
+        entry(@src(), i18n.t().pack.pack_archive_label, i18n.t().pack.pack_archive_placeholder, &ui.archive, false);
+        if (components.button(@src(), i18n.t().pack.choose_file, .{ .enabled = ready, .tag = "pack-choose-archive" })) ui.queue(.choose_archive);
+        if (components.button(@src(), i18n.t().pack.read_file, .{ .enabled = ready and text(&ui.archive).len != 0 })) ui.queue(.inspect_archive);
+        components.hint(@src(), i18n.t().pack.archive_hint);
     }
-    if (state.busy) components.hint(@src(), "正在检查整合包文件…");
+    if (state.busy) components.hint(@src(), i18n.t().pack.checking_archive);
     if (state.pack) |pack| packSummary(pack);
 }
 fn packSummary(pack: manifest.PackPlan) void {
@@ -421,8 +424,8 @@ fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
     {
         const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 }, .margin = .{ .h = 16 }, .tag = "pack-name-card" });
         defer card.deinit();
-        components.fieldLabel(@src(), "实例名称");
-        entry(@src(), "实例名称", "输入实例名称", &ui.name, false);
+        components.fieldLabel(@src(), i18n.t().pack.instance_name_label);
+        entry(@src(), i18n.t().pack.instance_name_label, i18n.t().pack.instance_name_placeholder, &ui.name, false);
     }
     if (state.pack) |pack| {
         packSummary(pack);
@@ -439,7 +442,7 @@ fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
         if (has_optional or state.manual.len != 0) {
             const card = components.bentoPanel(@src(), .{ .expand = .horizontal, .padding = .{ .x = 23, .w = 23, .y = 15, .h = 15 } });
             defer card.deinit();
-            components.fieldLabel(@src(), if (state.manual.len != 0 and !has_optional) "需手动下载" else "安装内容");
+            components.fieldLabel(@src(), if (state.manual.len != 0 and !has_optional) i18n.t().pack.manual_download_required else i18n.t().pack.install_contents);
             for (0..pack.sourceFileCount()) |i| {
                 const file = pack.sourceFile(i);
                 if (file.required) continue;
@@ -450,9 +453,9 @@ fn confirmation(ui: *Ui, state: Presentation, ready: bool) void {
                 const row = plain(@src(), .vertical, .{ .id_extra = i, .margin = .{ .y = 16 } });
                 defer row.deinit();
                 components.text(@src(), file.path, theme.colors.foreground);
-                components.hint(@src(), if (file.verified) "已选择，安装时校验" else "此文件需要手动下载并选择");
-                if (components.button(@src(), "打开下载页", .{ .enabled = ready })) openPage(ui, file.url);
-                if (components.button(@src(), "选择文件", .{ .enabled = ready })) ui.queue(.{ .manual = file.index });
+                components.hint(@src(), if (file.verified) i18n.t().pack.manual_selected_hint else i18n.t().pack.manual_needed_hint);
+                if (components.button(@src(), i18n.t().pack.open_download_page, .{ .enabled = ready })) openPage(ui, file.url);
+                if (components.button(@src(), i18n.t().pack.choose_file, .{ .enabled = ready })) ui.queue(.{ .manual = file.index });
             }
         }
     }
@@ -466,28 +469,28 @@ fn openPage(ui: *Ui, url: []const u8) void {
 }
 pub fn failureStage(stage: @import("../core/tasks.zig").Stage) []const u8 {
     return switch (stage) {
-        .metadata => "获取整合包信息失败",
-        .downloading => "下载失败",
-        .verifying => "文件校验失败",
-        .extracting => "解压或检查整合包失败",
-        .finalizing => "完成安装失败",
-        else => "安装失败",
+        .metadata => i18n.t().pack.fail_metadata,
+        .downloading => i18n.t().pack.fail_downloading,
+        .verifying => i18n.t().pack.fail_verifying,
+        .extracting => i18n.t().pack.fail_extracting,
+        .finalizing => i18n.t().pack.fail_finalizing,
+        else => i18n.t().pack.fail_generic,
     };
 }
 pub fn dialogs(ui: *Ui, state: Presentation, allowed: bool) void {
     if (!ui.task_visible or state.task == .none) return;
     const task_style = @import("download_task_style.zig");
     const metrics = @import("instance_task_view.zig");
-    const window = components.modalPanel(@src(), "下载与安装", task_style.modal_height, null);
+    const window = components.modalPanel(@src(), i18n.t().pack.task_modal_title, task_style.modal_height, null);
     defer window.deinit();
     const layout = task_style.Layout.current();
     const width = layout.width;
     const failure = if (ui.failure != null) ui.failure else state.failure;
     const failed = state.task == .failed;
-    task_style.text(@src(), "下载与安装", theme.fontSized(24), .{ .w = width, .h = 36 }, if (failed) theme.colors.danger else theme.colors.foreground);
-    const summary = if (state.pack) |pack| fmt("{s} · {s}", .{ pack.name, pack.version }) else if (ui.project) |project| project.name else "整合包实例";
+    task_style.text(@src(), i18n.t().pack.task_modal_title, theme.fontSized(24), .{ .w = width, .h = 36 }, if (failed) theme.colors.danger else theme.colors.foreground);
+    const summary = if (state.pack) |pack| fmt("{s} · {s}", .{ pack.name, pack.version }) else if (ui.project) |project| project.name else i18n.t().pack.default_instance_name;
     task_style.text(@src(), summary, theme.bodyFont(), .{ .y = if (layout.compact) 44 else 52, .w = width, .h = 24 }, theme.colors.muted);
-    task_style.text(@src(), if (failed) (if (layout.compact and failure != null and state.details.file_count == 0) failureMessage(failure.?) else failureStage(state.details.stage)) else state.stage, theme.bodyFont(), .{ .y = if (layout.compact) 76 else 88, .w = width, .h = 24 }, if (failed) theme.colors.danger else if (state.task == .complete) theme.colors.accent else theme.colors.muted);
+    task_style.text(@src(), if (failed) (if (layout.compact and failure != null and state.details.file_count == 0) failureMessage(failure.?) else failureStage(state.details.stage)) else (state.stage orelse i18n.t().pack.stage_preparing), theme.bodyFont(), .{ .y = if (layout.compact) 76 else 88, .w = width, .h = 24 }, if (failed) theme.colors.danger else if (state.task == .complete) theme.colors.accent else theme.colors.muted);
     _ = dvui.separator(@src(), .{ .rect = .{ .y = if (layout.compact) 108 else 128, .w = width, .h = 1 }, .padding = .all(0), .margin = .all(0), .color_border = .{ .color = theme.colors.outline } });
     var amount_buffer: [64]u8 = undefined;
     var total_buffer: [64]u8 = undefined;
@@ -498,37 +501,37 @@ pub fn dialogs(ui: *Ui, state: Presentation, allowed: bool) void {
         for (state.details.files[0..@min(state.details.file_count, state.details.files.len)], 0..) |*file, index| {
             const percent = metrics.fraction(file.received, file.total);
             const status: []const u8 = switch (file.state) {
-                .queued => "等待下载",
-                .downloading => if (file.total != null) fmt("下载中 · {d:.0}%", .{percent * 100}) else "下载中",
-                .verifying => "校验中",
-                .complete => "已下载",
+                .queued => i18n.t().pack.file_queued,
+                .downloading => if (file.total != null) i18n.fmt(i18n.t().pack.file_downloading_pct_fmt, .{ .percent = @as(u32, @intFromFloat(@round(percent * 100))) }) else i18n.t().pack.file_downloading,
+                .verifying => i18n.t().pack.file_verifying,
+                .complete => i18n.t().pack.file_complete,
                 .failed => failureStage(state.details.stage),
-                .canceled => "已取消",
+                .canceled => i18n.t().pack.file_canceled,
             };
             const color = if (file.state == .failed) theme.colors.danger else if (file.state == .canceled or file.state == .queued) theme.colors.muted else theme.colors.accent;
-            const subtitle = if (file.failure) |err| failureMessage(err) else fmt("{s} / {s} · {s}", .{ metrics.formatBytes(&amount_buffer, file.received) catch "—", if (file.total) |total| metrics.formatBytes(&total_buffer, total) catch "—" else "大小未知", metrics.formatSpeed(&speed_buffer, file.bytes_per_second, file.state == .downloading) catch "—" });
+            const subtitle = if (file.failure) |err| failureMessage(err) else fmt("{s} / {s} · {s}", .{ metrics.formatBytes(&amount_buffer, file.received) catch "—", if (file.total) |total| metrics.formatBytes(&total_buffer, total) catch "—" else i18n.t().pack.size_unknown, metrics.formatSpeed(&speed_buffer, file.bytes_per_second, file.state == .downloading) catch "—" });
             task_style.fileCard(index, if (file.failure != null) file.path() else file.name(), subtitle, status, percent, color, fmt("pack-task-file-{d}", .{index}));
         }
-        if (state.details.file_count == 0 and state.task == .working) components.hint(@src(), "正在准备文件列表…");
-        if (state.details.omitted_files > 0) components.hint(@src(), fmt("另有 {d} 个文件未显示", .{state.details.omitted_files}));
+        if (state.details.file_count == 0 and state.task == .working) components.hint(@src(), i18n.t().pack.preparing_file_list);
+        if (state.details.omitted_files > 0) components.hint(@src(), i18n.fmt(i18n.t().pack.omitted_files_fmt, .{ .count = state.details.omitted_files }));
     }
     if (!layout.compact) {
-        const summary_metrics = fmt("已接收 {s} / {s} · {s}", .{ metrics.formatBytes(&amount_buffer, state.details.received) catch "—", if (state.details.total_bytes) |total| metrics.formatBytes(&total_buffer, total) catch "—" else "大小未知", metrics.formatSpeed(&speed_buffer, state.details.bytes_per_second, state.task == .working) catch "—" });
+        const summary_metrics = i18n.fmt(i18n.t().pack.received_summary_fmt, .{ .received = metrics.formatBytes(&amount_buffer, state.details.received) catch "—", .total = if (state.details.total_bytes) |total| metrics.formatBytes(&total_buffer, total) catch "—" else i18n.t().pack.size_unknown, .speed = metrics.formatSpeed(&speed_buffer, state.details.bytes_per_second, state.task == .working) catch "—" });
         task_style.text(@src(), if (failure) |err| failureMessage(err) else summary_metrics, theme.bodyFont(), .{ .y = layout.hint_y, .w = width, .h = 48 }, if (failed) theme.colors.danger else theme.colors.muted);
     }
     const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .y = layout.footer_y, .w = width, .h = 48 }, .padding = .all(0), .margin = .all(0), .background = false });
     defer actions.deinit();
     if (state.task == .working) {
         if (state.publication_pending) {
-            if (components.button(@src(), "重试保存配置", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.retry_publication);
+            if (components.button(@src(), i18n.t().pack.retry_save_config, .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.retry_publication);
         } else {
-            if (!state.canceling and components.button(@src(), "后台运行", .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "pack-task-background" })) ui.queue(.background);
-            if (components.button(@src(), if (state.canceling) "正在取消…" else "取消任务", .{ .enabled = allowed and !state.canceling, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
+            if (!state.canceling and components.button(@src(), i18n.t().pack.run_in_background, .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "pack-task-background" })) ui.queue(.background);
+            if (components.button(@src(), if (state.canceling) i18n.t().pack.canceling else i18n.t().pack.cancel_task, .{ .enabled = allowed and !state.canceling, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
         }
     } else if (state.task == .complete) {
-        if (components.button(@src(), "查看实例", .{ .enabled = allowed, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.view_instance);
+        if (components.button(@src(), i18n.t().pack.view_instance, .{ .enabled = allowed, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.view_instance);
     } else {
-        if (components.button(@src(), "关闭", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.dismiss);
+        if (components.button(@src(), i18n.t().common.close, .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.dismiss);
     }
 }
 

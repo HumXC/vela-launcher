@@ -7,6 +7,7 @@ const providers = @import("../core/content_providers.zig");
 const tasks = @import("../core/tasks.zig");
 const progress_view = @import("instance_task_view.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const fmt = components.fmt;
 const task_style = @import("download_task_style.zig");
@@ -40,12 +41,12 @@ fn item(ui: *state.Ui, path: []const u8, version: ?providers.Version, primary: b
     const failed = if (progress) |file| if (file.failure) |err| err != error.Canceled else false else false;
     const percent: f32 = if (ui.task_state == .succeeded) 1 else if (progress) |file| progress_view.fraction(file.received, file.total) else 0;
     const complete = percent >= 1;
-    const status = if (ui.task_state == .succeeded) "已安装" else if (failed) "下载失败" else if (complete) "已下载" else if (ui.task_state == .canceled) "已取消" else if (ui.task_state == .failed) "未应用" else if (progress != null) (if (progress.?.total != null) fmt("下载中 · {d:.0}%", .{percent * 100}) else "下载中") else "等待下载";
+    const status = if (ui.task_state == .succeeded) i18n.t().resources.file_installed else if (failed) i18n.t().resources.file_failed else if (complete) i18n.t().resources.file_downloaded else if (ui.task_state == .canceled) i18n.t().resources.file_canceled else if (ui.task_state == .failed) i18n.t().resources.file_not_applied else if (progress != null) (if (progress.?.total != null) i18n.fmt(i18n.t().resources.file_downloading_pct_fmt, .{ .percent = @as(u32, @intFromFloat(@round(percent * 100))) }) else i18n.t().resources.file_downloading) else i18n.t().resources.file_queued;
     const color = if (failed) theme.colors.danger else if (!complete and (ui.task_state == .failed or ui.task_state == .canceled)) theme.colors.muted else theme.colors.accent;
-    task_style.fileCard(index, name, fmt("{s} · {s}", .{ if (version) |value| value.name else std.fs.path.basename(path), if (primary) "主资源" else "依赖资源" }), status, percent, color, fmt("resource-task-file-{d}", .{index}));
+    task_style.fileCard(index, name, fmt("{s} · {s}", .{ if (version) |value| value.name else std.fs.path.basename(path), if (primary) i18n.t().resources.primary_resource else i18n.t().resources.dep_resource }), status, percent, color, fmt("resource-task-file-{d}", .{index}));
 }
 pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime failureText: anytype) void {
-    const modal = components.modalPanel(@src(), "下载与安装", task_style.modal_height, null);
+    const modal = components.modalPanel(@src(), i18n.t().resources.task_modal_title, task_style.modal_height, null);
     defer modal.deinit();
     const layout = task_style.Layout.current();
     const width = layout.width;
@@ -55,21 +56,21 @@ pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime f
     const hint_y = layout.hint_y;
     const failed = ui.task_state == .failed;
     const status_color = if (failed) theme.colors.danger else if (ui.task_state == .succeeded) theme.colors.accent else theme.colors.muted;
-    text(@src(), "下载与安装", theme.fontSized(24), .{ .w = width, .h = 36 }, if (failed) theme.colors.danger else theme.colors.foreground);
-    var summary: []const u8 = if (ui.instance) |instance| instance.name else "当前实例";
+    text(@src(), i18n.t().resources.task_modal_title, theme.fontSized(24), .{ .w = width, .h = 36 }, if (failed) theme.colors.danger else theme.colors.foreground);
+    var summary: []const u8 = if (ui.instance) |instance| instance.name else i18n.t().resources.current_instance_fallback;
     if (ui.frame()) |detail| if (detail.version()) |version| {
         summary = fmt("{s} · {s}", .{ summary, version.name });
     };
     text(@src(), summary, theme.bodyFont(), .{ .y = if (compact) 44 else 52, .w = width, .h = 24 }, theme.colors.muted);
     const message = switch (ui.task_state) {
         .running => if (snapshot.progress) |progress| switch (progress.stage) {
-            .installing, .finalizing => "正在应用资源与安装记录",
-            .verifying => "正在校验资源与所需依赖",
-            else => "正在下载资源与所需依赖",
-        } else "正在准备资源与所需依赖",
-        .succeeded => "安装完成",
-        .failed => if (snapshot.recovery_required) "安装中断 · 需要恢复安装状态" else "安装失败 · 安装尚未完成",
-        .canceled => "任务已取消",
+            .installing, .finalizing => i18n.t().resources.stage_applying,
+            .verifying => i18n.t().resources.stage_verifying,
+            else => i18n.t().resources.stage_downloading,
+        } else i18n.t().resources.stage_preparing,
+        .succeeded => i18n.t().resources.stage_succeeded,
+        .failed => if (snapshot.recovery_required) i18n.t().resources.stage_failed_recovery else i18n.t().resources.stage_failed,
+        .canceled => i18n.t().resources.stage_canceled,
         .none => "",
     };
     text(@src(), message, theme.bodyFont(), .{ .y = if (compact) 76 else 88, .w = width, .h = 24 }, status_color);
@@ -89,24 +90,24 @@ pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime f
         } else if (ui.task_details) |*details| for (details.files[0..@min(details.file_count, details.files.len)], 0..) |*file, i| item(ui, file.name(), null, i == 0, i);
     }
     if (!compact) text(@src(), if (ui.failure) |err| failureText(err) else switch (ui.task_state) {
-        .succeeded => "已安装到当前实例，可在资源管理中查看。",
-        .canceled => "任务已停止，可重新确认安装方案。",
-        else => "已满足的 Minecraft 与加载器保持原样。",
+        .succeeded => i18n.t().resources.hint_succeeded,
+        .canceled => i18n.t().resources.hint_canceled,
+        else => i18n.t().resources.hint_default,
     }, theme.bodyFont(), .{ .y = hint_y, .w = width, .h = 48 }, if (failed) theme.colors.danger else theme.colors.muted);
     {
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .y = footer_y, .w = width, .h = 48 }, .padding = .all(0), .margin = .all(0), .background = false });
         defer actions.deinit();
         const ready = allowed and !snapshot.busy;
         if (ui.task_state == .running) {
-            if (components.button(@src(), "后台运行", .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "resource-task-background" })) ui.queue(.background);
-            if (components.button(@src(), "取消任务", .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-cancel" })) ui.queue(.cancel);
+            if (components.button(@src(), i18n.t().resources.run_in_background, .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "resource-task-background" })) ui.queue(.background);
+            if (components.button(@src(), i18n.t().resources.cancel_task, .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-cancel" })) ui.queue(.cancel);
         } else if (snapshot.recovery_required) {
-            if (snapshot.transactions.len > 0 and components.button(@src(), "恢复安装状态", .{ .enabled = ready, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-recover" })) ui.queue(.{ .recover = snapshot.transactions[0] });
+            if (snapshot.transactions.len > 0 and components.button(@src(), i18n.t().resources.recover_state, .{ .enabled = ready, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-recover" })) ui.queue(.{ .recover = snapshot.transactions[0] });
         } else {
             if (ui.task_state == .succeeded) {
-                if (components.button(@src(), "查看本地", .{ .enabled = ready, .primary = true, .min_width = 144, .placement = .footer, .tag = "resource-task-local" })) ui.queue(.view_local);
-            } else if (components.button(@src(), "重试", .{ .enabled = ready, .primary = true, .min_width = 144, .placement = .footer, .tag = "resource-task-retry" })) ui.queue(.retry);
-            if (components.button(@src(), "关闭", .{ .enabled = ready, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-close" })) ui.queue(.dismiss);
+                if (components.button(@src(), i18n.t().resources.view_local, .{ .enabled = ready, .primary = true, .min_width = 144, .placement = .footer, .tag = "resource-task-local" })) ui.queue(.view_local);
+            } else if (components.button(@src(), i18n.t().resources.retry, .{ .enabled = ready, .primary = true, .min_width = 144, .placement = .footer, .tag = "resource-task-retry" })) ui.queue(.retry);
+            if (components.button(@src(), i18n.t().common.close, .{ .enabled = ready, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-close" })) ui.queue(.dismiss);
         }
     }
 }

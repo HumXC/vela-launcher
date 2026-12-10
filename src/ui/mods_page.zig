@@ -9,6 +9,7 @@ const controller_module = @import("../application/mods_controller.zig");
 const content = @import("../application/content_manager.zig");
 const presentation = @import("mods_view.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const download_view = @import("resource_download_view.zig");
 const content_updater = @import("../application/content_updater.zig");
@@ -49,11 +50,11 @@ pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *co
         defer management.deinit();
         if (resource_menu.drawFiltered(@src(), &ui.resource_menu, ui.kind, enabled and pending.* == null, allow_modded)) |kind| ui.kind = kind;
     }
-    components.title(@src(), "资源管理");
+    components.title(@src(), i18n.t().mods.title);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.sidebar_header_gap) });
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (doc.instances.len == 0) components.emptyState(@src(), "暂无实例");
+    if (doc.instances.len == 0) components.emptyState(@src(), i18n.t().mods.no_instances);
     for (doc.instances) |instance| {
         if (components.sidebarInstanceItem(@src(), instance, .{
             .selected = if (current) |value| std.mem.eql(u8, value.id, instance.id) else false,
@@ -91,8 +92,8 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
     var snapshot = try controller.viewSnapshot(backend, allow_mutations);
     snapshot.title = switch (ui.kind) {
         .mod => instance.name,
-        .resourcepack => "资源包",
-        .shader => "光影",
+        .resourcepack => i18n.t().mods.kind_resourcepack,
+        .shader => i18n.t().mods.kind_shader,
     };
     snapshot.subtitle = try std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} · Minecraft {s} · {s}", .{ instance.name, instance.minecraft_version, components.loaderDisplayName(instance.loader) });
     if (controller.busy() or backend.isBusy()) dvui.timer(dvui.parentGet().data().id.update("mods-worker-poll"), 50_000);
@@ -124,11 +125,11 @@ fn drawNoInstanceState(pending: *?model_module.Msg, allow_navigation: bool) void
         .margin = .all(0),
     });
     defer card.deinit();
-    components.title(@src(), "尚无实例");
+    components.title(@src(), i18n.t().mods.no_instances_title);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
-    components.text(@src(), "资源管理需要关联到具体实例，请先前往实例管理创建或导入一个实例。", theme.colors.muted);
+    components.text(@src(), i18n.t().mods.no_instances_hint, theme.colors.muted);
     _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
-    if (components.button(@src(), "前往实例管理", .{
+    if (components.button(@src(), i18n.t().mods.go_instances, .{
         .primary = true,
         .enabled = allow_navigation,
         .gravity_x = 1,

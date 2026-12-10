@@ -11,6 +11,7 @@ const resource_cache = @import("../core/resource_cache_index.zig");
 const content = @import("../application/content_manager.zig");
 const logicalPath = @import("../application/mods_logical_path.zig").logicalPath;
 const picker_module = @import("file_picker.zig");
+const i18n = @import("i18n.zig");
 const tasks_module = @import("../core/tasks.zig");
 const A = std.mem.Allocator;
 
@@ -748,7 +749,7 @@ pub const Ui = struct {
                 if (!found) return error.UnknownManualFile;
                 const picker = self.picker orelse return error.FilePickerUnavailable;
                 self.picker_path = try self.context.allocator().dupe(u8, path);
-                self.picker_ticket = try picker.request(.{ .kind = .file, .title = "选择下载的资源文件", .extensions = if (std.mem.endsWith(u8, path, ".jar") or std.mem.endsWith(u8, path, ".jar.disabled")) "jar" else "zip" });
+                self.picker_ticket = try picker.request(.{ .kind = .file, .title = i18n.t().resources.picker_manual_title, .extensions = if (std.mem.endsWith(u8, path, ".jar") or std.mem.endsWith(u8, path, ".jar.disabled")) "jar" else "zip" });
             },
             .conflict => |value| {
                 if (!self.confirm_open or !self.currentProposal(backend.snapshot())) return error.StaleContentSelection;

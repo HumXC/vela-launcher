@@ -4,10 +4,14 @@ const dvui = @import("dvui");
 const local = @import("../core/local_content.zig");
 const theme = @import("theme.zig");
 const controls = @import("components/controls.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 const delay_ns = 200 * std.time.ns_per_ms;
 const kinds = [_]local.Kind{ .mod, .resourcepack, .shader };
-const titles = [_][]const u8{ "模组", "资源包", "光影" };
+fn titles() [3][]const u8 {
+    const r = i18n.t().resources;
+    return .{ r.kind_mod, r.kind_resourcepack, r.kind_shader };
+}
 const tags = [_][]const u8{ "resource-type-mod", "resource-type-resourcepack", "resource-type-shader" };
 
 pub const Mode = enum { closed, hover, pinned };
@@ -192,7 +196,8 @@ pub fn draw(src: std.builtin.SourceLocation, state: *State, current: local.Kind,
 
 pub fn drawFiltered(src: std.builtin.SourceLocation, state: *State, current_in: local.Kind, enabled: bool, allow_modded: bool) ?local.Kind {
     const visible_kinds: []const local.Kind = if (allow_modded) kinds[0..] else kinds[1..2];
-    const visible_titles: []const []const u8 = if (allow_modded) titles[0..] else titles[1..2];
+    const all_titles = titles();
+    const visible_titles: []const []const u8 = if (allow_modded) all_titles[0..] else all_titles[1..2];
     const visible_tags: []const []const u8 = if (allow_modded) tags[0..] else tags[1..2];
     const count = visible_kinds.len;
     const current: local.Kind = if (!allow_modded and current_in != .resourcepack) .resourcepack else current_in;
@@ -202,7 +207,7 @@ pub fn drawFiltered(src: std.builtin.SourceLocation, state: *State, current_in: 
     var control: dvui.ButtonWidget = undefined;
     control.init(src, .{ .draw_focus = enabled, .grayed = !enabled }, .{
         .tag = "resource-type-button",
-        .label = .{ .text = "资源类型" },
+        .label = .{ .text = i18n.t().resources.type_label },
         .expand = .horizontal,
         .min_size_content = .height(46),
         .max_size_content = .width(0),
@@ -322,11 +327,11 @@ pub fn drawFiltered(src: std.builtin.SourceLocation, state: *State, current_in: 
     theme.surface.buttonBackground(&control);
     const width = control.data().contentRect().w;
     const height = control.data().contentRect().h;
-    text(@src(), "资源类型", .{ .x = theme.sizing.control_padding_x, .w = 72, .h = height }, theme.bodyFont(), if (enabled) theme.colors.foreground else theme.colors.muted);
-    const title = titles[indexOf(current)];
+    text(@src(), i18n.t().resources.type_label, .{ .x = theme.sizing.control_padding_x, .w = 72, .h = height }, theme.bodyFont(), if (enabled) theme.colors.foreground else theme.colors.muted);
+    const title = titles()[indexOf(current)];
     const title_width = theme.captionFont().textSize(title).w;
     text(@src(), title, .{ .x = @max(87, width - 47 - title_width), .w = title_width, .h = height }, theme.captionFont(), theme.colors.muted);
-    icon(@src(), "展开资源类型", dvui.entypo.chevron_small_right, .{ .x = width - 31, .y = (height - 16) / 2, .w = 16, .h = 16 }, if (enabled) theme.colors.foreground else theme.colors.muted);
+    icon(@src(), i18n.t().resources.expand_type, dvui.entypo.chevron_small_right, .{ .x = width - 31, .y = (height - 16) / 2, .w = 16, .h = 16 }, if (enabled) theme.colors.foreground else theme.colors.muted);
     const trigger_id = control.data().id;
     control.deinit();
 
@@ -343,7 +348,7 @@ pub fn drawFiltered(src: std.builtin.SourceLocation, state: *State, current_in: 
         .rect = menu_rect,
         .tag = "resource-type-menu",
         .role = .menu,
-        .label = .{ .text = "资源类型" },
+        .label = .{ .text = i18n.t().resources.type_label },
         .border = .all(scale),
         .corners = .all(theme.controlRadius() * scale),
         .padding = .all(controls.dropdown_menu_padding * scale),

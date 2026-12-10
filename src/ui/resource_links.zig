@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const providers = @import("../core/content_providers.zig");
 const theme = @import("theme.zig");
+const i18n = @import("i18n.zig");
 pub const Link = struct { label: []const u8, suffix: []const u8, url: ?[]const u8 };
 pub fn targets(a: std.mem.Allocator, name: []const u8, homepage: ?[]const u8, provider: ?providers.Provider) ![4]Link {
     const escaped = try a.alloc(u8, name.len * 3);
@@ -23,10 +24,10 @@ pub fn targets(a: std.mem.Allocator, name: []const u8, homepage: ?[]const u8, pr
     const home: ?[]const u8 = if (homepage) |url| if (url.len > 0) url else null else null;
     const known = if (home != null) provider orelse knownProvider(home.?) else null;
     return .{
-        .{ .label = "主页", .suffix = "homepage", .url = home },
+        .{ .label = i18n.t().resources.link_homepage, .suffix = "homepage", .url = home },
         .{ .label = "CurseForge", .suffix = "curseforge", .url = if (known == .curseforge) home else try std.fmt.allocPrint(a, "https://www.curseforge.com/minecraft/search?class=mc-mods&search={s}", .{query}) },
         .{ .label = "Modrinth", .suffix = "modrinth", .url = if (known == .modrinth) home else try std.fmt.allocPrint(a, "https://modrinth.com/mods?q={s}", .{query}) },
-        .{ .label = "MC百科", .suffix = "mcmod", .url = try std.fmt.allocPrint(a, "https://search.mcmod.cn/s?key={s}", .{query}) },
+        .{ .label = i18n.t().resources.link_mcmod, .suffix = "mcmod", .url = try std.fmt.allocPrint(a, "https://search.mcmod.cn/s?key={s}", .{query}) },
     };
 }
 pub fn draw(name: []const u8, homepage: ?[]const u8, provider: ?providers.Provider, prefix: []const u8) bool {
