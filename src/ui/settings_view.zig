@@ -10,12 +10,13 @@ const masked_key = @import("curseforge_key_editor.zig");
 const proxy_ui = @import("proxy_settings.zig");
 const proxy_controller = @import("../application/proxy_settings_controller.zig");
 const error_text = @import("error_text.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 
 const max_auto_retries: u8 = 3;
 const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
-const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms };
+const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language };
 const field_count = @typeInfo(Field).@"enum".field_names.len;
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
 fn now() i128 {
@@ -43,6 +44,7 @@ pub const Ui = struct {
     game_exit_behavior: config.GameExitBehavior,
     curseforge_enabled: bool,
     curseforge_terms_approved: bool,
+    language: config.Language,
     edits: [field_count]EditState = @splat(.{}),
     last_focus: ?dvui.Id = null,
     restore_field: ?Field = null,
@@ -62,7 +64,7 @@ pub const Ui = struct {
     proxy_controller: ?*proxy_controller.Controller = null,
 
     pub fn init(a: std.mem.Allocator, initial_settings: config.Settings) !Ui {
-        var self: Ui = .{ .a = a, .game_launch_behavior = initial_settings.game_launch_behavior, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
+        var self: Ui = .{ .a = a, .game_launch_behavior = initial_settings.game_launch_behavior, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .language = initial_settings.language, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
         errdefer self.client_id.deinit(a);
         try self.client_id.appendSlice(a, initial_settings.microsoft_client_id);
         _ = try std.fmt.bufPrint(&self.memory_buffer, "{d}", .{initial_settings.default_memory_mb});
@@ -152,26 +154,28 @@ pub const Ui = struct {
         if (client_id.len > 4096 or !std.unicode.utf8ValidateSlice(client_id)) return error.InvalidClientId;
         var it = std.unicode.Utf8View.initUnchecked(client_id).iterator();
         while (it.nextCodepoint()) |cp| if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) return error.InvalidClientId;
-        return .{ .default_memory_mb = memory, .download_connections = connections, .microsoft_client_id = client_id, .game_launch_behavior = self.game_launch_behavior, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved };
+        return .{ .default_memory_mb = memory, .download_connections = connections, .microsoft_client_id = client_id, .game_launch_behavior = self.game_launch_behavior, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved, .language = self.language };
     }
 };
 
 fn failureText(failure: anyerror) []const u8 {
+    const s = i18n.t().settings;
     return switch (failure) {
-        error.InvalidMemory => "内存必须为 256 至 1048576 MiB 的整数",
-        error.InvalidDownloadConnections => "下载连接数必须为 1 至 64 的整数",
-        error.InvalidClientId => "Microsoft 客户端 ID 含无效字符或超过 4096 字节",
-        else => error_text.common(failure) orelse "保存失败",
+        error.InvalidMemory => s.invalid_memory,
+        error.InvalidDownloadConnections => s.invalid_connections,
+        error.InvalidClientId => s.invalid_client_id,
+        else => error_text.common(failure) orelse s.save_failed,
     };
 }
 
 fn alertErrorText(failure: anyerror) []const u8 {
+    const s = i18n.t().settings;
     return switch (failure) {
-        error.InvalidKey => "密钥格式无效，请检查后重试。",
-        error.CredentialsUnavailable => "系统凭据服务不可用。",
-        error.ConfirmationRequired => "请先确认移除操作。",
-        error.NoRecoveryRequired => "当前凭据状态无需恢复。",
-        error.RecoveryRequired => "凭据状态需要先恢复，请点击恢复按钮后再试。",
+        error.InvalidKey => s.err_invalid_key,
+        error.CredentialsUnavailable => s.err_credentials_unavailable,
+        error.ConfirmationRequired => s.err_confirmation_required,
+        error.NoRecoveryRequired => s.err_no_recovery_required,
+        error.RecoveryRequired => s.err_recovery_required,
         else => error_text.common(failure) orelse failureText(failure),
     };
 }
@@ -194,18 +198,19 @@ fn keyAllowed(command: KeyCommand, snapshot: credential_controller.Snapshot, con
 }
 
 fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: config.Settings, content_busy: bool) void {
+    const s = i18n.t().settings;
     const configured = settings.curseforge_credential_ref != null;
     if (!configured) ui.confirm_remove = false;
     const editor = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0) });
     defer editor.deinit();
-    components.fieldLabel(@src(), "CurseForge API 密钥");
-    const action = components.formActions(@src(), .{ .save_label = "保存密钥", .save_enabled = ui.key_pending == null and keyAllowed(.save_key, snapshot, content_busy) and ui.key_editor.readyForSave() });
+    components.fieldLabel(@src(), s.curseforge_api_key);
+    const action = components.formActions(@src(), .{ .save_label = s.save_key, .save_enabled = ui.key_pending == null and keyAllowed(.save_key, snapshot, content_busy) and ui.key_editor.readyForSave() });
     if (action == .cancel) ui.key_discard_queued = true;
-    if (configured) components.text(@src(), "已配置", theme.colors.muted);
+    if (configured) components.text(@src(), s.configured, theme.colors.muted);
     const result = result: {
         const row = fieldRow(@src());
         defer row.deinit();
-        const drawn = ui.key_editor.draw(@src(), components.entryOptions("CurseForge API 密钥", .{ .gap_after = 0 }));
+        const drawn = ui.key_editor.draw(@src(), components.entryOptions(s.curseforge_api_key, .{ .gap_after = 0 }));
         if (drawn.edited) ui.key_failure = null;
         if (drawn.cancel) ui.key_discard_queued = true;
         if (!ui.key_discard_queued and (action == .save or drawn.submit)) ui.requestKey(.save_key, snapshot, content_busy) catch |err| {
@@ -213,23 +218,23 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
         };
         _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.row_gap) });
         const remove_allowed = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy);
-        if (components.iconButton(@src(), "移除 API 密钥", dvui.entypo.trash, .{ .enabled = remove_allowed })) {
+        if (components.iconButton(@src(), s.remove_api_key, dvui.entypo.trash, .{ .enabled = remove_allowed })) {
             ui.clearKey();
             ui.confirm_remove = true;
         }
-        if (components.iconButton(@src(), "恢复凭据状态", dvui.entypo.cw, .{ .enabled = ui.key_pending == null and keyAllowed(.recover_key, snapshot, content_busy) })) ui.requestKey(.recover_key, snapshot, content_busy) catch |err| {
+        if (components.iconButton(@src(), s.recover_credentials, dvui.entypo.cw, .{ .enabled = ui.key_pending == null and keyAllowed(.recover_key, snapshot, content_busy) })) ui.requestKey(.recover_key, snapshot, content_busy) catch |err| {
             ui.key_failure = err;
         };
         break :result drawn;
     };
     switch (result.status) {
-        .invalid_input => components.text(@src(), "密钥含无效字符", theme.colors.danger),
-        .too_long => components.text(@src(), "密钥超过 512 字节", theme.colors.danger),
+        .invalid_input => components.text(@src(), s.key_invalid_chars, theme.colors.danger),
+        .too_long => components.text(@src(), s.key_too_long, theme.colors.danger),
         else => {},
     }
     if (ui.confirm_remove) {
-        components.text(@src(), "确认移除 CurseForge API 密钥？", theme.colors.danger);
-        switch (components.formActions(@src(), .{ .save_label = "确认移除 API 密钥", .cancel_label = "取消移除", .save_enabled = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy) })) {
+        components.text(@src(), s.confirm_remove_key_prompt, theme.colors.danger);
+        switch (components.formActions(@src(), .{ .save_label = s.confirm_remove_key, .cancel_label = s.cancel_remove, .save_enabled = configured and ui.key_pending == null and keyAllowed(.remove_key, snapshot, content_busy) })) {
             .save => ui.requestKey(.remove_key, snapshot, content_busy) catch |err| {
                 ui.key_failure = err;
             },
@@ -238,17 +243,17 @@ fn drawCredentials(ui: *Ui, snapshot: credential_controller.Snapshot, settings: 
         }
     }
     if (snapshot.cleanup_pending) {
-        components.text(@src(), "凭据变更已保存，清理尚未完成", theme.colors.danger);
+        components.text(@src(), s.cleanup_pending, theme.colors.danger);
     } else if (snapshot.recovery_required) {
-        components.text(@src(), "凭据状态需要恢复", theme.colors.danger);
+        components.text(@src(), s.recovery_required, theme.colors.danger);
     } else if (snapshot.publication_pending) {
-        components.text(@src(), "正在保存凭据配置", theme.colors.muted);
+        components.text(@src(), s.publication_pending, theme.colors.muted);
     } else if (snapshot.busy) {
-        components.text(@src(), "正在处理凭据", theme.colors.muted);
+        components.text(@src(), s.credentials_busy, theme.colors.muted);
     }
     const failure: ?anyerror = if (ui.key_failure) |err| err else snapshot.failure;
     if (components.shouldAlert(failure, &ui.alerted_key_failure)) |err| {
-        components.alert(@src(), "凭据操作失败", alertErrorText(err));
+        components.alert(@src(), s.credentials_failed_title, alertErrorText(err));
     }
 }
 
@@ -269,9 +274,10 @@ pub fn drawUnavailable(ui: *Ui, settings: config.Settings, failure: anyerror) !v
 }
 
 fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: config.Settings, content_busy: bool, credential_failure: ?anyerror) !void {
+    const s = i18n.t().settings;
     const page = dvui.box(@src(), .{}, .{ .expand = .both, .padding = R.all(0), .margin = R.all(0) });
     defer page.deinit();
-    components.title(@src(), "设置");
+    components.title(@src(), s.title);
     defer {
         if (ui.last_focus != dvui.focusedWidgetId()) for (&ui.edits) |*state| {
             state.due = 0;
@@ -293,6 +299,27 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
         const scroll = components.scrollBody(@src());
         defer scroll.deinit();
         {
+            const panel = components.formPanel(@src(), .{ .tag = "settings-language" });
+            defer panel.deinit();
+            components.fieldLabel(@src(), s.language);
+            const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(460), .padding = R.all(0), .margin = R.all(0) });
+            defer modes.deinit();
+            if (components.button(@src(), s.language_system, .{ .primary = ui.language == .system, .placement = .footer })) {
+                ui.language = .system;
+                ui.edited(.language, false);
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+            if (components.button(@src(), s.language_zh_cn, .{ .primary = ui.language == .zh_cn, .placement = .footer })) {
+                ui.language = .zh_cn;
+                ui.edited(.language, false);
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+            if (components.button(@src(), s.language_en_us, .{ .primary = ui.language == .en_us, .placement = .footer })) {
+                ui.language = .en_us;
+                ui.edited(.language, false);
+            }
+        }
+        {
             const panel = components.formPanel(@src(), .{ .tag = "settings-resources" });
             defer panel.deinit();
             const fields = components.formRow(@src());
@@ -300,11 +327,11 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             {
                 const cell = fields.cell(@src(), 0);
                 defer cell.deinit();
-                components.fieldLabel(@src(), "默认游戏内存（MiB）");
+                components.fieldLabel(@src(), s.default_memory);
                 {
                     const row = fieldRow(@src());
                     defer row.deinit();
-                    if (components.entry(@src(), "默认游戏内存（MiB）", &ui.memory_buffer, .{ .gap_after = 0, .digits_only = true, .tag = "默认游戏内存" })) ui.edited(.memory, true);
+                    if (components.entry(@src(), s.default_memory, &ui.memory_buffer, .{ .gap_after = 0, .digits_only = true, .tag = "默认游戏内存" })) ui.edited(.memory, true);
                     drawFieldReset(ui, .memory);
                 }
                 drawFieldStatus(ui, .memory);
@@ -312,11 +339,11 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             {
                 const cell = fields.cell(@src(), 1);
                 defer cell.deinit();
-                components.fieldLabel(@src(), "下载连接数");
+                components.fieldLabel(@src(), s.download_connections);
                 {
                     const row = fieldRow(@src());
                     defer row.deinit();
-                    if (components.entry(@src(), "下载连接数", &ui.connections_buffer, .{ .gap_after = 0, .digits_only = true, .tag = "下载连接数" })) ui.edited(.connections, true);
+                    if (components.entry(@src(), s.download_connections, &ui.connections_buffer, .{ .gap_after = 0, .digits_only = true, .tag = "下载连接数" })) ui.edited(.connections, true);
                     drawFieldReset(ui, .connections);
                 }
                 drawFieldStatus(ui, .connections);
@@ -325,15 +352,15 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
         {
             const panel = components.formPanel(@src(), .{ .tag = "settings-game-launch" });
             defer panel.deinit();
-            components.fieldLabel(@src(), "游戏启动后");
+            components.fieldLabel(@src(), s.after_launch);
             const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
             defer modes.deinit();
-            if (components.button(@src(), "隐藏启动器", .{ .primary = ui.game_launch_behavior == .hide_launcher, .placement = .footer })) {
+            if (components.button(@src(), s.hide_launcher, .{ .primary = ui.game_launch_behavior == .hide_launcher, .placement = .footer })) {
                 ui.game_launch_behavior = .hide_launcher;
                 ui.edited(.game_launch, false);
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-            if (components.button(@src(), "保持显示", .{ .primary = ui.game_launch_behavior == .keep_open, .placement = .footer })) {
+            if (components.button(@src(), s.keep_open, .{ .primary = ui.game_launch_behavior == .keep_open, .placement = .footer })) {
                 ui.game_launch_behavior = .keep_open;
                 ui.edited(.game_launch, false);
             }
@@ -341,15 +368,15 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
         {
             const panel = components.formPanel(@src(), .{ .tag = "settings-game-exit" });
             defer panel.deinit();
-            components.fieldLabel(@src(), "游戏结束后");
+            components.fieldLabel(@src(), s.after_exit);
             const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
             defer modes.deinit();
-            if (components.button(@src(), "显示启动器", .{ .primary = ui.game_exit_behavior == .restore_launcher, .placement = .footer })) {
+            if (components.button(@src(), s.restore_launcher, .{ .primary = ui.game_exit_behavior == .restore_launcher, .placement = .footer })) {
                 ui.game_exit_behavior = .restore_launcher;
                 ui.edited(.game_exit, false);
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-            if (components.button(@src(), "退出启动器", .{ .primary = ui.game_exit_behavior == .exit_launcher, .placement = .footer })) {
+            if (components.button(@src(), s.exit_launcher, .{ .primary = ui.game_exit_behavior == .exit_launcher, .placement = .footer })) {
                 ui.game_exit_behavior = .exit_launcher;
                 ui.edited(.game_exit, false);
             }
@@ -357,12 +384,12 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
         {
             const panel = components.formPanel(@src(), .{ .tag = "settings-microsoft" });
             defer panel.deinit();
-            components.fieldLabel(@src(), "Microsoft 客户端 ID");
+            components.fieldLabel(@src(), s.microsoft_client_id);
             {
                 const row = fieldRow(@src());
                 defer row.deinit();
                 var entry: dvui.TextEntryWidget = undefined;
-                entry.init(@src(), .{ .text = .{ .array_list = .{ .backing = &ui.client_id, .allocator = ui.a, .limit = 4096 } } }, components.entryOptions("Microsoft 客户端 ID", .{ .gap_after = 0 }));
+                entry.init(@src(), .{ .text = .{ .array_list = .{ .backing = &ui.client_id, .allocator = ui.a, .limit = 4096 } } }, components.entryOptions(s.microsoft_client_id, .{ .gap_after = 0 }));
                 entry.processEvents();
                 theme.drawEntry(&entry, false);
                 if (entry.text_changed) ui.edited(.client_id, true);
@@ -376,16 +403,16 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             defer panel.deinit();
             const policy_enabled = credential_failure == null and (if (controller) |active| !active.lease() and !content_busy else true);
             if (components.toggle(@src(), &ui.curseforge_enabled, "CurseForge", .{ .enabled = policy_enabled })) ui.edited(.cf_enabled, false);
-            if (components.checkbox(@src(), &ui.curseforge_terms_approved, "已确认 CurseForge 接入条款", policy_enabled)) ui.edited(.cf_terms, false);
+            if (components.checkbox(@src(), &ui.curseforge_terms_approved, s.curseforge_terms, policy_enabled)) ui.edited(.cf_terms, false);
             if (controller) |active| drawCredentials(ui, active.snapshot(), settings, content_busy);
             if (components.shouldAlert(credential_failure, &ui.alerted_credential_failure)) |err| {
-                components.alert(@src(), "CurseForge 密钥不可用", alertErrorText(err));
+                components.alert(@src(), s.curseforge_unavailable_title, alertErrorText(err));
             }
         }
         proxy_ui.draw(&ui.proxy, ui.proxy_controller, settings);
         const terminal_failure: ?anyerror = if (ui.retry_due == 0) ui.failure else null;
         if (components.shouldAlert(terminal_failure, &ui.alerted_failure)) |err| {
-            components.alert(@src(), "设置保存失败", alertErrorText(err));
+            components.alert(@src(), s.save_failed_title, alertErrorText(err));
         }
     }
 }
@@ -446,7 +473,7 @@ fn fieldRow(src: std.builtin.SourceLocation) *dvui.BoxWidget {
 
 fn drawFieldReset(ui: *Ui, comptime field: Field) void {
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.row_gap) });
-    if (components.iconButton(@src(), "恢复已保存值", dvui.entypo.cw, .{ .enabled = ui.edits[@backingInt(field)].dirty })) ui.restore_field = field;
+    if (components.iconButton(@src(), i18n.t().settings.reset_field, dvui.entypo.cw, .{ .enabled = ui.edits[@backingInt(field)].dirty })) ui.restore_field = field;
 }
 
 fn drawFieldStatus(ui: *Ui, comptime field: Field) void {
@@ -493,6 +520,10 @@ fn mergeField(ui: *const Ui, field: Field, value: *config.Settings) !bool {
             if (value.curseforge_terms_approved == ui.curseforge_terms_approved) return false;
             value.curseforge_terms_approved = ui.curseforge_terms_approved;
         },
+        .language => {
+            if (value.language == ui.language) return false;
+            value.language = ui.language;
+        },
     }
     return true;
 }
@@ -517,6 +548,7 @@ fn restoreField(ui: *Ui, field: Field, value: config.Settings) !void {
         .game_exit => ui.game_exit_behavior = value.game_exit_behavior,
         .cf_enabled => ui.curseforge_enabled = value.curseforge_enabled,
         .cf_terms => ui.curseforge_terms_approved = value.curseforge_terms_approved,
+        .language => ui.language = value.language,
     }
     ui.edits[@backingInt(field)] = .{};
 }

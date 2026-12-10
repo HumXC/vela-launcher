@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const tasks = @import("../core/tasks.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 const recent_limit = 3;
 
@@ -50,32 +51,34 @@ fn active(state: tasks.State) bool {
 }
 
 fn stateName(state: tasks.State) []const u8 {
+    const t = i18n.t().tasks;
     return switch (state) {
-        .queued => "等待中",
-        .running => "进行中",
-        .paused => "已暂停",
-        .canceling => "正在取消",
-        .canceled => "已取消",
-        .succeeded => "已完成",
-        .failed => "失败",
+        .queued => t.state_queued,
+        .running => t.state_running,
+        .paused => t.state_paused,
+        .canceling => t.state_canceling,
+        .canceled => t.state_canceled,
+        .succeeded => t.state_succeeded,
+        .failed => t.state_failed,
     };
 }
 
 fn stageName(stage: tasks.Stage) []const u8 {
+    const t = i18n.t().tasks;
     return switch (stage) {
-        .queued => "等待",
-        .metadata => "读取元数据",
-        .downloading => "下载",
-        .verifying => "校验",
-        .extracting => "解压",
-        .installing => "安装",
-        .scanning => "扫描",
-        .backing_up => "备份",
-        .restoring => "还原",
-        .copying => "复制",
-        .launching => "启动中",
-        .playing => "运行中",
-        .finalizing => "完成处理",
+        .queued => t.stage_queued,
+        .metadata => t.stage_metadata,
+        .downloading => t.stage_downloading,
+        .verifying => t.stage_verifying,
+        .extracting => t.stage_extracting,
+        .installing => t.stage_installing,
+        .scanning => t.stage_scanning,
+        .backing_up => t.stage_backing_up,
+        .restoring => t.stage_restoring,
+        .copying => t.stage_copying,
+        .launching => t.stage_launching,
+        .playing => t.stage_playing,
+        .finalizing => t.stage_finalizing,
     };
 }
 
@@ -118,8 +121,9 @@ fn drawRow(task: *tasks.Task, options: Options) !bool {
         dvui.labelNoFmt(@src(), text, .{}, .{ .tag = try std.fmt.allocPrint(arena, "task-{d}-title", .{task.id}), .rect = .{ .x = 0, .y = theme.spacing.list_row_padding / 2, .w = details_width, .h = title_height }, .font = body, .padding = R.all(0), .margin = R.all(0) });
     }
     const progress = task.progress();
+    const tr = i18n.t().tasks;
     const status = if (task.state == .failed)
-        try std.fmt.allocPrint(arena, "失败：{s}", .{if (task.failure) |failure| @errorName(failure) else "未知错误"})
+        i18n.fmtAlloc(arena, tr.failed_reason, .{ .reason = if (task.failure) |failure| @errorName(failure) else tr.unknown_error })
     else if (active(task.state))
         if (progress.total) |total|
             try std.fmt.allocPrint(arena, "{s} · {s} · {d}/{d}", .{ stateName(task.state), stageName(progress.stage), progress.completed, total })
@@ -132,9 +136,9 @@ fn drawRow(task: *tasks.Task, options: Options) !bool {
     const side = theme.sizing.task_icon_button;
     const bounds: R = .{ .x = @max(0, width - side), .y = (height - side) / 2, .w = side, .h = side };
     if (task.state == .queued or task.state == .running)
-        return components.iconButton(@src(), "取消任务", dvui.entypo.cross, .{ .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-cancel", .{task.id}) });
+        return components.iconButton(@src(), tr.cancel_task, dvui.entypo.cross, .{ .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-cancel", .{task.id}) });
     if (!active(task.state))
-        return components.iconButton(@src(), "移除通知", dvui.entypo.cross, .{ .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-dismiss", .{task.id}) });
+        return components.iconButton(@src(), tr.dismiss_notice, dvui.entypo.cross, .{ .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-dismiss", .{task.id}) });
     return false;
 }
 
@@ -168,10 +172,11 @@ pub fn drawWithOptions(registry: *tasks.Registry, options: Options) !void {
     {
         const section = dvui.box(@src(), .{}, .{ .tag = "task-section", .expand = .horizontal, .padding = R.all(0), .margin = .{ .y = if (options.compact) theme.spacing.row_gap else theme.spacing.group_gap } });
         defer section.deinit();
-        dvui.labelNoFmt(@src(), "任务", .{}, .{ .tag = "task-heading", .font = theme.headingFont(), .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = if (options.compact) theme.spacing.detail_gap else theme.spacing.row_gap } });
+        const tr = i18n.t().tasks;
+        dvui.labelNoFmt(@src(), tr.section_heading, .{}, .{ .tag = "task-heading", .font = theme.headingFont(), .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = if (options.compact) theme.spacing.detail_gap else theme.spacing.row_gap } });
         const total = count.active + count.recent;
         if (total == 0) {
-            dvui.labelNoFmt(@src(), "暂无任务", .{}, .{ .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0), .margin = R.all(0) });
+            dvui.labelNoFmt(@src(), tr.no_tasks, .{}, .{ .color_text = .{ .color = theme.colors.muted }, .padding = R.all(0), .margin = R.all(0) });
         } else {
             const height = rowHeight(options);
             const size = viewportSize(total, height, options);
@@ -275,10 +280,11 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
     });
     defer card.deinit();
 
+    const tr = i18n.t().tasks;
     const status_text = if (item.state == .failed)
-        components.fmt("失败：{s}", .{item.failure_name orelse "未知错误"})
+        i18n.fmt(tr.failed_reason, .{ .reason = item.failure_name orelse tr.unknown_error })
     else if (item.state == .paused)
-        "已暂停 · 可随时继续"
+        tr.paused_hint
     else if (is_active)
         if (item.progress.total) |total|
             components.fmt("{s} · {s} ({d}/{d})", .{ stateName(item.state), stageName(item.progress.stage), item.progress.completed, total })
@@ -302,18 +308,18 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
             .background = false,
         });
         if (item.capabilities.cancelable and (item.state == .queued or item.state == .running or item.state == .paused)) {
-            const close_tip = if (item.action_kind == .open_logs) "结束游戏" else if (item.state == .paused) "放弃任务" else "取消任务";
+            const close_tip = if (item.action_kind == .open_logs) tr.stop_game else if (item.state == .paused) tr.abandon_task else tr.cancel_task;
             if (drawSubtleIconButton(@src(), close_tip, components.fmt("task-drawer-cancel-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
         }
         if (item.action_kind == .open_logs) {
-            if (drawSubtleIconButton(@src(), "查看日志", components.fmt("task-drawer-logs-{d}", .{item.id}), dvui.entypo.list, 24, 13)) result = .open_action;
+            if (drawSubtleIconButton(@src(), tr.view_logs, components.fmt("task-drawer-logs-{d}", .{item.id}), dvui.entypo.list, 24, 13)) result = .open_action;
         }
         if (item.capabilities.pausable) {
             if (item.state == .paused) {
-                if (drawSubtleIconButton(@src(), "继续任务", components.fmt("task-drawer-resume-{d}", .{item.id}), dvui.entypo.controller_play, 24, 13)) result = .resume_task;
+                if (drawSubtleIconButton(@src(), tr.resume_task, components.fmt("task-drawer-resume-{d}", .{item.id}), dvui.entypo.controller_play, 24, 13)) result = .resume_task;
             } else if (item.state == .running or item.state == .queued) {
                 const pause_icon = if (@hasDecl(dvui.entypo, "controller_pause")) dvui.entypo.controller_pause else dvui.entypo.controller_stop;
-                if (drawSubtleIconButton(@src(), "暂停任务", components.fmt("task-drawer-pause-{d}", .{item.id}), pause_icon, 24, 13)) result = .pause;
+                if (drawSubtleIconButton(@src(), tr.pause_task, components.fmt("task-drawer-pause-{d}", .{item.id}), pause_icon, 24, 13)) result = .pause;
             }
         }
         dvui.labelNoFmt(@src(), item.title, .{ .ellipsize = true, .align_y = 0.5 }, .{
@@ -382,7 +388,7 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
             .margin = R.all(0),
             .background = false,
         });
-        if (drawSubtleIconButton(@src(), "移除记录", components.fmt("task-drawer-dismiss-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
+        if (drawSubtleIconButton(@src(), tr.dismiss_record, components.fmt("task-drawer-dismiss-{d}", .{item.id}), dvui.entypo.cross, 24, 13)) result = .close;
         const info_col = dvui.box(@src(), .{ .dir = .vertical }, .{
             .expand = .horizontal,
             .max_size_content = .width(0),
@@ -412,8 +418,8 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
         body_row.deinit();
         if ((item.state == .succeeded or (item.state == .failed and item.action_kind == .open_logs)) and item.action_kind != .none) {
             const action_label = switch (item.action_kind) {
-                .open_instance => "查看实例",
-                .open_logs => "查看日志",
+                .open_instance => tr.open_instance,
+                .open_logs => tr.view_logs,
                 .none => "",
             };
             const action_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
@@ -540,8 +546,9 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
             });
             defer header_row.deinit();
 
+            const tr = i18n.t().tasks;
             if (finished_count > 0) {
-                if (drawSubtleIconButton(@src(), "清空已完成任务", "task-drawer-clear", dvui.entypo.trash, 28, 14)) {
+                if (drawSubtleIconButton(@src(), tr.clear_finished, "task-drawer-clear", dvui.entypo.trash, 28, 14)) {
                     pending_action = .clear_finished;
                 }
             }
@@ -554,7 +561,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                 .margin = R.all(0),
                 .background = false,
             });
-            dvui.labelNoFmt(@src(), "后台任务", .{ .ellipsize = true }, .{
+            dvui.labelNoFmt(@src(), tr.title, .{ .ellipsize = true }, .{
                 .font = theme.headingFont(),
                 .expand = .horizontal,
                 .max_size_content = .width(0),
@@ -563,9 +570,9 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                 .margin = R.all(0),
             });
             const subtitle = if (active_count > 0)
-                components.fmt("{d} 项进行中", .{active_count})
+                i18n.fmt(tr.active_count, .{ .count = active_count })
             else
-                "当前空闲";
+                tr.idle;
             dvui.labelNoFmt(@src(), subtitle, .{ .ellipsize = true }, .{
                 .font = theme.captionFont(),
                 .expand = .horizontal,
@@ -593,8 +600,9 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
         const scroll = components.scrollBody(@src());
         defer scroll.deinit();
 
+        const tr = i18n.t().tasks;
         if (active_count == 0 and finished_count == 0) {
-            dvui.labelNoFmt(@src(), "当前没有后台任务", .{ .align_x = 0.5 }, .{
+            dvui.labelNoFmt(@src(), tr.empty, .{ .align_x = 0.5 }, .{
                 .expand = .horizontal,
                 .color_text = .{ .color = theme.colors.muted },
                 .padding = .{ .y = 24, .h = 12 },
@@ -603,7 +611,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
             });
         } else {
             if (active_count > 0) {
-                dvui.labelNoFmt(@src(), components.fmt("进行中 ({d})", .{active_count}), .{}, .{
+                dvui.labelNoFmt(@src(), i18n.fmt(tr.section_active, .{ .count = active_count }), .{}, .{
                     .font = theme.captionFont(),
                     .color_text = .{ .color = theme.colors.muted },
                     .background = false,
@@ -650,7 +658,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
             }
 
             if (finished_count > 0) {
-                dvui.labelNoFmt(@src(), components.fmt("最近记录 ({d})", .{finished_count}), .{}, .{
+                dvui.labelNoFmt(@src(), i18n.fmt(tr.section_finished, .{ .count = finished_count }), .{}, .{
                     .font = theme.captionFont(),
                     .color_text = .{ .color = theme.colors.muted },
                     .background = false,
@@ -721,12 +729,13 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
         theme.floatingPanelBackground(tab_float.data(), dvui.CornerRect.all(tab_radius), tab_border, false);
         state.tab_rect = tab_float.data().borderRectScale().r;
 
+        const tr = i18n.t().tasks;
         const tip = if (active_count > 0)
-            components.fmt("后台任务（{d} 项进行中）", .{active_count})
+            i18n.fmt(tr.tab_active, .{ .count = active_count })
         else if (failed_count > 0)
-            components.fmt("后台任务（{d} 项失败）", .{failed_count})
+            i18n.fmt(tr.tab_failed, .{ .count = failed_count })
         else
-            "后台任务";
+            tr.title;
 
         var handle_btn: dvui.ButtonWidget = undefined;
         handle_btn.init(@src(), .{ .draw_focus = false }, .{
@@ -753,7 +762,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
             theme.colors.foreground;
 
         if (state.open) {
-            components.fixedIcon(@src(), "收起后台任务抽屉", dvui.entypo.chevron_right, 15, .{
+            components.fixedIcon(@src(), tr.collapse_drawer, dvui.entypo.chevron_right, 15, .{
                 .gravity_x = 0.5,
                 .gravity_y = 0.5,
                 .color_text = .{ .color = icon_color },
@@ -769,7 +778,7 @@ pub fn drawDrawer(registry: *tasks.Registry) !?DrawerAction {
                 .margin = R.all(0),
             });
         } else {
-            components.fixedIcon(@src(), "展开后台任务抽屉", dvui.entypo.chevron_left, 15, .{
+            components.fixedIcon(@src(), tr.expand_drawer, dvui.entypo.chevron_left, 15, .{
                 .gravity_x = 0.5,
                 .gravity_y = 0.5,
                 .color_text = .{ .color = icon_color },

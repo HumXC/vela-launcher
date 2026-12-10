@@ -1,4 +1,5 @@
 const std = @import("std");
+const i18n = @import("i18n.zig");
 
 pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, mods, favorites, game_options };
 pub const Category = enum { game, settings, theme };
@@ -41,7 +42,6 @@ pub const Msg = union(enum) {
 };
 
 pub const Model = struct {
-    labels: @import("labels.zig").Labels = .{},
     panel: Panel = .home,
     history: [8]Panel = @splat(.home),
     history_len: usize = 0,
@@ -90,20 +90,21 @@ pub const Model = struct {
     }
 
     pub fn parentLabel(model: *const Model) []const u8 {
+        const nav = i18n.t().nav;
         return switch (model.parentPanel()) {
-            .home => model.labels.home,
-            .more => "返回更多",
-            .players => "返回选择玩家",
-            .versions => "返回选择游戏",
-            .world_picker => "返回选择存档",
-            .instances => "返回实例管理",
-            .java => "返回 Java 管理",
-            .servers => "返回服务器",
-            .logs => "返回游戏日志",
-            .worlds => "返回存档",
-            .mods => "返回资源管理",
-            .favorites => "返回收藏",
-            .game_options => "返回游戏设置",
+            .home => nav.back_home,
+            .more => nav.back_more,
+            .players => nav.back_players,
+            .versions => nav.back_versions,
+            .world_picker => nav.back_world_picker,
+            .instances => nav.back_instances,
+            .java => nav.back_java,
+            .servers => nav.back_servers,
+            .logs => nav.back_logs,
+            .worlds => nav.back_worlds,
+            .mods => nav.back_mods,
+            .favorites => nav.back_favorites,
+            .game_options => nav.back_game_options,
         };
     }
 

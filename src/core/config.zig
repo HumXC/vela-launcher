@@ -12,6 +12,7 @@ const max_entries = 4096;
 const min_memory_mb = 256;
 const max_memory_mb = 1024 * 1024;
 
+pub const Language = enum { system, zh_cn, en_us };
 pub const GameLaunchBehavior = enum { hide_launcher, keep_open };
 pub const GameExitBehavior = enum { restore_launcher, exit_launcher };
 pub const Loader = enum { vanilla, fabric, forge, neoforge, quilt };
@@ -51,6 +52,7 @@ pub const Account = struct {
     credential_ref: ?[]const u8 = null,
 };
 pub const Settings = struct {
+    language: Language = .system,
     proxy: proxy_config.Settings = .{},
     proxy_pending_credential_ref: ?[]const u8 = null,
     game_launch_behavior: GameLaunchBehavior = .hide_launcher,

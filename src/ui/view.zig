@@ -2,6 +2,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const state = @import("model.zig");
 const theme = @import("theme.zig");
+const i18n = @import("i18n.zig");
 const components = @import("components.zig");
 const games = @import("../application/game_library.zig");
 const game_selection_view = @import("game_selection_view.zig");
@@ -669,14 +670,14 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
 
 fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const config.Document, manager: *server_manager.Manager, worlds: *worlds_manager.Manager, avatars: ?*avatar_manager.Manager) void {
     const account = selectedAccount(document);
-    const name = if (account) |value| value.name else model.labels.choosePlayer;
+    const name = if (account) |value| value.name else i18n.t().home.choose_player;
     const kind: ?[]const u8 = if (account) |value| (if (value.kind == .microsoft) "Microsoft" else "离线账户") else null;
     const side = components.sidebarPanel(@src());
     defer side.deinit();
     if (model.panel == .players or model.panel == .versions or model.panel == .world_picker) {
         if (components.sidebarFooter(@src(), model.parentLabel(), true)) pending.* = model.parentMessage();
     } else {
-        if (components.sidebarFooter(@src(), model.labels.more, true)) pending.* = .open_more;
+        if (components.sidebarFooter(@src(), i18n.t().nav.more, true)) pending.* = .open_more;
     }
     const compact = side.data().contentRect().h < 440;
     const spacing: f32 = if (compact) theme.spacing.card_gap else 32;
@@ -688,7 +689,7 @@ fn sidebar(model: *const state.Model, pending: *?state.Msg, document: *const con
         const text_height = name_font.textSize(name).h + if (kind) |label| theme.style.cards.sidebar_account_text_gap + kind_font.textSize(label).h else @as(f32, 0);
         const row_height = @max(theme.style.cards.sidebar_account_height - 2 * theme.style.cards.sidebar_account_padding_y, text_height);
         var player: dvui.ButtonWidget = undefined;
-        player.init(@src(), .{ .draw_focus = false }, .{ .tag = "sidebar-player", .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .width(0), .padding = .{ .x = theme.style.cards.sidebar_account_padding_x - 1, .w = theme.style.cards.sidebar_account_padding_x - 1, .y = theme.style.cards.sidebar_account_padding_y - 1, .h = theme.style.cards.sidebar_account_padding_y - 1 }, .margin = R.all(0), .border = R.all(1), .corners = .all(theme.cardRadius()), .color_fill = .{ .color = theme.colors.sidebar }, .color_border = .{ .color = dvui.Color.transparent }, .label = .{ .text = model.labels.choosePlayer } });
+        player.init(@src(), .{ .draw_focus = false }, .{ .tag = "sidebar-player", .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .width(0), .padding = .{ .x = theme.style.cards.sidebar_account_padding_x - 1, .w = theme.style.cards.sidebar_account_padding_x - 1, .y = theme.style.cards.sidebar_account_padding_y - 1, .h = theme.style.cards.sidebar_account_padding_y - 1 }, .margin = R.all(0), .border = R.all(1), .corners = .all(theme.cardRadius()), .color_fill = .{ .color = theme.colors.sidebar }, .color_border = .{ .color = dvui.Color.transparent }, .label = .{ .text = i18n.t().home.choose_player } });
         defer player.deinit();
         player.processEvents();
         theme.surface.buttonBackground(&player);
@@ -902,7 +903,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
     const previous_alpha = dvui.alpha(progress);
     defer dvui.alphaSet(previous_alpha);
     switch (model.panel) {
-        .home => try drawHome(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
+        .home => try drawHome(selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .players => drawAccountSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .versions => drawGameSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
         .world_picker => drawWorldSelection(model, selectedInstanceSnapshot(launcher, services.configuration.snapshot()), pending, services),
@@ -956,10 +957,10 @@ fn selectedInstanceSnapshot(launcher: *const launch.Controller, doc: *const conf
     return .{ .phase = .idle, .failure = null, .exit_code = null, .version = null, .version_id = null, .debug = false, .attempt_id = 0 };
 }
 
-pub fn drawHome(model: *const state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services) !void {
+pub fn drawHome(process: launch.Snapshot, pending: *?state.Msg, services: Services) !void {
     const frame = dvui.box(@src(), .{}, .{ .tag = "home-layout", .expand = .both, .padding = R.all(0), .margin = R.all(0) });
     defer frame.deinit();
-    drawStartFooter(model, process, pending, services, frame.data().contentRect(), "home-footer", "home-start");
+    drawStartFooter(process, pending, services, frame.data().contentRect(), "home-footer", "home-start");
 }
 
 pub fn drawGameSelection(model: *state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services) void {
@@ -998,7 +999,7 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
     const frame = dvui.box(@src(), .{}, .{ .tag = layout_tag, .id_extra = @backingInt(page), .expand = .both, .padding = R.all(0), .margin = R.all(0) });
     defer frame.deinit();
     const bounds = frame.data().contentRect();
-    drawStartFooter(model, process, pending, services, bounds, footer_tag, start_tag);
+    drawStartFooter(process, pending, services, bounds, footer_tag, start_tag);
     const body = dvui.box(@src(), .{}, .{ .tag = body_tag, .rect = .{ .x = 0, .y = 0, .w = bounds.w, .h = @max(0, bounds.h - theme.sizing.control_height - theme.spacing.footer_gap) }, .padding = R.all(0), .margin = R.all(0) });
     defer body.deinit();
     const selection_enabled = !serviceGates(services).instances;
@@ -1006,7 +1007,7 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
         .game => game_selection_view.draw(model, pending, services.configuration.snapshot(), services.servers, selection_enabled, model.launch_error),
         .account => if (services.accounts) |accounts| {
             if (services.accounts_ui) |ui| accounts_view.drawWithEnabled(ui, services.configuration, accounts, services.avatars, selection_enabled);
-        } else components.emptyState(@src(), model.labels.noPlayers),
+        } else components.emptyState(@src(), i18n.t().home.no_players),
         .world => {
             const doc = services.configuration.snapshot();
             if (quickPlayInstance(doc)) |instance| {
@@ -1019,13 +1020,13 @@ fn drawLaunchSelection(model: *state.Model, process: launch.Snapshot, pending: *
     }
 }
 
-fn drawStartFooter(model: *const state.Model, process: launch.Snapshot, pending: *?state.Msg, services: Services, bounds: R, footer_tag: []const u8, start_tag: []const u8) void {
+fn drawStartFooter(process: launch.Snapshot, pending: *?state.Msg, services: Services, bounds: R, footer_tag: []const u8, start_tag: []const u8) void {
     const font = theme.bodyFont();
     const running = process.phase == .preparing or process.phase == .running;
     const start_label = switch (process.phase) {
         .preparing => "正在启动…",
         .running => "运行中",
-        else => model.labels.start,
+        else => i18n.t().home.start,
     };
     const gates = serviceGates(services);
     // Readiness is checked for the selected instance only after a launch intent.

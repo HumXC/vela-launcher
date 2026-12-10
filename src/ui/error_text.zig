@@ -1,15 +1,17 @@
 const std = @import("std");
+const i18n = @import("i18n.zig");
 
-/// Shared user-facing Chinese messages for common launcher errors.
+/// Shared user-facing localized messages for common launcher errors.
 /// Views check their domain-specific errors first, then fall back here.
 pub fn common(err: anyerror) ?[]const u8 {
+    const e = i18n.t().errors;
     return switch (err) {
-        error.Cancelled, error.Canceled => "操作已取消。",
-        error.OutOfMemory => "内存不足，操作未完成。",
-        error.Busy => "当前正在处理其他操作，请稍后重试。",
-        error.FilePickerUnavailable => "文件选择器暂不可用。",
-        error.ProviderDisabled => "CurseForge 尚未配置，请在设置中配置后使用。",
-        error.TimedOut, error.Timeout, error.DeadlineExceeded, error.RequestTimeout => "连接或传输等待超时，请检查网络后重试。",
+        error.Cancelled, error.Canceled => e.cancelled,
+        error.OutOfMemory => e.out_of_memory,
+        error.Busy => e.busy,
+        error.FilePickerUnavailable => e.file_picker_unavailable,
+        error.ProviderDisabled => e.provider_disabled,
+        error.TimedOut, error.Timeout, error.DeadlineExceeded, error.RequestTimeout => e.timed_out,
         error.NetworkConnectionFailed,
         error.ConnectionFailed,
         error.ConnectionReset,
@@ -18,23 +20,23 @@ pub fn common(err: anyerror) ?[]const u8 {
         error.NetworkUnreachable,
         error.ConnectionRefused,
         error.HttpRequestFailed,
-        => "网络连接中断，请检查网络后重试。",
-        error.NameResolutionFailed => "无法解析服务器地址，请检查网络设置。",
-        error.HttpStatus => "服务器返回错误，请稍后重试。",
-        error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => "没有写入权限，请检查目录权限后重试。",
-        error.NoSpaceLeft, error.DiskQuota => "无法保存更改，磁盘可用空间或配额不足。",
-        error.SizeMismatch => "下载文件大小与预期不符，文件可能不完整。",
-        error.HashMismatch, error.ManualFileMismatch, error.ChecksumMismatch, error.Sha1Mismatch, error.Sha256Mismatch, error.Sha512Mismatch => "文件校验不通过，请重新获取或选择。",
-        error.InvalidInstanceName => "实例名称无效，请勿使用路径分隔符或保留名称。",
-        error.InstanceAlreadyExists, error.DuplicateInstanceName, error.DuplicateName => "实例名称已存在，请换一个名称。",
-        error.RecoveryRequired => "上次文件操作尚未恢复，请先恢复后再试。",
-        error.ProtectedPath => "包含受保护路径，无法写入。",
+        => e.network_interrupted,
+        error.NameResolutionFailed => e.name_resolution_failed,
+        error.HttpStatus => e.http_status,
+        error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => e.access_denied,
+        error.NoSpaceLeft, error.DiskQuota => e.no_space_left,
+        error.SizeMismatch => e.size_mismatch,
+        error.HashMismatch, error.ManualFileMismatch, error.ChecksumMismatch, error.Sha1Mismatch, error.Sha256Mismatch, error.Sha512Mismatch => e.hash_mismatch,
+        error.InvalidInstanceName => e.invalid_instance_name,
+        error.InstanceAlreadyExists, error.DuplicateInstanceName, error.DuplicateName => e.instance_already_exists,
+        error.RecoveryRequired => e.recovery_required,
+        error.ProtectedPath => e.protected_path,
         else => null,
     };
 }
 
 pub fn formatFallback(arena: std.mem.Allocator, err: anyerror) []const u8 {
-    return std.fmt.allocPrint(arena, "操作失败：{s}", .{@errorName(err)}) catch @errorName(err);
+    return i18n.fmtAlloc(arena, i18n.t().errors.operation_failed, .{ .err = @errorName(err) });
 }
 
 test "common error text covers shared errors and returns null for unknown errors" {

@@ -2,6 +2,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const state = @import("ui/model.zig");
 const view = @import("ui/view.zig");
+const i18n = @import("ui/i18n.zig");
 const theme = @import("ui/theme.zig");
 const fonts = @import("ui/fonts.zig");
 const game_library = @import("application/game_library.zig");
@@ -581,13 +582,14 @@ const AppState = struct {
     }
 
     fn frameActive(self: *AppState) !dvui.App.Result {
+        i18n.set(self.configuration.snapshot().settings.language);
         try self.window.checkNativeDisplay();
         dvui.currentWindow().backend.impl.log_events = false;
         file_picker_sdl.pump(&self.picker, dvui.currentWindow());
         if (self.picker_quit_requested) {
             if (self.picker.isDrained()) return .close;
-            components.title(@src(), "正在退出启动器");
-            components.hint(@src(), "请先关闭系统文件选择窗口，启动器将在随后退出。");
+            components.title(@src(), i18n.t().app.quitting_title);
+            components.hint(@src(), i18n.t().app.quitting_picker_hint);
             dvui.timer(dvui.parentGet().data().id.update("file-picker-exit-poll"), 50_000);
             return .ok;
         }
@@ -907,6 +909,7 @@ test {
     _ = accounts_manager;
     _ = @import("ui/accounts_manager_test.zig");
     _ = @import("ui/error_text.zig");
+    _ = i18n;
     _ = accounts_view;
     _ = instances_manager;
     _ = instances_view;
