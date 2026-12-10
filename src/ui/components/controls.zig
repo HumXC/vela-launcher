@@ -1273,10 +1273,12 @@ pub const ContextMenuItem = struct {
     enabled: bool = true,
     destructive: bool = false,
     separator_before: bool = false,
+    children: ?[]const ContextMenuItem = null,
 };
 
 pub const ContextMenuResult = struct {
     picked: ?usize = null,
+    picked_child: ?usize = null,
     anchor_phys: ?dvui.Point.Physical = null,
     open: bool = false,
 };
@@ -1285,11 +1287,21 @@ const ContextMenuGlobal = struct {
     active_id: ?dvui.Id = null,
     anchor_phys: dvui.Point.Physical = .{},
     popup_rect: dvui.Rect.Physical = .{},
+    sub_popup_rect: dvui.Rect.Physical = .{},
+    open_submenu: ?usize = null,
+    sub_anchor_y: f32 = 0,
     scroll: dvui.ScrollInfo = .{ .horizontal = .none },
+    sub_scroll: dvui.ScrollInfo = .{ .horizontal = .none },
     opened_frame: bool = false,
 };
 
-fn drawContextMenuEntry(item: ContextMenuItem, index: usize) bool {
+const ContextMenuEntryResult = struct {
+    clicked: bool = false,
+    hovered: bool = false,
+    rect_phys: dvui.Rect.Physical = .{},
+};
+
+fn drawContextMenuEntry(item: ContextMenuItem, index: usize, selected: bool) ContextMenuEntryResult {
     if (item.separator_before and index > 0) {
         const sep = dvui.box(@src(), .{}, .{
             .id_extra = index * 2 + 1,
@@ -1304,7 +1316,8 @@ fn drawContextMenuEntry(item: ContextMenuItem, index: usize) bool {
         sep.deinit();
     }
 
-    var opts = dropdownMenuItemOptions(item.label, index * 2, false);
+    const has_children = item.children != null;
+    var opts = dropdownMenuItemOptions(item.label, index * 2, selected);
     if (!item.enabled) {
         opts.color_fill_hover = .{ .color = theme.style.colors.transparent };
         opts.color_fill_press = .{ .color = theme.style.colors.transparent };
@@ -1328,6 +1341,16 @@ fn drawContextMenuEntry(item: ContextMenuItem, index: usize) bool {
             style.colors.danger
         else
             theme.colors.foreground;
+        if (has_children) {
+            fixedIcon(@src(), "submenu-chevron", dvui.entypo.chevron_right, 14, .{
+                .gravity_x = 1.0,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (item.enabled and (selected or item_btn.hover)) theme.colors.foreground else theme.colors.muted },
+                .margin = .{ .x = 8 },
+                .background = false,
+                .role = .none,
+            });
+        }
         if (item.icon) |asset| {
             fixedIcon(@src(), item.label, asset, 14, .{
                 .gravity_y = 0.5,
@@ -1349,12 +1372,57 @@ fn drawContextMenuEntry(item: ContextMenuItem, index: usize) bool {
             .role = .none,
         });
     }
-    const clicked = item.enabled and item_btn.clicked();
+    const res: ContextMenuEntryResult = .{
+        .clicked = item.enabled and item_btn.clicked(),
+        .hovered = item_btn.hover,
+        .rect_phys = item_btn.data().borderRectScale().r,
+    };
     item_btn.deinit();
-    return clicked;
+    return res;
+}
+
+const MenuMetrics = struct {
+    popup_w: f32,
+    popup_h: f32,
+    visible_items_h: f32,
+    needs_scroll: bool,
+};
+
+fn measureContextMenu(items: []const ContextMenuItem, screen: R, pad: f32, margin: f32) MenuMetrics {
+    const chrome: f32 = pad * 2 + 2;
+    const body_font = theme.bodyFont();
+    var max_label_w: f32 = 0;
+    var has_icon = false;
+    var has_submenu = false;
+    var sep_count: usize = 0;
+    for (items, 0..) |item, i| {
+        max_label_w = @max(max_label_w, body_font.textSize(item.label).w);
+        if (item.icon != null) has_icon = true;
+        if (item.children != null) has_submenu = true;
+        if (item.separator_before and i > 0) sep_count += 1;
+    }
+
+    const extra_w: f32 = (if (has_icon) @as(f32, 56) else 34) + (if (has_submenu) @as(f32, 22) else 0);
+    const ideal_w: f32 = @max(168, max_label_w + extra_w);
+    const max_w: f32 = @max(140, screen.w - margin * 2);
+    const popup_w: f32 = @min(ideal_w, max_w);
+
+    const raw_items_h: f32 = @as(f32, @floatFromInt(items.len)) * dropdown_item_height + @as(f32, @floatFromInt(sep_count)) * 9.0;
+    const max_popup_h: f32 = @max(dropdown_item_height + chrome, screen.h - margin * 2);
+    const desired_h: f32 = raw_items_h + chrome;
+    const popup_h: f32 = @min(desired_h, max_popup_h);
+    const visible_items_h: f32 = @max(dropdown_item_height, popup_h - chrome);
+    const needs_scroll = raw_items_h > visible_items_h + 0.5;
+    return .{
+        .popup_w = popup_w,
+        .popup_h = popup_h,
+        .visible_items_h = visible_items_h,
+        .needs_scroll = needs_scroll,
+    };
 }
 
 /// Attaches a right-click context menu to `target_phys` and renders the floating popup when open.
+/// Supports optional 2-level submenus via `ContextMenuItem.children`.
 /// Only one context menu is active globally per window; right-clicking another target switches cleanly.
 pub fn contextMenuEx(
     src: std.builtin.SourceLocation,
@@ -1375,7 +1443,10 @@ pub fn contextMenuEx(
                     global.active_id = menu_id;
                     global.anchor_phys = event.evt.mouse.p;
                     global.popup_rect = .{};
+                    global.sub_popup_rect = .{};
+                    global.open_submenu = null;
                     global.scroll.viewport.y = 0;
+                    global.sub_scroll.viewport.y = 0;
                     global.opened_frame = true;
                     break;
                 }
@@ -1386,6 +1457,8 @@ pub fn contextMenuEx(
     if (global.active_id != menu_id) return .{};
     if (items.len == 0) {
         global.active_id = null;
+        global.open_submenu = null;
+        global.sub_popup_rect = .{};
         return .{};
     }
 
@@ -1394,12 +1467,17 @@ pub fn contextMenuEx(
             if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
                 event.handle(src, parent.data());
                 global.active_id = null;
+                global.open_submenu = null;
+                global.sub_popup_rect = .{};
                 return .{};
             }
             if (event.evt == .mouse and event.evt.mouse.action == .press) {
-                const in_popup = !global.popup_rect.empty() and global.popup_rect.contains(event.evt.mouse.p);
-                if (!in_popup) {
+                const in_main = !global.popup_rect.empty() and global.popup_rect.contains(event.evt.mouse.p);
+                const in_sub = !global.sub_popup_rect.empty() and global.sub_popup_rect.contains(event.evt.mouse.p);
+                if (!in_main and !in_sub) {
                     global.active_id = null;
+                    global.open_submenu = null;
+                    global.sub_popup_rect = .{};
                     return .{};
                 }
             }
@@ -1410,92 +1488,178 @@ pub fn contextMenuEx(
     const anchor = window_scale.pointFromPhysical(global.anchor_phys);
     const screen: R = .cast(dvui.windowRect());
     const pad: f32 = dropdown_menu_padding;
-    const chrome: f32 = pad * 2 + 2;
     const margin: f32 = 8;
 
-    const body_font = theme.bodyFont();
-    var max_label_w: f32 = 0;
-    var has_icon = false;
-    var sep_count: usize = 0;
-    for (items, 0..) |item, i| {
-        max_label_w = @max(max_label_w, body_font.textSize(item.label).w);
-        if (item.icon != null) has_icon = true;
-        if (item.separator_before and i > 0) sep_count += 1;
-    }
-
-    const extra_w: f32 = if (has_icon) 56 else 34;
-    const ideal_w: f32 = @max(168, max_label_w + extra_w);
-    const max_w: f32 = @max(140, screen.w - margin * 2);
-    const popup_w: f32 = @min(ideal_w, max_w);
-
-    const raw_items_h: f32 = @as(f32, @floatFromInt(items.len)) * dropdown_item_height + @as(f32, @floatFromInt(sep_count)) * 9.0;
-    const max_popup_h: f32 = @max(dropdown_item_height + chrome, screen.h - margin * 2);
-    const desired_h: f32 = raw_items_h + chrome;
-    const popup_h: f32 = @min(desired_h, max_popup_h);
-    const visible_items_h: f32 = @max(dropdown_item_height, popup_h - chrome);
-    const needs_scroll = raw_items_h > visible_items_h + 0.5;
-
+    const metrics = measureContextMenu(items, screen, pad, margin);
     var x = anchor.x;
-    if (x + popup_w > screen.x + screen.w - margin) x = anchor.x - popup_w;
-    x = std.math.clamp(x, screen.x + margin, @max(screen.x + margin, screen.x + screen.w - margin - popup_w));
+    if (x + metrics.popup_w > screen.x + screen.w - margin) x = anchor.x - metrics.popup_w;
+    x = std.math.clamp(x, screen.x + margin, @max(screen.x + margin, screen.x + screen.w - margin - metrics.popup_w));
 
     var y = anchor.y;
-    if (y + popup_h > screen.y + screen.h - margin) y = anchor.y - popup_h;
-    y = std.math.clamp(y, screen.y + margin, @max(screen.y + margin, screen.y + screen.h - margin - popup_h));
-
-    var floating: dvui.FloatingWidget = undefined;
-    floating.init(@src(), .{}, .{
-        .id_extra = @backingInt(menu_id),
-        .rect = .{ .x = x, .y = y, .w = popup_w, .h = popup_h },
-        .role = .menu,
-        .border = R.all(1),
-        .corners = .all(theme.controlRadius()),
-        .padding = R.all(pad),
-        .margin = R.all(0),
-        .background = false,
-        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
-        .color_border = .{ .color = theme.colors.control_outline },
-    });
-    defer floating.deinit();
-    theme.popupBackground(floating.data());
-    global.popup_rect = floating.data().borderRectScale().r;
-    const content_w = floating.data().contentRect().w;
+    if (y + metrics.popup_h > screen.y + screen.h - margin) y = anchor.y - metrics.popup_h;
+    y = std.math.clamp(y, screen.y + margin, @max(screen.y + margin, screen.y + screen.h - margin - metrics.popup_h));
 
     var picked: ?usize = null;
-    if (needs_scroll) {
-        const scroll = scrollArea(@src(), .{ .horizontal = .none, .scroll_info = &global.scroll }, .{
-            .min_size_content = .{ .w = content_w, .h = visible_items_h },
-            .max_size_content = .size(.{ .w = content_w, .h = visible_items_h }),
-            .background = false,
-            .padding = R.all(0),
+    var picked_child: ?usize = null;
+
+    {
+        var floating: dvui.FloatingWidget = undefined;
+        floating.init(@src(), .{}, .{
+            .id_extra = @backingInt(menu_id),
+            .rect = .{ .x = x, .y = y, .w = metrics.popup_w, .h = metrics.popup_h },
+            .role = .menu,
+            .border = R.all(1),
+            .corners = .all(theme.controlRadius()),
+            .padding = R.all(pad),
             .margin = R.all(0),
-            .border = R.all(0),
+            .background = false,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = theme.colors.control_outline },
         });
-        defer scroll.deinit();
-        for (items, 0..) |item, i| {
-            if (drawContextMenuEntry(item, i)) picked = i;
+        defer floating.deinit();
+        theme.popupBackground(floating.data());
+        global.popup_rect = floating.data().borderRectScale().r;
+        const content_w = floating.data().contentRect().w;
+
+        if (metrics.needs_scroll) {
+            const scroll = scrollArea(@src(), .{ .horizontal = .none, .scroll_info = &global.scroll }, .{
+                .min_size_content = .{ .w = content_w, .h = metrics.visible_items_h },
+                .max_size_content = .size(.{ .w = content_w, .h = metrics.visible_items_h }),
+                .background = false,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+            });
+            defer scroll.deinit();
+            for (items, 0..) |item, i| {
+                const row_res = drawContextMenuEntry(item, i, global.open_submenu == i);
+                if (item.children != null) {
+                    if (item.enabled and (row_res.hovered or row_res.clicked)) {
+                        if (global.open_submenu != i) global.sub_scroll.viewport.y = 0;
+                        global.open_submenu = i;
+                        global.sub_anchor_y = window_scale.rectFromPhysical(row_res.rect_phys).y;
+                    }
+                } else {
+                    if (row_res.hovered) global.open_submenu = null;
+                    if (row_res.clicked) picked = i;
+                }
+            }
+        } else {
+            const list_box = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer list_box.deinit();
+            for (items, 0..) |item, i| {
+                const row_res = drawContextMenuEntry(item, i, global.open_submenu == i);
+                if (item.children != null) {
+                    if (item.enabled and (row_res.hovered or row_res.clicked)) {
+                        if (global.open_submenu != i) global.sub_scroll.viewport.y = 0;
+                        global.open_submenu = i;
+                        global.sub_anchor_y = window_scale.rectFromPhysical(row_res.rect_phys).y;
+                    }
+                } else {
+                    if (row_res.hovered) global.open_submenu = null;
+                    if (row_res.clicked) picked = i;
+                }
+            }
         }
-    } else {
-        const list_box = dvui.box(@src(), .{ .dir = .vertical }, .{
-            .expand = .horizontal,
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
-        defer list_box.deinit();
-        for (items, 0..) |item, i| {
-            if (drawContextMenuEntry(item, i)) picked = i;
+
+        // Consume any remaining scroll-wheel events over the open main menu.
+        if (!global.popup_rect.empty()) {
+            for (dvui.events()) |*event| {
+                if (event.handled) continue;
+                if (event.evt == .mouse and (event.evt.mouse.action == .wheel_y or event.evt.mouse.action == .wheel_x)) {
+                    if (global.popup_rect.contains(event.evt.mouse.p)) {
+                        event.handle(src, floating.data());
+                    }
+                }
+            }
         }
     }
 
-    // Consume any remaining scroll-wheel events over the open menu so scrolling
-    // (including at scroll bounds or on non-scrollable menus) never leaks underneath.
-    if (!global.popup_rect.empty()) {
-        for (dvui.events()) |*event| {
-            if (event.handled) continue;
-            if (event.evt == .mouse and (event.evt.mouse.action == .wheel_y or event.evt.mouse.action == .wheel_x)) {
-                if (global.popup_rect.contains(event.evt.mouse.p)) {
-                    event.handle(src, floating.data());
+    global.sub_popup_rect = .{};
+    if (picked == null) {
+        if (global.open_submenu) |sub_idx| {
+            if (sub_idx < items.len and items[sub_idx].enabled) {
+                if (items[sub_idx].children) |children| {
+                    if (children.len > 0) {
+                        const sub_metrics = measureContextMenu(children, screen, pad, margin);
+                        var sub_x = x + metrics.popup_w + 2;
+                        if (sub_x + sub_metrics.popup_w > screen.x + screen.w - margin) {
+                            sub_x = x - sub_metrics.popup_w - 2;
+                        }
+                        sub_x = std.math.clamp(sub_x, screen.x + margin, @max(screen.x + margin, screen.x + screen.w - margin - sub_metrics.popup_w));
+
+                        const sub_y = std.math.clamp(
+                            global.sub_anchor_y - pad,
+                            screen.y + margin,
+                            @max(screen.y + margin, screen.y + screen.h - margin - sub_metrics.popup_h),
+                        );
+
+                        var sub_floating: dvui.FloatingWidget = undefined;
+                        sub_floating.init(@src(), .{}, .{
+                            .id_extra = @backingInt(menu_id) ^ 0x51a7_0001 ^ sub_idx,
+                            .rect = .{ .x = sub_x, .y = sub_y, .w = sub_metrics.popup_w, .h = sub_metrics.popup_h },
+                            .role = .menu,
+                            .border = R.all(1),
+                            .corners = .all(theme.controlRadius()),
+                            .padding = R.all(pad),
+                            .margin = R.all(0),
+                            .background = false,
+                            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+                            .color_border = .{ .color = theme.colors.control_outline },
+                        });
+                        defer sub_floating.deinit();
+                        theme.popupBackground(sub_floating.data());
+                        global.sub_popup_rect = sub_floating.data().borderRectScale().r;
+                        const sub_content_w = sub_floating.data().contentRect().w;
+
+                        if (sub_metrics.needs_scroll) {
+                            const sub_scroll = scrollArea(@src(), .{ .horizontal = .none, .scroll_info = &global.sub_scroll }, .{
+                                .min_size_content = .{ .w = sub_content_w, .h = sub_metrics.visible_items_h },
+                                .max_size_content = .size(.{ .w = sub_content_w, .h = sub_metrics.visible_items_h }),
+                                .background = false,
+                                .padding = R.all(0),
+                                .margin = R.all(0),
+                                .border = R.all(0),
+                            });
+                            defer sub_scroll.deinit();
+                            for (children, 0..) |child, j| {
+                                if (drawContextMenuEntry(child, j, false).clicked) {
+                                    picked = sub_idx;
+                                    picked_child = j;
+                                }
+                            }
+                        } else {
+                            const sub_box = dvui.box(@src(), .{ .dir = .vertical }, .{
+                                .expand = .horizontal,
+                                .padding = R.all(0),
+                                .margin = R.all(0),
+                                .background = false,
+                            });
+                            defer sub_box.deinit();
+                            for (children, 0..) |child, j| {
+                                if (drawContextMenuEntry(child, j, false).clicked) {
+                                    picked = sub_idx;
+                                    picked_child = j;
+                                }
+                            }
+                        }
+
+                        if (!global.sub_popup_rect.empty()) {
+                            for (dvui.events()) |*event| {
+                                if (event.handled) continue;
+                                if (event.evt == .mouse and (event.evt.mouse.action == .wheel_y or event.evt.mouse.action == .wheel_x)) {
+                                    if (global.sub_popup_rect.contains(event.evt.mouse.p)) {
+                                        event.handle(src, sub_floating.data());
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1504,10 +1668,13 @@ pub fn contextMenuEx(
     const saved_anchor = global.anchor_phys;
     if (picked != null) {
         global.active_id = null;
+        global.open_submenu = null;
+        global.sub_popup_rect = .{};
     }
     global.opened_frame = false;
     return .{
         .picked = picked,
+        .picked_child = picked_child,
         .anchor_phys = saved_anchor,
         .open = global.active_id == menu_id,
     };

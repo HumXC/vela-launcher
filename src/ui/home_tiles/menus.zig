@@ -25,11 +25,13 @@ const persistPages = tiles_state.persistPages;
 const updatePageBinding = tiles_state.updatePageBinding;
 const saveQuickLaunchTile = tiles_state.saveQuickLaunchTile;
 
-const add_tile_kinds = [_]home_tiles.Kind{
+const combo_tile_kinds = [_]home_tiles.Kind{
     .select_account,
     .select_game,
     .launch_game,
-    .quick_launch,
+};
+
+const game_group_tile_kinds = [_]home_tiles.Kind{
     .instances,
     .mods,
     .worlds,
@@ -37,6 +39,9 @@ const add_tile_kinds = [_]home_tiles.Kind{
     .servers,
     .favorites,
     .game_options,
+};
+
+const other_feature_tile_kinds = [_]home_tiles.Kind{
     .logs,
     .settings,
     .appearance,
@@ -55,22 +60,60 @@ pub fn drawBlankAreaContextMenu(
 ) void {
     const page = pages[ui.current_page];
     const home_t = i18n.t().home;
-    var items: [add_tile_kinds.len + 1]components.ContextMenuItem = undefined;
-    for (add_tile_kinds, 0..) |kind, i| {
+    const nav_t = i18n.t().nav;
+
+    var game_children: [game_group_tile_kinds.len]components.ContextMenuItem = undefined;
+    for (game_group_tile_kinds, 0..) |kind, i| {
         const meta = featureMeta(kind);
-        const blocked = home_tiles.isPageCombo(kind) and home_tiles.pageHasKind(page, kind);
-        const label = if (blocked)
-            fmt("{s}{s}", .{ meta.label, home_t.already_on_page })
-        else
-            meta.label;
-        items[i] = .{
-            .label = label,
+        game_children[i] = .{
+            .label = meta.label,
             .icon = meta.icon,
-            .enabled = ctx.allow_mutations and !blocked,
-            .separator_before = (i == 3 or i == 4),
+            .enabled = ctx.allow_mutations,
         };
     }
-    items[add_tile_kinds.len] = .{
+
+    const idx_quick_launch = combo_tile_kinds.len;
+    const idx_game_group = idx_quick_launch + 1;
+    const idx_other_start = idx_game_group + 1;
+    const idx_new_page = idx_other_start + other_feature_tile_kinds.len;
+
+    var items: [idx_new_page + 1]components.ContextMenuItem = undefined;
+    for (combo_tile_kinds, 0..) |kind, i| {
+        const meta = featureMeta(kind);
+        const blocked = home_tiles.pageHasKind(page, kind);
+        items[i] = .{
+            .label = meta.label,
+            .icon = meta.icon,
+            .enabled = ctx.allow_mutations and !blocked,
+        };
+    }
+
+    const ql_meta = featureMeta(.quick_launch);
+    items[idx_quick_launch] = .{
+        .label = ql_meta.label,
+        .icon = ql_meta.icon,
+        .enabled = ctx.allow_mutations,
+        .separator_before = true,
+    };
+
+    items[idx_game_group] = .{
+        .label = nav_t.game,
+        .icon = dvui.entypo.game_controller,
+        .enabled = ctx.allow_mutations,
+        .separator_before = true,
+        .children = &game_children,
+    };
+
+    for (other_feature_tile_kinds, 0..) |kind, i| {
+        const meta = featureMeta(kind);
+        items[idx_other_start + i] = .{
+            .label = meta.label,
+            .icon = meta.icon,
+            .enabled = ctx.allow_mutations,
+        };
+    }
+
+    items[idx_new_page] = .{
         .label = home_t.new_page,
         .icon = dvui.entypo.plus,
         .enabled = ctx.allow_mutations and pages.len < home_tiles.max_pages,
@@ -98,19 +141,29 @@ pub fn drawBlankAreaContextMenu(
     }
 
     const arena = dvui.currentWindow().arena();
-    if (picked == add_tile_kinds.len) {
+    if (picked == idx_new_page) {
         const next_pages = home_tiles.addEmptyPage(arena, pages) catch return;
         persistPages(ctx.store, next_pages);
         ui.goToPage(next_pages.len - 1, next_pages.len);
         return;
     }
 
-    const kind = add_tile_kinds[picked];
-    if (kind == .quick_launch) {
+    if (picked == idx_quick_launch) {
         const defaults = resolvePageTarget(ctx.store.snapshot(), page, ui.current_page);
         ui.ql_editor.openNew(ui.current_page, pref_col, pref_row, defaults);
         return;
     }
+
+    const kind: home_tiles.Kind = if (picked < combo_tile_kinds.len)
+        combo_tile_kinds[picked]
+    else if (picked == idx_game_group) blk: {
+        const child_idx = res.picked_child orelse return;
+        if (child_idx >= game_group_tile_kinds.len) return;
+        break :blk game_group_tile_kinds[child_idx];
+    } else if (picked >= idx_other_start and picked < idx_new_page)
+        other_feature_tile_kinds[picked - idx_other_start]
+    else
+        return;
 
     const next_pages = home_tiles.addTileAt(arena, pages, ui.current_page, kind, pref_col, pref_row, null) catch return;
     persistPages(ctx.store, next_pages);

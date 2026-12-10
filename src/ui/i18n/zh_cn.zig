@@ -103,7 +103,6 @@ pub const catalog: i18n.Catalog = .{
         .move_prev_page = "移至上一页",
         .move_next_page = "移至下一页",
         .edit_quick_launch = "编辑快捷启动",
-        .already_on_page = "（当前页已有）",
         .ql_editor_title = "配置快捷启动",
         .ql_label = "磁贴名称（可选）",
         .ql_label_placeholder = "留空则显示游戏或服务器名称",

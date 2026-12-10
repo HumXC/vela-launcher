@@ -110,7 +110,6 @@ pub const Home = struct {
     move_prev_page: []const u8,
     move_next_page: []const u8,
     edit_quick_launch: []const u8,
-    already_on_page: []const u8,
     ql_editor_title: []const u8,
     ql_label: []const u8,
     ql_label_placeholder: []const u8,

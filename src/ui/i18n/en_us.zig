@@ -103,7 +103,6 @@ pub const catalog: i18n.Catalog = .{
         .move_prev_page = "Move to Previous Page",
         .move_next_page = "Move to Next Page",
         .edit_quick_launch = "Edit Quick Launch",
-        .already_on_page = " (On this page)",
         .ql_editor_title = "Configure Quick Launch",
         .ql_label = "Tile Name (Optional)",
         .ql_label_placeholder = "Leave blank to use game or server name",
