@@ -10,13 +10,11 @@ const worlds_manager = @import("../application/worlds_manager.zig");
 const components = @import("components.zig");
 const theme = @import("theme.zig");
 const toast = @import("toast.zig");
+const i18n = @import("i18n.zig");
 
 const Allocator = std.mem.Allocator;
 const R = dvui.Rect;
 const fmt = components.fmt;
-
-const gui_scale_labels = [_][]const u8{ "自动", "1", "2", "3", "4" };
-const narrator_labels = [_][]const u8{ "关闭", "全部", "聊天", "系统" };
 
 pub const ModalKind = enum {
     none,
@@ -125,12 +123,12 @@ fn copyZ(dst: []u8, value: []const u8) void {
 
 fn failureText(err: anyerror) []const u8 {
     return switch (err) {
-        error.EmptyPresetName => "请输入预设名称。",
-        error.PresetNameTooLong => "预设名称过长。",
-        error.DuplicatePresetName => "已存在同名预设。",
-        error.PresetNotFound => "未找到该预设。",
-        error.TooManyPresets => "预设数量已达上限。",
-        error.SourceOptionsNotFound => "所选实例尚未生成 options.txt（请先运行一次该实例）。",
+        error.EmptyPresetName => i18n.t().game_options.err_empty_name,
+        error.PresetNameTooLong => i18n.t().game_options.err_name_too_long,
+        error.DuplicatePresetName => i18n.t().game_options.err_duplicate_name,
+        error.PresetNotFound => i18n.t().game_options.err_not_found,
+        error.TooManyPresets => i18n.t().game_options.err_too_many,
+        error.SourceOptionsNotFound => i18n.t().game_options.err_source_not_found,
         else => @errorName(err),
     };
 }
@@ -205,7 +203,7 @@ pub fn drawSidebar(ui: *Ui, store: *game_presets.Store, enabled: bool) void {
         ui.selectPreset(presets[0].id);
     }
 
-    if (components.sidebarAction(@src(), "game-options-create", "新建配置", .{
+    if (components.sidebarAction(@src(), "game-options-create", i18n.t().game_options.create_preset, .{
         .icon = dvui.entypo.plus,
         .enabled = enabled,
     })) {
@@ -215,7 +213,7 @@ pub fn drawSidebar(ui: *Ui, store: *game_presets.Store, enabled: bool) void {
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
     if (presets.len == 0) {
-        components.emptyState(@src(), "尚无预设配置");
+        components.emptyState(@src(), i18n.t().game_options.empty_sidebar);
         return;
     }
     for (presets) |preset| {
@@ -247,13 +245,13 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
     const root = dvui.box(@src(), .{}, .{ .tag = "game-options-page", .expand = .both, .padding = R.all(0), .margin = R.all(0), .background = false });
     defer root.deinit();
 
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "游戏设置操作失败", failureText(err));
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().game_options.op_failed_title, failureText(err));
 
     const selected = if (ui.selected_id) |id| store.find(id) else null;
     const preset = selected orelse {
-        components.title(@src(), "游戏设置");
+        components.title(@src(), i18n.t().game_options.title);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.page_title_gap) });
-        components.emptyState(@src(), "在左侧新建或选择一个游戏设置预设");
+        components.emptyState(@src(), i18n.t().game_options.empty_body);
         return;
     };
 
@@ -272,7 +270,7 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
         });
         defer footer.deinit();
         const has_instances = doc.instances.len > 0;
-        if (components.button(@src(), "从实例导入", .{
+        if (components.button(@src(), i18n.t().game_options.import_from_instance, .{
             .enabled = enabled and has_instances,
             .placement = .footer,
             .standalone = true,
@@ -281,7 +279,7 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
             ui.openModal(.import_instance, "");
         }
         _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-        if (components.button(@src(), "应用到实例", .{
+        if (components.button(@src(), i18n.t().game_options.apply_to_instance, .{
             .enabled = enabled and has_instances,
             .primary = true,
             .placement = .footer,
@@ -294,7 +292,7 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.card_gap) });
             const hint_box = dvui.box(@src(), .{}, .{ .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false });
             defer hint_box.deinit();
-            components.hint(@src(), "尚无可用实例");
+            components.hint(@src(), i18n.t().game_options.no_instances_hint);
         }
     }
 
@@ -322,11 +320,11 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
             defer title_box.deinit();
             components.title(@src(), preset.name);
         }
-        if (components.button(@src(), "重命名", .{ .enabled = enabled, .placement = .footer, .standalone = true, .tag = "game-options-rename" })) {
+        if (components.button(@src(), i18n.t().game_options.rename, .{ .enabled = enabled, .placement = .footer, .standalone = true, .tag = "game-options-rename" })) {
             ui.openModal(.rename, preset.name);
         }
         _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-        if (components.button(@src(), "删除", .{ .enabled = enabled, .destructive = true, .placement = .footer, .standalone = true, .tag = "game-options-delete" })) {
+        if (components.button(@src(), i18n.t().common.delete, .{ .enabled = enabled, .destructive = true, .placement = .footer, .standalone = true, .tag = "game-options-delete" })) {
             ui.openModal(.delete, preset.name);
         }
     }
@@ -338,9 +336,9 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
     {
         const panel = components.formPanel(@src(), .{ .tag = "game-options-lang" });
         defer panel.deinit();
-        panelTitle(@src(), "语言与字体");
-        components.fieldLabel(@src(), "游戏语言代码");
-        if (components.entry(@src(), "游戏语言代码", &ui.lang_buf, .{
+        panelTitle(@src(), i18n.t().game_options.section_language);
+        components.fieldLabel(@src(), i18n.t().game_options.language_code);
+        if (components.entry(@src(), i18n.t().game_options.language_code, &ui.lang_buf, .{
             .enabled = enabled,
             .gap_after = theme.spacing.card_gap,
             .tag = "game-options-lang-code",
@@ -351,88 +349,91 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
                 ui.dirty_save = true;
             }
         }
-        if (drawToggleRow(@src(), &ui.managed.force_unicode_font, "强制使用 Unicode 字体", enabled, true)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.force_unicode_font, i18n.t().game_options.force_unicode, enabled, true)) ui.dirty_save = true;
     }
 
     // 2. 操作与鼠标
     {
         const panel = components.formPanel(@src(), .{ .tag = "game-options-controls" });
         defer panel.deinit();
-        panelTitle(@src(), "操作与鼠标");
+        panelTitle(@src(), i18n.t().game_options.section_controls);
         var sens_pct = ui.managed.sensitivityPercent();
-        if (drawIntSlider(@src(), "鼠标灵敏度", fmt("{d}%", .{sens_pct}), &sens_pct, 0, 200, enabled)) {
+        if (drawIntSlider(@src(), i18n.t().game_options.mouse_sensitivity, fmt("{d}%", .{sens_pct}), &sens_pct, 0, 200, enabled)) {
             ui.managed.setSensitivityPercent(sens_pct);
             ui.dirty_save = true;
         }
-        if (drawToggleRow(@src(), &ui.managed.raw_mouse_input, "原始鼠标输入（1.14+）", enabled, false)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.invert_y_mouse, "反转鼠标", enabled, false)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.auto_jump, "自动跳跃", enabled, true)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.raw_mouse_input, i18n.t().game_options.raw_mouse_input, enabled, false)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.invert_y_mouse, i18n.t().game_options.invert_y, enabled, false)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.auto_jump, i18n.t().game_options.auto_jump, enabled, true)) ui.dirty_save = true;
     }
 
     // 3. 视角与画面
     {
         const panel = components.formPanel(@src(), .{ .tag = "game-options-video" });
         defer panel.deinit();
-        panelTitle(@src(), "视角与画面");
+        panelTitle(@src(), i18n.t().game_options.section_video);
         var fov_deg = ui.managed.fovDegrees();
-        if (drawIntSlider(@src(), "视场角 (FOV)", fmt("{d}°", .{fov_deg}), &fov_deg, 30, 110, enabled)) {
+        if (drawIntSlider(@src(), i18n.t().game_options.fov, fmt("{d}°", .{fov_deg}), &fov_deg, 30, 110, enabled)) {
             ui.managed.setFovDegrees(fov_deg);
             ui.dirty_save = true;
         }
-        if (drawIntSlider(@src(), "渲染距离", fmt("{d} 区块", .{ui.managed.render_distance}), &ui.managed.render_distance, 2, 32, enabled)) {
+        if (drawIntSlider(@src(), i18n.t().game_options.render_distance, i18n.fmt(i18n.t().game_options.chunks_fmt, .{ .count = ui.managed.render_distance }), &ui.managed.render_distance, 2, 32, enabled)) {
             ui.dirty_save = true;
         }
-        const fps_text = if (ui.managed.max_fps >= 260) "无限制" else fmt("{d} FPS", .{ui.managed.max_fps});
-        if (drawIntSlider(@src(), "最大帧率", fps_text, &ui.managed.max_fps, 10, 260, enabled)) {
+        const fps_text = if (ui.managed.max_fps >= 260) i18n.t().game_options.fps_unlimited else fmt("{d} FPS", .{ui.managed.max_fps});
+        if (drawIntSlider(@src(), i18n.t().game_options.max_fps, fps_text, &ui.managed.max_fps, 10, 260, enabled)) {
             ui.dirty_save = true;
         }
-        components.fieldLabel(@src(), "界面尺寸");
+        const gui_scale_labels = [_][]const u8{ i18n.t().game_options.gui_scale_auto, "1", "2", "3", "4" };
+        components.fieldLabel(@src(), i18n.t().game_options.gui_scale);
         var gui_choice: usize = @min(ui.managed.gui_scale, gui_scale_labels.len - 1);
         const gui_before = gui_choice;
         if (enabled) {
-            if (components.dropdown(@src(), "界面尺寸", &gui_scale_labels, .{ .choice = &gui_choice }, .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .margin = .{ .h = theme.spacing.card_gap } }) and gui_choice != gui_before) {
+            if (components.dropdown(@src(), i18n.t().game_options.gui_scale, &gui_scale_labels, .{ .choice = &gui_choice }, .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .margin = .{ .h = theme.spacing.card_gap } }) and gui_choice != gui_before) {
                 ui.managed.gui_scale = @intCast(gui_choice);
                 ui.dirty_save = true;
             }
         } else {
             _ = components.disabledDropdown(@src(), gui_scale_labels[gui_choice], .{ .expand = .horizontal, .max_size_content = .width(0), .margin = .{ .h = theme.spacing.card_gap } });
         }
-        if (drawToggleRow(@src(), &ui.managed.fullscreen, "全屏显示", enabled, false)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.enable_vsync, "垂直同步 (VSync)", enabled, true)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.fullscreen, i18n.t().game_options.fullscreen, enabled, false)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.enable_vsync, i18n.t().game_options.vsync, enabled, true)) ui.dirty_save = true;
     }
 
     // 4. 声音与体验
     {
         const panel = components.formPanel(@src(), .{ .tag = "game-options-audio" });
         defer panel.deinit();
-        panelTitle(@src(), "声音与体验");
-        if (drawPercentSlider(@src(), "主音量", &ui.managed.master_volume, enabled)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.skip_tutorial, "跳过新手教程", enabled, true)) ui.dirty_save = true;
+        panelTitle(@src(), i18n.t().game_options.section_audio);
+        if (drawPercentSlider(@src(), i18n.t().game_options.master_volume, &ui.managed.master_volume, enabled)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.skip_tutorial, i18n.t().game_options.skip_tutorial, enabled, true)) ui.dirty_save = true;
     }
 
     // 5. 无障碍辅助功能
     {
         const panel = components.formPanel(@src(), .{ .tag = "game-options-accessibility" });
         defer panel.deinit();
-        panelTitle(@src(), "无障碍辅助功能");
-        if (drawToggleRow(@src(), &ui.managed.show_subtitles, "显示字幕", enabled, false)) ui.dirty_save = true;
-        components.fieldLabel(@src(), "旁白模式");
+        panelTitle(@src(), i18n.t().game_options.section_accessibility);
+        if (drawToggleRow(@src(), &ui.managed.show_subtitles, i18n.t().game_options.show_subtitles, enabled, false)) ui.dirty_save = true;
+        const g_nar = i18n.t().game_options;
+        const narrator_labels = [_][]const u8{ g_nar.narrator_off, g_nar.narrator_all, g_nar.narrator_chat, g_nar.narrator_system };
+        components.fieldLabel(@src(), g_nar.narrator);
         var nar_choice: usize = @min(ui.managed.narrator, narrator_labels.len - 1);
         const nar_before = nar_choice;
         if (enabled) {
-            if (components.dropdown(@src(), "旁白模式", &narrator_labels, .{ .choice = &nar_choice }, .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .margin = .{ .h = theme.spacing.card_gap } }) and nar_choice != nar_before) {
+            if (components.dropdown(@src(), g_nar.narrator, &narrator_labels, .{ .choice = &nar_choice }, .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .margin = .{ .h = theme.spacing.card_gap } }) and nar_choice != nar_before) {
                 ui.managed.narrator = @intCast(nar_choice);
                 ui.dirty_save = true;
             }
         } else {
             _ = components.disabledDropdown(@src(), narrator_labels[nar_choice], .{ .expand = .horizontal, .max_size_content = .width(0), .margin = .{ .h = theme.spacing.card_gap } });
         }
-        if (drawToggleRow(@src(), &ui.managed.high_contrast, "高对比度（1.20+）", enabled, false)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.monochrome_logo, "单色加载背景", enabled, false)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.toggle_crouch, "切换潜行（按键切换而非长按）", enabled, false)) ui.dirty_save = true;
-        if (drawToggleRow(@src(), &ui.managed.toggle_sprint, "切换疾跑（按键切换而非长按）", enabled, false)) ui.dirty_save = true;
-        if (drawPercentSlider(@src(), "视场角效果", &ui.managed.fov_effect_scale, enabled)) ui.dirty_save = true;
-        if (drawPercentSliderLast(@src(), "扭曲效果", &ui.managed.screen_effect_scale, enabled)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.high_contrast, i18n.t().game_options.high_contrast, enabled, false)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.monochrome_logo, i18n.t().game_options.monochrome_logo, enabled, false)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.toggle_crouch, i18n.t().game_options.toggle_crouch, enabled, false)) ui.dirty_save = true;
+        if (drawToggleRow(@src(), &ui.managed.toggle_sprint, i18n.t().game_options.toggle_sprint, enabled, false)) ui.dirty_save = true;
+        if (drawPercentSlider(@src(), i18n.t().game_options.fov_effects, &ui.managed.fov_effect_scale, enabled)) ui.dirty_save = true;
+        if (drawPercentSliderLast(@src(), i18n.t().game_options.distortion_effects, &ui.managed.screen_effect_scale, enabled)) ui.dirty_save = true;
     }
 
     // 6. 其他配置 & 在编辑器中打开
@@ -457,11 +458,11 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
                     .background = false,
                 });
                 defer actions.deinit();
-                if (components.button(@src(), "在编辑器中打开", .{ .enabled = enabled, .placement = .footer, .tag = "game-options-open-editor" })) {
+                if (components.button(@src(), i18n.t().game_options.open_in_editor, .{ .enabled = enabled, .placement = .footer, .tag = "game-options-open-editor" })) {
                     ui.pending_action = .open_editor;
                 }
                 _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-                if (components.button(@src(), "重新加载", .{ .enabled = enabled, .placement = .footer, .tag = "game-options-reload" })) {
+                if (components.button(@src(), i18n.t().game_options.reload, .{ .enabled = enabled, .placement = .footer, .tag = "game-options-reload" })) {
                     ui.pending_action = .reload;
                 }
             }
@@ -475,7 +476,7 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
                     .background = false,
                 });
                 defer info.deinit();
-                dvui.labelNoFmt(@src(), "其他配置", .{}, .{
+                dvui.labelNoFmt(@src(), i18n.t().game_options.section_other, .{}, .{
                     .expand = .horizontal,
                     .max_size_content = .width(0),
                     .font = theme.headingFont(),
@@ -484,20 +485,20 @@ pub fn drawPage(ui: *Ui, doc: *const config.Document, store: *game_presets.Store
                     .padding = R.all(0),
                     .margin = .{ .h = theme.spacing.row_gap },
                 });
-                components.text(@src(), fmt("还有其他 {d} 条配置", .{ui.extra_count}), theme.colors.muted);
+                components.text(@src(), i18n.fmt(i18n.t().game_options.extra_count_fmt, .{ .count = ui.extra_count }), theme.colors.muted);
             }
         } else {
-            panelTitle(@src(), "其他配置");
-            components.text(@src(), fmt("还有其他 {d} 条配置", .{ui.extra_count}), theme.colors.muted);
+            panelTitle(@src(), i18n.t().game_options.section_other);
+            components.text(@src(), i18n.fmt(i18n.t().game_options.extra_count_fmt, .{ .count = ui.extra_count }), theme.colors.muted);
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.card_gap) });
             const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
             defer actions.deinit();
             _ = dvui.spacer(@src(), .{ .expand = .horizontal });
-            if (components.button(@src(), "在编辑器中打开", .{ .enabled = enabled, .placement = .footer, .tag = "game-options-open-editor" })) {
+            if (components.button(@src(), i18n.t().game_options.open_in_editor, .{ .enabled = enabled, .placement = .footer, .tag = "game-options-open-editor" })) {
                 ui.pending_action = .open_editor;
             }
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-            if (components.button(@src(), "重新加载", .{ .enabled = enabled, .placement = .footer, .tag = "game-options-reload" })) {
+            if (components.button(@src(), i18n.t().game_options.reload, .{ .enabled = enabled, .placement = .footer, .tag = "game-options-reload" })) {
                 ui.pending_action = .reload;
             }
         }
@@ -562,19 +563,19 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document, store: *const game_preset
     if (ui.modal == .none) return;
     const modal_title: []const u8 = switch (ui.modal) {
         .none => return,
-        .create => "新建游戏设置预设",
-        .rename => "重命名预设",
-        .delete => "删除预设",
-        .import_instance => "从实例导入配置",
-        .apply_instance => "应用预设到实例",
+        .create => i18n.t().game_options.modal_create_title,
+        .rename => i18n.t().game_options.modal_rename_title,
+        .delete => i18n.t().game_options.modal_delete_title,
+        .import_instance => i18n.t().game_options.modal_import_title,
+        .apply_instance => i18n.t().game_options.modal_apply_title,
     };
     const save_label: []const u8 = switch (ui.modal) {
         .none => return,
-        .create => "创建",
-        .rename => "保存",
-        .delete => "删除",
-        .import_instance => "导入",
-        .apply_instance => "应用",
+        .create => i18n.t().game_options.action_create,
+        .rename => i18n.t().common.save,
+        .delete => i18n.t().common.delete,
+        .import_instance => i18n.t().game_options.action_import,
+        .apply_instance => i18n.t().game_options.action_apply,
     };
     const height: f32 = switch (ui.modal) {
         .create, .rename => 260,
@@ -601,7 +602,7 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document, store: *const game_preset
     var cancel_clicked = false;
     if (ui.modal == .delete) {
         const actions = components.modalActions(@src(), 2);
-        cancel_clicked = actions.action(@src(), 0, "取消", .{});
+        cancel_clicked = actions.action(@src(), 0, i18n.t().common.cancel, .{});
         save_clicked = actions.action(@src(), 1, save_label, .{ .enabled = save_enabled, .destructive = true });
         actions.deinit();
     } else {
@@ -620,34 +621,34 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document, store: *const game_preset
 
     switch (ui.modal) {
         .create, .rename => {
-            components.fieldLabel(@src(), "预设名称");
-            _ = components.entry(@src(), "预设名称", &ui.name_buf, .{
+            components.fieldLabel(@src(), i18n.t().game_options.preset_name);
+            _ = components.entry(@src(), i18n.t().game_options.preset_name, &ui.name_buf, .{
                 .tag = "game-options-preset-name",
                 .gap_after = 0,
             });
         },
         .delete => {
             const preset_name = if (ui.selected_id) |id| if (store.find(id)) |p| p.name else "" else "";
-            components.text(@src(), fmt("确定删除预设“{s}”？此操作不可撤销。", .{preset_name}), theme.colors.foreground);
+            components.text(@src(), i18n.fmt(i18n.t().game_options.delete_confirm_fmt, .{ .name = preset_name }), theme.colors.foreground);
         },
         .import_instance, .apply_instance => {
             if (doc.instances.len == 0) {
-                components.hint(@src(), "尚无可用实例。");
+                components.hint(@src(), i18n.t().game_options.no_instances_hint_period);
             } else {
                 const arena = dvui.currentWindow().arena();
                 if (ui.instance_choice >= doc.instances.len) ui.instance_choice = 0;
                 const labels = arena.alloc([]const u8, doc.instances.len) catch return;
                 for (doc.instances, 0..) |inst, i| labels[i] = inst.name;
-                components.fieldLabel(@src(), if (ui.modal == .import_instance) "来源实例" else "目标实例");
-                _ = components.standaloneDropdown(@src(), "选择实例", labels, .{ .choice = &ui.instance_choice }, .{}, .{
+                components.fieldLabel(@src(), if (ui.modal == .import_instance) i18n.t().game_options.source_instance else i18n.t().game_options.target_instance);
+                _ = components.standaloneDropdown(@src(), i18n.t().game_options.choose_instance, labels, .{ .choice = &ui.instance_choice }, .{}, .{
                     .expand = .horizontal,
                     .max_size_content = .width(0),
                     .margin = .{ .h = theme.spacing.row_gap },
                 });
                 if (ui.modal == .import_instance) {
-                    components.hint(@src(), "将读取该实例的 options.txt 并替换当前预设内容。");
+                    components.hint(@src(), i18n.t().game_options.import_hint);
                 } else {
-                    components.hint(@src(), "将按目标实例的 Minecraft 版本自动适配并合并写入 options.txt。");
+                    components.hint(@src(), i18n.t().game_options.apply_hint);
                 }
             }
         },
@@ -731,7 +732,7 @@ pub fn finish(ui: *Ui, doc: *const config.Document, store: *game_presets.Store, 
             };
             ui.invalidateLoaded();
             ui.failure = null;
-            toast.show(.success, "已从实例导入配置");
+            toast.show(.success, i18n.t().game_options.toast_imported);
         },
         .apply_instance => |idx| {
             const id = ui.selected_id orelse return;
@@ -742,7 +743,7 @@ pub fn finish(ui: *Ui, doc: *const config.Document, store: *game_presets.Store, 
                 return;
             };
             ui.failure = null;
-            toast.show(.success, "已应用预设到实例");
+            toast.show(.success, i18n.t().game_options.toast_applied);
         },
         .open_editor => {
             const id = ui.selected_id orelse return;

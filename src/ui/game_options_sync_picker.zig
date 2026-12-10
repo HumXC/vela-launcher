@@ -5,6 +5,7 @@ const config = @import("../core/config.zig");
 const game_presets = @import("../core/game_presets.zig");
 const components = @import("components.zig");
 const theme = @import("theme.zig");
+const i18n = @import("i18n.zig");
 
 const R = dvui.Rect;
 const fmt = components.fmt;
@@ -48,7 +49,7 @@ pub fn draw(
     const has_instances = doc.instances.len > 0;
     const has_presets = preset_list.len > 0;
     const active = state.selectedSource(doc, presets) != null;
-    const title = if (active) "同步设置（已选择）" else "同步设置";
+    const title = if (active) i18n.t().game_options.sync_title_active else i18n.t().game_options.sync_title;
 
     const panel = components.disclosurePanel(src, fmt("{s}-options-sync", .{tag_prefix}), title, &state.expanded, .{
         .tag = fmt("{s}-options-sync-panel", .{tag_prefix}),
@@ -58,7 +59,7 @@ pub fn draw(
     if (!state.expanded) return;
 
     if (!has_instances and !has_presets) {
-        components.textBlock(@src(), "你可以从其他实例中直接同步游戏中的设置，或在启动器的[游戏/游戏设置]页面中创建预设", .{
+        components.textBlock(@src(), i18n.t().game_options.sync_empty_hint, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.muted },
         });
@@ -85,8 +86,9 @@ pub fn draw(
             .background = false,
         });
         defer col.deinit();
-        components.fieldLabel(@src(), "同步方式");
-        const mode_labels = [_][]const u8{ "不同步", "从其他实例同步", "使用预设" };
+        const g = i18n.t().game_options;
+        components.fieldLabel(@src(), g.sync_mode);
+        const mode_labels = [_][]const u8{ g.sync_mode_none, g.sync_mode_instance, g.sync_mode_preset };
         if (state.mode >= mode_labels.len) state.mode = 0;
         const opts: dvui.Options = .{
             .tag = fmt("{s}-options-sync-mode", .{tag_prefix}),
@@ -95,7 +97,7 @@ pub fn draw(
             .margin = R.all(0),
         };
         if (enabled) {
-            _ = components.dropdown(@src(), "同步方式", &mode_labels, .{ .choice = &state.mode }, .{}, opts);
+            _ = components.dropdown(@src(), g.sync_mode, &mode_labels, .{ .choice = &state.mode }, .{}, opts);
         } else {
             _ = components.disabledDropdown(@src(), mode_labels[state.mode], opts);
         }
@@ -111,7 +113,7 @@ pub fn draw(
             .background = false,
         });
         defer col.deinit();
-        components.fieldLabel(@src(), if (state.mode == 2) "选择预设" else "选择实例");
+        components.fieldLabel(@src(), if (state.mode == 2) i18n.t().game_options.choose_preset else i18n.t().game_options.choose_instance);
         const opts: dvui.Options = .{
             .tag = fmt("{s}-options-sync-target", .{tag_prefix}),
             .expand = .horizontal,
@@ -121,17 +123,17 @@ pub fn draw(
         const arena = dvui.currentWindow().arena();
         switch (state.mode) {
             0 => {
-                _ = components.disabledDropdown(@src(), "不同步", opts);
+                _ = components.disabledDropdown(@src(), i18n.t().game_options.sync_mode_none, opts);
             },
             1 => {
                 if (!has_instances) {
-                    _ = components.disabledDropdown(@src(), "不可用", opts);
+                    _ = components.disabledDropdown(@src(), i18n.t().common.unavailable, opts);
                 } else {
                     if (state.instance_index >= doc.instances.len) state.instance_index = 0;
                     const labels = arena.alloc([]const u8, doc.instances.len) catch return;
                     for (doc.instances, 0..) |inst, i| labels[i] = inst.name;
                     if (enabled) {
-                        _ = components.dropdown(@src(), "选择实例", labels, .{ .choice = &state.instance_index }, .{}, opts);
+                        _ = components.dropdown(@src(), i18n.t().game_options.choose_instance, labels, .{ .choice = &state.instance_index }, .{}, opts);
                     } else {
                         _ = components.disabledDropdown(@src(), labels[state.instance_index], opts);
                     }
@@ -139,20 +141,20 @@ pub fn draw(
             },
             2 => {
                 if (!has_presets) {
-                    _ = components.disabledDropdown(@src(), "不可用", opts);
+                    _ = components.disabledDropdown(@src(), i18n.t().common.unavailable, opts);
                 } else {
                     if (state.preset_index >= preset_list.len) state.preset_index = 0;
                     const labels = arena.alloc([]const u8, preset_list.len) catch return;
                     for (preset_list, 0..) |preset, i| labels[i] = preset.name;
                     if (enabled) {
-                        _ = components.dropdown(@src(), "选择预设", labels, .{ .choice = &state.preset_index }, .{}, opts);
+                        _ = components.dropdown(@src(), i18n.t().game_options.choose_preset, labels, .{ .choice = &state.preset_index }, .{}, opts);
                     } else {
                         _ = components.disabledDropdown(@src(), labels[state.preset_index], opts);
                     }
                 }
             },
             else => {
-                _ = components.disabledDropdown(@src(), "不同步", opts);
+                _ = components.disabledDropdown(@src(), i18n.t().game_options.sync_mode_none, opts);
             },
         }
     }

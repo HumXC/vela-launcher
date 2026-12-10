@@ -3,6 +3,7 @@ const dvui = @import("dvui");
 const config = @import("../core/config.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
+const i18n = @import("i18n.zig");
 const manager_module = @import("../application/instances_manager.zig");
 const library = @import("../application/game_library.zig");
 const java_module = @import("../application/java_manager.zig");
@@ -76,9 +77,9 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
             .margin = R.all(0),
         });
         defer card.deinit();
-        components.title(@src(), "尚无实例");
+        components.title(@src(), i18n.t().instances.empty_title);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
-        components.text(@src(), "还没有创建任何游戏实例，可以新建原版/加载器实例或导入整合包。", theme.colors.muted);
+        components.text(@src(), i18n.t().instances.empty_desc, theme.colors.muted);
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{
             .expand = .none,
@@ -88,14 +89,14 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
             .background = false,
         });
         defer actions.deinit();
-        if (components.button(@src(), "获取整合包", .{ .enabled = !busy, .tag = "instances-empty-packs" })) ui.queue(.packs, null);
-        if (components.button(@src(), "新建实例", .{ .primary = true, .enabled = !busy, .placement = .footer, .tag = "instances-empty-create" })) ui.queue(.create, null);
+        if (components.button(@src(), i18n.t().instances.get_modpacks, .{ .enabled = !busy, .tag = "instances-empty-packs" })) ui.queue(.packs, null);
+        if (components.button(@src(), i18n.t().instances.new_instance, .{ .primary = true, .enabled = !busy, .placement = .footer, .tag = "instances-empty-create" })) ui.queue(.create, null);
         return;
     }
     if (ui.mode != .create) {
         const header = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = theme.spacing.page_title_gap }, .background = false });
         defer header.deinit();
-        components.textBlock(@src(), if (ui.draft.installed) state.text(&ui.draft.original_name) else if (selected) |instance| instance.name else "实例", .{ .tag = "instance-settings-title", .role = .label, .tab_index = 0, .font = theme.titleFont() });
+        components.textBlock(@src(), if (ui.draft.installed) state.text(&ui.draft.original_name) else if (selected) |instance| instance.name else i18n.t().instances.default_title, .{ .tag = "instance-settings-title", .role = .label, .tab_index = 0, .font = theme.titleFont() });
     }
     // Reserve the fixed footer before the settings body consumes the remaining height.
     if (state.settingsMode(ui.mode)) {
@@ -124,7 +125,7 @@ pub fn drawWithEnabled(ui: *Ui, store: *config.Store, manager: *manager_module.M
         wizard_view.drawAcquisition(ui, doc, manager, catalogue, registered_java, enabled);
     } else if (ui.mode != .none) options_view.drawEditor(ui, manager, registered_java, enabled);
     if (selected == null and ui.mode == .none) {
-        components.emptyState(@src(), "从左侧选择一个实例");
+        components.emptyState(@src(), i18n.t().instances.select_from_left);
     }
 }
 

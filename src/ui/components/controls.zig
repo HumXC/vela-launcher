@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const theme = @import("../theme.zig");
 const style = @import("../style.zig");
+const i18n = @import("../i18n.zig");
 const R = dvui.Rect;
 
 /// Format a transient string in the current DVUI frame arena.
@@ -177,8 +178,8 @@ pub const FormAction = enum { none, save, cancel };
 pub const FormOptions = struct {
     save_enabled: bool = true,
     cancel_enabled: bool = true,
-    save_label: []const u8 = "保存",
-    cancel_label: []const u8 = "取消",
+    save_label: ?[]const u8 = null,
+    cancel_label: ?[]const u8 = null,
 };
 
 pub fn formActions(src: std.builtin.SourceLocation, options: FormOptions) FormAction {
@@ -192,8 +193,8 @@ pub fn formActions(src: std.builtin.SourceLocation, options: FormOptions) FormAc
     });
     defer footer.deinit();
     const width = theme.footerButtonWidth(footer.data().contentRect().w);
-    const cancel = formButton(@src(), options.cancel_label, options.cancel_enabled, false, false, width);
-    const save = formButton(@src(), options.save_label, options.save_enabled, true, true, width);
+    const cancel = formButton(@src(), options.cancel_label orelse i18n.t().common.cancel, options.cancel_enabled, false, false, width);
+    const save = formButton(@src(), options.save_label orelse i18n.t().common.save, options.save_enabled, true, true, width);
     return if (cancel) .cancel else if (save) .save else .none;
 }
 
@@ -610,7 +611,7 @@ pub fn dropdownMenuItemOptions(entry_label: []const u8, index: usize, is_selecte
 
 pub fn drawDropdownMenuItemContent(entry_label: []const u8, is_selected: bool, show_check: bool) void {
     if (show_check and is_selected) {
-        dvui.icon(@src(), "当前类型", dvui.entypo.check, .{}, .{
+        dvui.icon(@src(), i18n.t().common.current_type, dvui.entypo.check, .{}, .{
             .gravity_x = 1,
             .gravity_y = 0.5,
             .min_size_content = .{ .w = 16, .h = 16 },

@@ -3,6 +3,7 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const theme = @import("../theme.zig");
 const components = @import("../components.zig");
+const i18n = @import("../i18n.zig");
 const manager_module = @import("../../application/instances_manager.zig");
 const library = @import("../../application/game_library.zig");
 const java_module = @import("../../application/java_manager.zig");
@@ -148,9 +149,9 @@ fn wizardVersionRow(src: std.builtin.SourceLocation, key: []const u8, name: []co
 fn wizardName(ui: *Ui, enabled: bool) void {
     const row = dvui.box(@src(), .{}, .{ .tag = "instance-wizard-name-row", .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = settingsGap() }, .background = false });
     defer row.deinit();
-    dvui.labelNoFmt(@src(), "名称:", .{}, .{ .tag = "instance-wizard-name-label", .font = theme.bodyFont(), .padding = R.all(0), .margin = .{ .h = settingsLabelGap() }, .background = false });
+    dvui.labelNoFmt(@src(), i18n.t().instances.field_name_colon, .{}, .{ .tag = "instance-wizard-name-label", .font = theme.bodyFont(), .padding = R.all(0), .margin = .{ .h = settingsLabelGap() }, .background = false });
     var input: dvui.TextEntryWidget = undefined;
-    input.init(@src(), .{ .text = .{ .buffer = &ui.draft.name } }, components.entryOptions("名称", .{ .tag = "instance-wizard-name" }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0), .tab_index = if (enabled) null else 0 }));
+    input.init(@src(), .{ .text = .{ .buffer = &ui.draft.name } }, components.entryOptions(i18n.t().instances.field_name, .{ .tag = "instance-wizard-name" }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0), .tab_index = if (enabled) null else 0 }));
     defer theme.deinitEntry(&input);
     if (enabled) input.processEvents();
     observeNameEdit(ui);
@@ -207,7 +208,7 @@ fn drawWizardFooter(ui: *Ui, doc: *const config.Document, locked: bool) void {
     });
     defer footer.deinit();
     const first = ui.wizard.step == .version;
-    const previous_label = if (first) "取消" else "上一步";
+    const previous_label = if (first) i18n.t().common.cancel else i18n.t().instances.wizard_prev;
     const button_width = theme.footerButtonWidth(footer.data().contentRect().w);
     if (wizardFooterButton(@src(), previous_label, if (first) "instance-wizard-cancel" else "instance-wizard-previous", !locked, false, button_width)) ui.queue(if (first) .close else .previous_step, null);
     const valid_name = valid: {
@@ -218,8 +219,8 @@ fn drawWizardFooter(ui: *Ui, doc: *const config.Document, locked: bool) void {
     const ready = !locked and ui.draft.base != null and (ui.draft.loader == .vanilla or ui.draft.loader_version != null) and (ui.wizard.step != .confirm or (valid_name and valid_memory));
     var confirm_label_buf: [64]u8 = undefined;
     const label = switch (ui.wizard.step) {
-        .version => "下一步",
-        .loader => if (ui.draft.loader == .vanilla) "使用原版" else fmt("使用 {s}", .{loaderTitle(ui.draft.loader)}),
+        .version => i18n.t().instances.wizard_next,
+        .loader => if (ui.draft.loader == .vanilla) i18n.t().instances.wizard_use_vanilla else i18n.fmt(i18n.t().instances.wizard_use_loader_fmt, .{ .loader = loaderTitle(ui.draft.loader) }),
         .confirm => ui.wizard.java_choice.confirmButtonLabel(&confirm_label_buf),
     };
     const label_width = theme.bodyFont().textSize(label).w + 2 * (theme.sizing.control_padding_x + theme.sizing.control_border);
@@ -244,9 +245,9 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
         }, .{}, .{ .tag = "instance-wizard-prefix", .role = .label, .tab_index = 0, .font = theme.titleFont(), .color_text = .{ .color = theme.colors.muted }, .gravity_y = 0.5, .padding = R.all(0), .margin = .{ .w = theme.spacing.row_gap }, .background = false });
         const title = dvui.textLayout(@src(), .{ .break_lines = true, .process_events_in_deinit = false }, .{ .tag = "instance-wizard-title", .role = .label, .tab_index = 0, .font = theme.titleFont(), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
         title.addText(switch (ui.wizard.step) {
-            .version => "选择 Minecraft 版本",
-            .loader => "选择 Mod 加载器",
-            .confirm => "创建实例",
+            .version => i18n.t().instances.wizard_step_version,
+            .loader => i18n.t().instances.wizard_step_loader,
+            .confirm => i18n.t().instances.wizard_step_confirm,
         }, .{});
         title.deinit();
     }
@@ -262,22 +263,25 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 const filters = dvui.flexbox(@src(), .{ .justify_content = .start }, .{ .tag = "instance-version-filters", .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.detail_gap }, .background = false });
                 defer filters.deinit();
                 const compact = filters.data().contentRect().w < 360;
-                const filter_geometry = theme.filterGeometry(@max(0, filters.data().contentRect().w - metrics.loading_diameter), if (compact) &.{ "正式", "快照", "远古" } else &.{ "正式版", "快照版", "远古版" });
-                inline for (.{ VersionFilter.release, VersionFilter.snapshot, VersionFilter.old }, .{ "正式版", "快照版", "远古版" }, .{ "正式", "快照", "远古" }) |filter, label, short_label| {
+                const inst = i18n.t().instances;
+                const short_labels = [_][]const u8{ inst.filter_release_short, inst.filter_snapshot_short, inst.filter_old_short };
+                const full_labels = [_][]const u8{ inst.filter_release, inst.filter_snapshot, inst.filter_old };
+                const filter_geometry = theme.filterGeometry(@max(0, filters.data().contentRect().w - metrics.loading_diameter), if (compact) &short_labels else &full_labels);
+                inline for (.{ VersionFilter.release, VersionFilter.snapshot, VersionFilter.old }, .{ inst.filter_release, inst.filter_snapshot, inst.filter_old }, .{ inst.filter_release_short, inst.filter_snapshot_short, inst.filter_old_short }) |filter, label, short_label| {
                     if (wizardTab(@src(), if (compact) short_label else label, "instance-version-filter-" ++ @tagName(filter), ui.wizard.filter == filter, !locked, filter_geometry.padding_x, filter_geometry.gap)) ui.wizard.filter = filter;
                 }
-                wizardLoading(@src(), "instance-version-loading", "正在获取官方版本列表", catalogue.phase == .loading);
+                wizardLoading(@src(), "instance-version-loading", i18n.t().instances.loading_versions, catalogue.phase == .loading);
             }
-            wizardSearch(@src(), "搜索版本", "instance-version-search", &ui.wizard.search, !locked);
+            wizardSearch(@src(), i18n.t().instances.search_versions, "instance-version-search", &ui.wizard.search, !locked);
             const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-version-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             if (catalogue.failure) |err| {
-                components.text(@src(), fmt("版本列表：{s}", .{@errorName(err)}), theme.colors.muted);
-                if (components.button(@src(), "重试", .{ .standalone = true, .enabled = !locked })) ui.catalogue_requested = true;
+                components.text(@src(), i18n.fmt(i18n.t().instances.version_list_err_fmt, .{ .err = @errorName(err) }), theme.colors.muted);
+                if (components.button(@src(), i18n.t().instances.retry, .{ .standalone = true, .enabled = !locked })) ui.catalogue_requested = true;
             }
             if (ui.wizard.filter == .old) for (catalogue.available) |version| {
                 if (std.mem.startsWith(u8, version.kind, "old_") and !supportedMinecraft(version.id)) {
-                    components.hint(@src(), "远古版列出受支持的历史正式版；支持 Minecraft 1.7.10 及以上，早期 Alpha / Beta 版本暂不支持。");
+                    components.hint(@src(), i18n.t().instances.old_versions_hint);
                     break;
                 }
             };
@@ -296,7 +300,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 if (wizardVersionRow(@src(), key, version.id, version.release_time, selected, !locked)) ui.queue(.choose_base, version.id);
                 _ = dvui.spacer(@src(), .{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, key))), .min_size_content = .{ .h = metrics.card_gap } });
             }
-            if (count == 0 and catalogue.phase != .loading) components.text(@src(), if (catalogue.available.len == 0) "暂无版本，请刷新列表" else "没有匹配的版本", theme.colors.muted);
+            if (count == 0 and catalogue.phase != .loading) components.text(@src(), if (catalogue.available.len == 0) i18n.t().instances.no_versions_refresh else i18n.t().instances.no_matching_versions, theme.colors.muted);
         },
         .loader => {
             const loaders = manager.loaderSnapshot();
@@ -311,15 +315,15 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                         if (ui.pending) |*p| p.kind = kind;
                     }
                 }
-                wizardLoading(@src(), "instance-loader-loading", "正在读取加载器版本", matches and loaders.phase == .working);
+                wizardLoading(@src(), "instance-loader-loading", i18n.t().instances.loading_loaders, matches and loaders.phase == .working);
             }
-            wizardSearch(@src(), "搜索加载器版本", "instance-loader-search", &ui.wizard.loader_search, !locked);
+            wizardSearch(@src(), i18n.t().instances.search_loaders, "instance-loader-search", &ui.wizard.loader_search, !locked);
             const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-loader-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             if (matches) if (loaders.failure) |err| {
                 if (err != error.NonPublicAddress) {
-                    components.text(@src(), fmt("加载器目录：{s}", .{@errorName(err)}), theme.colors.muted);
-                    if (components.button(@src(), "重试", .{ .standalone = true, .enabled = !locked })) {
+                    components.text(@src(), i18n.fmt(i18n.t().instances.loader_catalog_err_fmt, .{ .err = @errorName(err) }), theme.colors.muted);
+                    if (components.button(@src(), i18n.t().instances.retry, .{ .standalone = true, .enabled = !locked })) {
                         ui.queue(.load_loaders, null);
                         if (ui.pending) |*p| p.force_refresh = true;
                     }
@@ -337,15 +341,15 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 }
                 _ = dvui.spacer(@src(), .{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, key))), .min_size_content = .{ .h = metrics.card_gap } });
             };
-            if (count == 0 and loaders.phase != .working) components.text(@src(), if (matches and loaders.entries.len != 0) "没有匹配的版本" else "此 Minecraft 版本暂无可用加载器版本，可继续使用原版。", theme.colors.muted);
+            if (count == 0 and loaders.phase != .working) components.text(@src(), if (matches and loaders.entries.len != 0) i18n.t().instances.no_matching_versions else i18n.t().instances.no_loaders_vanilla_hint, theme.colors.muted);
         },
         .confirm => {
             const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-wizard-confirm-body", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
             defer scroll.deinit();
             wizardName(ui, !locked);
             validateName(doc, text(&ui.draft.name), null) catch |err| components.text(@src(), switch (err) {
-                error.DuplicateInstanceName => "同名实例已存在，请选择其他名称。",
-                else => "请输入有效的实例名称，不能包含路径分隔符或保留名称。",
+                error.DuplicateInstanceName => i18n.t().instances.err_duplicate_name,
+                else => i18n.t().instances.err_invalid_name,
             }, theme.colors.danger);
             const summary_inset_y = if (dvui.windowRect().h < 480 or scroll.data().contentRect().w < 360) theme.spacing.panel_compact_padding else theme.spacing.panel_padding;
             {
@@ -356,7 +360,7 @@ pub fn drawAcquisition(ui: *Ui, doc: *const config.Document, manager: *manager_m
                 });
                 defer summary.deinit();
                 wizardSummary(@src(), "instance-wizard-summary-minecraft", fmt("Minecraft: {s}", .{ui.draft.base orelse ""}));
-                wizardSummary(@src(), "instance-wizard-summary-loader", if (ui.draft.loader == .vanilla) "Mod Loader: 不使用 Mod 加载器" else fmt("Mod Loader: {s} {s}", .{ loaderTitle(ui.draft.loader), ui.draft.loader_version orelse "" }));
+                wizardSummary(@src(), "instance-wizard-summary-loader", if (ui.draft.loader == .vanilla) i18n.t().instances.summary_loader_vanilla else i18n.fmt(i18n.t().instances.summary_loader_fmt, .{ .loader = loaderTitle(ui.draft.loader), .version = ui.draft.loader_version orelse "" }));
             }
             java_picker.draw(@src(), &ui.wizard.java_choice, ui.java_preview, ui.draft.base, registered_java, !locked, "instance-wizard");
             favorites_picker.draw(@src(), ui.allocator, &ui.wizard.favorites_choice, ui.favorites_store, ui.favorites_batch, ui.favorites_icons, ui.draft.base, ui.draft.loader, !locked, "instance-wizard");
@@ -468,7 +472,7 @@ fn wizardToggleRow(src: std.builtin.SourceLocation, label_text: []const u8, tag:
 }
 
 fn drawWizardSettings(ui: *Ui, doc: *const config.Document, enabled: bool) void {
-    const title = if (wizardSettingsCustomized(&ui.draft)) "实例设置（已自定义）" else "实例设置";
+    const title = if (wizardSettingsCustomized(&ui.draft)) i18n.t().instances.wizard_settings_customized else i18n.t().instances.wizard_settings;
     const panel = components.disclosurePanel(@src(), "instance-wizard-settings", title, &ui.wizard.settings_expanded, .{
         .tag = "instance-wizard-settings-panel",
         .margin = .{ .h = theme.spacing.group_gap },
@@ -495,7 +499,7 @@ fn drawWizardSettings(ui: *Ui, doc: *const config.Document, enabled: bool) void 
                 .background = false,
             });
             defer field.deinit();
-            wizardNumericEntry(@src(), "最小内存（MiB）", "instance-wizard-min-memory", &ui.draft.min_memory, enabled);
+            wizardNumericEntry(@src(), i18n.t().instances.min_memory, "instance-wizard-min-memory", &ui.draft.min_memory, enabled);
         }
         {
             const field = dvui.box(@src(), .{}, .{
@@ -506,29 +510,29 @@ fn drawWizardSettings(ui: *Ui, doc: *const config.Document, enabled: bool) void 
                 .background = false,
             });
             defer field.deinit();
-            wizardNumericEntry(@src(), "最大内存（MiB）", "instance-wizard-max-memory", &ui.draft.memory, enabled);
+            wizardNumericEntry(@src(), i18n.t().instances.max_memory, "instance-wizard-max-memory", &ui.draft.memory, enabled);
         }
     }
     if (!wizardMemoryValid(&ui.draft, doc)) {
-        components.textBlock(@src(), "内存必须为 256–1048576 MiB，且最小内存不能大于最大内存（留空时使用默认值）。", .{
+        components.textBlock(@src(), i18n.t().instances.err_invalid_memory, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.danger },
             .margin = .{ .h = theme.spacing.field_gap },
         });
     } else {
-        components.textBlock(@src(), fmt("留空将使用默认最大内存（{d} MiB）。", .{doc.settings.default_memory_mb}), .{
+        components.textBlock(@src(), i18n.fmt(i18n.t().instances.default_memory_hint_fmt, .{ .mb = doc.settings.default_memory_mb }), .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.muted },
             .margin = .{ .h = theme.spacing.field_gap },
         });
     }
 
-    wizardToggleRow(@src(), "调试启动", "instance-wizard-debug", &ui.draft.debug_launch, enabled);
+    wizardToggleRow(@src(), i18n.t().instances.debug_launch, "instance-wizard-debug", &ui.draft.debug_launch, enabled);
 
     if (forge_wayland.shouldShowOption(ui.draft.loader)) {
         _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
-        wizardToggleRow(@src(), "禁用 Forge 早期加载窗口", "instance-wizard-forge-wayland", &ui.draft.disable_forge_early_window, enabled);
-        components.textBlock(@src(), "将 config/fml.toml 的 earlyWindowControl 设为 false，避免 Linux Wayland 下 GLFW 初始化崩溃。", .{
+        wizardToggleRow(@src(), i18n.t().instances.disable_forge_early_window, "instance-wizard-forge-wayland", &ui.draft.disable_forge_early_window, enabled);
+        components.textBlock(@src(), i18n.t().instances.disable_forge_early_window_desc, .{
             .font = theme.captionFont(),
             .color_text = .{ .color = theme.colors.muted },
             .margin = .{ .y = theme.spacing.detail_gap },

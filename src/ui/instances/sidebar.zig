@@ -3,6 +3,7 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const theme = @import("../theme.zig");
 const components = @import("../components.zig");
+const i18n = @import("../i18n.zig");
 const manager_module = @import("../../application/instances_manager.zig");
 const inst_state = @import("state.zig");
 const R = dvui.Rect;
@@ -24,7 +25,7 @@ pub fn sidebarPanel(src: std.builtin.SourceLocation) *dvui.BoxWidget {
 }
 
 pub fn sidebarHeading(src: std.builtin.SourceLocation) void {
-    dvui.labelNoFmt(src, "实例管理", .{}, .{ .tag = "instance-sidebar-title", .font = theme.titleFont(), .padding = R.all(0), .margin = .{ .h = theme.spacing.sidebar_header_gap } });
+    dvui.labelNoFmt(src, i18n.t().instances.sidebar_title, .{}, .{ .tag = "instance-sidebar-title", .font = theme.titleFont(), .padding = R.all(0), .margin = .{ .h = theme.spacing.sidebar_header_gap } });
 }
 
 /// Reserve the parent-page return before the expanding instance list.
@@ -38,12 +39,12 @@ pub fn drawSidebar(ui: *Ui, store: *config.Store, manager: *manager_module.Manag
     const doc = store.snapshot();
     const busy = manager.isBusy() or manager.snapshot().phase == .awaiting_publication;
     const allowed = sidebarEnabled(ui, busy, enabled);
-    if (components.sidebarAction(@src(), "new-instance", "新建实例", .{ .icon = dvui.entypo.plus, .selected = ui.mode == .create, .enabled = allowed })) queueSidebarAction(ui, .create, null, busy, enabled);
-    if (components.sidebarAction(@src(), "get-modpacks", "获取整合包", .{ .selected = ui.mode == .packs, .enabled = allowed })) queueSidebarAction(ui, .packs, null, busy, enabled);
+    if (components.sidebarAction(@src(), "new-instance", i18n.t().instances.new_instance, .{ .icon = dvui.entypo.plus, .selected = ui.mode == .create, .enabled = allowed })) queueSidebarAction(ui, .create, null, busy, enabled);
+    if (components.sidebarAction(@src(), "get-modpacks", i18n.t().instances.get_modpacks, .{ .selected = ui.mode == .packs, .enabled = allowed })) queueSidebarAction(ui, .packs, null, busy, enabled);
     _ = dvui.separator(@src(), .{ .tag = "instance-sidebar-separator", .expand = .horizontal, .margin = .{ .y = theme.spacing.sidebar_separator_before, .h = theme.spacing.sidebar_separator_after } });
     const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .tag = "instance-sidebar-list", .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
     defer scroll.deinit();
-    if (doc.instances.len == 0) components.text(@src(), "暂无实例", theme.colors.muted);
+    if (doc.instances.len == 0) components.text(@src(), i18n.t().instances.empty_sidebar, theme.colors.muted);
     for (doc.instances) |instance| {
         const selected = if (doc.selected_instance) |id| std.mem.eql(u8, id, instance.id) else false;
         if (components.sidebarInstanceItem(@src(), instance, .{ .selected = selected and ui.mode != .create and ui.mode != .packs, .enabled = allowed, .tag = instance.id })) queueSidebarAction(ui, .select, instance.id, busy, enabled);

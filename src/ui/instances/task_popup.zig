@@ -2,6 +2,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const theme = @import("../theme.zig");
 const components = @import("../components.zig");
+const i18n = @import("../i18n.zig");
 const manager_module = @import("../../application/instances_manager.zig");
 const task_view = @import("../instance_task_view.zig");
 const inst_state = @import("state.zig");
@@ -30,9 +31,9 @@ fn deleteConfirmationAllowed(ui: *const Ui, enabled: bool) bool {
 
 fn durabilityMessage(operation: manager_module.Operation) []const u8 {
     return switch (operation) {
-        .deleting => "删除已完成，但文件同步状态不确定。请检查实例目录，勿重复执行删除。",
-        .renaming => "重命名已提交，但文件同步状态不确定；请保留恢复目录，勿重复执行。",
-        else => "文件操作已提交，但文件同步状态不确定；请检查相关目录，勿重复执行。",
+        .deleting => i18n.t().instances.durability_deleting,
+        .renaming => i18n.t().instances.durability_renaming,
+        else => i18n.t().instances.durability_other,
     };
 }
 
@@ -72,7 +73,7 @@ fn deleteModalText(src: std.builtin.SourceLocation, tag: []const u8, message: []
 }
 
 fn drawDeleteConfirmation(ui: *Ui, enabled: bool) void {
-    const modal = components.modalPanel(@src(), "永久删除实例", theme.style.dialogs.instance_delete_height, null);
+    const modal = components.modalPanel(@src(), i18n.t().instances.delete_modal_title, theme.style.dialogs.instance_delete_height, null);
     const content_size = modal.data().contentRect().size();
     defer modal.deinit();
     dvui.tag("instance-delete-confirm-modal", .{ .id = modal.data().id, .rect = modal.data().borderRectScale().r, .visible = modal.data().visible() });
@@ -102,8 +103,8 @@ fn drawDeleteConfirmation(ui: *Ui, enabled: bool) void {
         });
         defer actions.deinit();
         const button_width = @min(theme.style.dialogs.action_width, theme.footerButtonWidth(actions.data().contentRect().w));
-        if (deleteModalButton(@src(), "取消删除", "instance-delete-confirm-cancel", deleteDismissalAllowed(ui), false, button_width, first_frame)) ui.queue(.close, null);
-        if (deleteModalButton(@src(), "永久删除", "instance-delete-confirm-submit", deleteConfirmationAllowed(ui, enabled), true, button_width, false)) ui.queue(.confirm, null);
+        if (deleteModalButton(@src(), i18n.t().instances.cancel_delete, "instance-delete-confirm-cancel", deleteDismissalAllowed(ui), false, button_width, first_frame)) ui.queue(.close, null);
+        if (deleteModalButton(@src(), i18n.t().instances.confirm_permanent_delete, "instance-delete-confirm-submit", deleteConfirmationAllowed(ui, enabled), true, button_width, false)) ui.queue(.confirm, null);
     }
     const body = components.scrollArea(@src(), .{ .horizontal = .none }, .{
         .tag = "instance-delete-confirm-body",
@@ -114,55 +115,55 @@ fn drawDeleteConfirmation(ui: *Ui, enabled: bool) void {
         .background = false,
     });
     defer body.deinit();
-    components.modalTitle(@src(), "永久删除实例", "instance-delete-confirm-title");
+    components.modalTitle(@src(), i18n.t().instances.delete_modal_title, "instance-delete-confirm-title");
     const information = components.modalSection(@src(), .{ .min_height = 204, .gap_after = 0, .tag = "instance-delete-confirm-information" });
     defer information.deinit();
-    deleteModalText(@src(), "instance-delete-confirm-warning", fmt("实例「{s}」目录内的存档、Mod 和配置将永久删除，无法恢复。", .{text(&ui.draft.original_name)}), false);
-    deleteModalText(@src(), "instance-delete-confirm-servers", "绑定服务器将保留，仅解除与此实例的绑定。共享 Minecraft 资源、其他实例和外部服务器文件不受影响。", false);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "删除失败", failureMessage(err));
+    deleteModalText(@src(), "instance-delete-confirm-warning", i18n.fmt(i18n.t().instances.delete_warning_fmt, .{ .name = text(&ui.draft.original_name) }), false);
+    deleteModalText(@src(), "instance-delete-confirm-servers", i18n.t().instances.delete_servers_note, false);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().instances.delete_failed_title, failureMessage(err));
 }
 
 /// Synchronize globally before drawModal; presentation owns all retained text.
 fn taskOperation(operation: manager_module.Operation) []const u8 {
     return switch (operation) {
-        .creating => "安装实例",
-        .renaming => "重命名实例",
-        .deleting => "永久删除实例",
-        else => "实例任务",
+        .creating => i18n.t().instances.op_creating,
+        .renaming => i18n.t().instances.op_renaming,
+        .deleting => i18n.t().instances.op_deleting,
+        else => i18n.t().instances.op_other,
     };
 }
 
 fn taskStatus(ui: *const Ui) []const u8 {
     return switch (ui.task.phase) {
-        .idle => "等待开始",
-        .working => if (ui.task.operation == .deleting) "正在永久删除实例。" else "处理中",
-        .awaiting_publication => if (ui.task.operation == .deleting) (if (ui.task.failure != null) "实例文件已删除，保存配置失败。" else "实例文件已删除，等待保存配置。") else if (ui.task.failure != null) "文件操作已完成，保存配置失败。" else "文件操作已完成，等待保存配置。",
-        .failed => if (ui.task.admission_failure) "任务未能启动。" else "任务失败。",
-        .canceled => "操作已取消。",
+        .idle => i18n.t().instances.status_idle,
+        .working => if (ui.task.operation == .deleting) i18n.t().instances.status_deleting else i18n.t().instances.status_working,
+        .awaiting_publication => if (ui.task.operation == .deleting) (if (ui.task.failure != null) i18n.t().instances.status_delete_save_failed else i18n.t().instances.status_delete_awaiting_save) else if (ui.task.failure != null) i18n.t().instances.status_op_save_failed else i18n.t().instances.status_op_awaiting_save,
+        .failed => if (ui.task.admission_failure) i18n.t().instances.status_admission_failed else i18n.t().instances.status_failed,
+        .canceled => i18n.t().instances.status_canceled,
         .complete => switch (ui.task.operation) {
-            .creating => "实例安装已完成。",
-            .renaming => "实例已重命名。",
-            .deleting => if (ui.task.durability_uncertain) "实例删除已完成，但文件同步状态不确定；服务器已保留并解除绑定。" else "实例已永久删除，服务器已保留并解除绑定。",
-            else => "操作已完成。",
+            .creating => i18n.t().instances.status_created,
+            .renaming => i18n.t().instances.status_renamed,
+            .deleting => if (ui.task.durability_uncertain) i18n.t().instances.status_deleted_uncertain else i18n.t().instances.status_deleted,
+            else => i18n.t().instances.status_completed,
         },
     };
 }
 
 fn taskStage(stage: @import("../../core/tasks.zig").Stage) []const u8 {
     return switch (stage) {
-        .queued => "等待",
-        .metadata => "读取元数据",
-        .downloading => "下载文件",
-        .verifying => "校验文件",
-        .extracting => "解压文件",
-        .installing => "安装",
-        .scanning => "扫描",
-        .backing_up => "备份",
-        .restoring => "恢复",
-        .copying => "复制",
-        .finalizing => "完成文件操作",
-        .launching => "启动中",
-        .playing => "运行中",
+        .queued => i18n.t().instances.stage_queued,
+        .metadata => i18n.t().instances.stage_metadata,
+        .downloading => i18n.t().instances.stage_downloading,
+        .verifying => i18n.t().instances.stage_verifying,
+        .extracting => i18n.t().instances.stage_extracting,
+        .installing => i18n.t().instances.stage_installing,
+        .scanning => i18n.t().instances.stage_scanning,
+        .backing_up => i18n.t().instances.stage_backing_up,
+        .restoring => i18n.t().instances.stage_restoring,
+        .copying => i18n.t().instances.stage_copying,
+        .finalizing => i18n.t().instances.stage_finalizing,
+        .launching => i18n.t().instances.stage_launching,
+        .playing => i18n.t().instances.stage_playing,
     };
 }
 
@@ -204,7 +205,7 @@ fn taskText(src: std.builtin.SourceLocation, tag: []const u8, value: []const u8)
 }
 
 fn taskError(err: anyerror) []const u8 {
-    return fmt("原因：{s}  错误代码：{s}", .{ if (std.mem.eql(u8, failureMessage(err), @errorName(err))) "任务未完成。" else failureMessage(err), @errorName(err) });
+    return i18n.fmt(i18n.t().instances.task_error_fmt, .{ .reason = if (std.mem.eql(u8, failureMessage(err), @errorName(err))) i18n.t().instances.task_not_completed else failureMessage(err), .code = @errorName(err) });
 }
 
 fn drawTaskPopup(ui: *Ui, _: bool) void {
@@ -212,7 +213,7 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
     const compact_transfer = !deleting and dvui.windowRect().h < theme.style.layout.compact_height;
     const delete_error = ui.task.failure != null or ui.task.durability_uncertain or ui.task.recovery_directory != null or ui.task_can_retry;
     const height = if (deleting) (if (delete_error) theme.style.dialogs.instance_delete_task_error_height else theme.style.dialogs.instance_delete_task_height) else if (ui.task.failure != null) theme.style.dialogs.task_failed_height else theme.style.dialogs.task_height;
-    const modal = components.modalPanel(@src(), "实例任务详情", height, null);
+    const modal = components.modalPanel(@src(), i18n.t().instances.task_modal_title, height, null);
     const content_size = modal.data().contentRect().size();
     defer modal.deinit();
     dvui.tag("instance-task-modal", .{ .id = modal.data().id, .rect = modal.data().borderRectScale().r, .visible = modal.data().visible() });
@@ -244,8 +245,8 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
             @min(theme.style.dialogs.task_action_width, avail_w);
         const allowed = ui.pending == null and (!unfinished or ui.task_can_cancel);
         const finished_install = ui.task.operation == .creating and ui.task.phase == .complete;
-        if (can_background and deleteModalButton(@src(), "后台运行", "instance-task-background", true, false, button_width, false)) ui.queue(.background_task, null);
-        if (deleteModalButton(@src(), if (unfinished) "取消" else if (finished_install) "完成" else "关闭", if (unfinished) "instance-task-cancel" else "instance-task-close", allowed, true, button_width, dvui.firstFrame(modal.data().id))) ui.queue(if (unfinished) .cancel else .close_task, null);
+        if (can_background and deleteModalButton(@src(), i18n.t().instances.run_in_background, "instance-task-background", true, false, button_width, false)) ui.queue(.background_task, null);
+        if (deleteModalButton(@src(), if (unfinished) i18n.t().common.cancel else if (finished_install) i18n.t().instances.done else i18n.t().common.close, if (unfinished) "instance-task-cancel" else "instance-task-close", allowed, true, button_width, dvui.firstFrame(modal.data().id))) ui.queue(if (unfinished) .cancel else .close_task, null);
     }
     const body = components.scrollArea(@src(), .{ .horizontal = .none, .vertical = if (deleting) .auto else .none }, .{
         .tag = "instance-task-body",
@@ -257,15 +258,15 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         .background = false,
     });
     defer body.deinit();
-    const title = fmt("{s} · {s}", .{ taskOperation(ui.task.operation), ui.task.instance_name orelse "未知实例" });
+    const title = fmt("{s} · {s}", .{ taskOperation(ui.task.operation), ui.task.instance_name orelse i18n.t().instances.unknown_instance });
     if (compact_transfer) taskLabel(@src(), "instance-task-operation", title, true) else components.modalTitle(@src(), title, "instance-task-operation");
     if (deleting) {
         // Deletion has no useful transfer telemetry; keep its result and recovery actions.
         taskText(@src(), "instance-task-status", taskStatus(ui));
         if (ui.task.failure) |err| if (err != error.Canceled) taskText(@src(), "instance-task-failure", taskError(err));
-        if (ui.task_can_retry and components.button(@src(), "重试保存配置", .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
+        if (ui.task_can_retry and components.button(@src(), i18n.t().instances.retry_save_config, .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
         if (ui.task.durability_uncertain) taskText(@src(), "instance-task-durability", durabilityMessage(ui.task.operation));
-        if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", fmt("恢复目录：{s}", .{path}));
+        if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", i18n.fmt(i18n.t().instances.recovery_dir_fmt, .{ .path = path }));
         return;
     }
     const details = &ui.task.details;
@@ -276,11 +277,18 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
             components.modalSection(@src(), .{ .min_height = 132, .tag = "instance-task-summary" });
         defer summary.deinit();
         const status = taskStatus(ui);
-        const heading = if (std.mem.endsWith(u8, status, "。")) status[0 .. status.len - "。".len] else status;
+        const heading = if (std.mem.endsWith(u8, status, "。"))
+            status[0 .. status.len - "。".len]
+        else if (std.mem.endsWith(u8, status, "."))
+            status[0 .. status.len - 1]
+        else
+            status;
         taskLabel(@src(), "instance-task-status", fmt("{s} · {s}", .{ heading, taskStage(ui.task.details.stage) }), true);
         if (task_view.percent(details.completed, details.total)) |p| {
-            taskLabel(@src(), "instance-task-progress", fmt("总体进度：{d}/{d} · {d:.1}%", .{ details.completed, details.total.?, p }), false);
-        } else taskLabel(@src(), "instance-task-progress", fmt("总体进度：{d} · 总量未知", .{details.completed}), false);
+            var pct_buf: [16]u8 = undefined;
+            const pct = std.fmt.bufPrint(&pct_buf, "{d:.1}", .{p}) catch "0.0";
+            taskLabel(@src(), "instance-task-progress", i18n.fmt(i18n.t().instances.overall_progress_fmt, .{ .completed = details.completed, .total = details.total.?, .percent = pct }), false);
+        } else taskLabel(@src(), "instance-task-progress", i18n.fmt(i18n.t().instances.overall_progress_unknown_fmt, .{ .completed = details.completed }), false);
         {
             const transfer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
             defer transfer.deinit();
@@ -288,10 +296,10 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
             var total_buffer: [64]u8 = undefined;
             var speed_buffer: [64]u8 = undefined;
             const received = task_view.formatBytes(&received_buffer, details.received) catch "—";
-            const bytes = if (details.total_bytes) |total| fmt("传输：{s}/{s}", .{ received, task_view.formatBytes(&total_buffer, total) catch "—" }) else fmt("传输：{s}", .{received});
+            const bytes = if (details.total_bytes) |total| i18n.fmt(i18n.t().instances.transfer_of_fmt, .{ .received = received, .total = task_view.formatBytes(&total_buffer, total) catch "—" }) else i18n.fmt(i18n.t().instances.transfer_fmt, .{ .received = received });
             taskLabel(@src(), "instance-task-bytes", bytes, false);
             const transfer_active = ui.task.phase == .working and (details.stage == .downloading or details.stage == .metadata);
-            const speed = fmt("速度：{s}", .{task_view.formatSpeed(&speed_buffer, details.bytes_per_second, transfer_active) catch "—"});
+            const speed = i18n.fmt(i18n.t().instances.speed_fmt, .{ .speed = task_view.formatSpeed(&speed_buffer, details.bytes_per_second, transfer_active) catch "—" });
             dvui.labelNoFmt(@src(), speed, .{ .ellipsize = true }, .{
                 .tag = "instance-task-speed",
                 .label = .{ .text = speed },
@@ -305,9 +313,9 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
             });
         }
         if (ui.task.failure) |err| if (err != error.Canceled) taskText(@src(), "instance-task-failure", taskError(err));
-        if (ui.task_can_retry and components.button(@src(), "重试保存配置", .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
+        if (ui.task_can_retry and components.button(@src(), i18n.t().instances.retry_save_config, .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
         if (ui.task.durability_uncertain) taskText(@src(), "instance-task-durability", durabilityMessage(ui.task.operation));
-        if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", fmt("恢复目录：{s}", .{path}));
+        if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", i18n.fmt(i18n.t().instances.recovery_dir_fmt, .{ .path = path }));
     }
     const file_panel = if (compact_transfer)
         dvui.box(@src(), .{}, .{ .tag = "instance-task-files-panel", .expand = .both })
@@ -330,7 +338,7 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         taskLabel(@src(), fmt("instance-task-file-name-{d}", .{index}), task_view.basename(if (file.path().len > 0) file.path() else file.name()), false);
         dvui.progress(@src(), .{ .percent = task_view.fraction(file.received, file.total), .color = theme.colors.accent }, .{
             .tag = fmt("instance-task-file-progress-{d}", .{index}),
-            .label = .{ .text = if (details.stage == .verifying) "文件校验进度" else "文件下载进度" },
+            .label = .{ .text = if (details.stage == .verifying) i18n.t().instances.file_verify_progress else i18n.t().instances.file_download_progress },
             .expand = .horizontal,
             .min_size_content = .height(theme.style.feedback.progress_height),
             .max_size_content = .{ .w = 0, .h = theme.style.feedback.progress_height },
@@ -343,8 +351,8 @@ fn drawTaskPopup(ui: *Ui, _: bool) void {
         });
         if (file.failure) |err| if (err != error.Canceled and (ui.task.failure == null or ui.task.failure.? != err)) taskText(@src(), fmt("instance-task-file-failure-{d}", .{index}), taskError(err));
     }
-    if (details.file_count == 0) taskText(@src(), "instance-task-no-files", "暂无文件详情。");
-    if (details.omitted_files > 0) taskText(@src(), "instance-task-omitted", fmt("另有 {d} 个文件未显示，优先显示当前任务，其余为最近完成的文件。", .{details.omitted_files}));
+    if (details.file_count == 0) taskText(@src(), "instance-task-no-files", i18n.t().instances.no_file_details);
+    if (details.omitted_files > 0) taskText(@src(), "instance-task-omitted", i18n.fmt(i18n.t().instances.omitted_files_fmt, .{ .count = details.omitted_files }));
 }
 
 /// Draw after page roots close; transitions remain deferred to finish.
@@ -362,22 +370,22 @@ pub fn drawModal(ui: *Ui, enabled: bool) void {
         if (ui.mode == .delete_confirm and !ui.submitted) drawDeleteConfirmation(ui, enabled);
         return;
     }
-    const dialog = components.modal(@src(), "实例未保存更改确认", theme.style.dialogs.unsaved_height);
+    const dialog = components.modal(@src(), i18n.t().instances.unsaved_title, theme.style.dialogs.unsaved_height);
     defer dialog.deinit();
     {
         const actions = components.modalActions(@src(), 3);
         defer actions.deinit();
         const allowed = enabled and ui.pending == null and !ui.submitted;
-        if (actions.action(@src(), 0, "保存并继续", .{ .enabled = allowed })) ui.queue(.save_navigation, null);
-        if (actions.action(@src(), 1, "放弃更改", .{ .enabled = allowed })) ui.queue(.discard_navigation, null);
-        if (actions.action(@src(), 2, "取消", .{ .enabled = allowed })) ui.queue(.cancel_navigation, null);
+        if (actions.action(@src(), 0, i18n.t().instances.save_and_continue, .{ .enabled = allowed })) ui.queue(.save_navigation, null);
+        if (actions.action(@src(), 1, i18n.t().instances.discard_changes, .{ .enabled = allowed })) ui.queue(.discard_navigation, null);
+        if (actions.action(@src(), 2, i18n.t().common.cancel, .{ .enabled = allowed })) ui.queue(.cancel_navigation, null);
     }
     const body = components.scrollBody(@src());
     defer body.deinit();
     const information = components.modalSection(@src(), .{ .min_height = 68, .gap_after = 0 });
     defer information.deinit();
-    components.text(@src(), "当前实例有未保存的更改。保存后继续，或放弃更改。", theme.colors.muted);
-    if (ui.failure) |err| components.text(@src(), fmt("保存未完成：{s}", .{@errorName(err)}), theme.colors.accent);
+    components.text(@src(), i18n.t().instances.unsaved_body, theme.colors.muted);
+    if (ui.failure) |err| components.text(@src(), i18n.fmt(i18n.t().instances.save_incomplete_fmt, .{ .err = @errorName(err) }), theme.colors.accent);
 }
 
 test "deletion confirmation dismissal preserves dirty draft ownership and form focus" {

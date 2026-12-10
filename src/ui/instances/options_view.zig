@@ -2,6 +2,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const theme = @import("../theme.zig");
 const components = @import("../components.zig");
+const i18n = @import("../i18n.zig");
 const manager_module = @import("../../application/instances_manager.zig");
 const java_module = @import("../../application/java_manager.zig");
 const forge_wayland = @import("../../core/forge_wayland.zig");
@@ -55,14 +56,14 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
     settingsFieldLabel(src, "Java", "instance-settings-java-label");
     const choice = javaChoice(text(&ui.draft.java_path), registered_java);
     var label_buf: [64]u8 = undefined;
-    const label = if (choice) |index| if (index == 0) "自动选择" else fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&label_buf, registered_java[index - 1].vendor, registered_java[index - 1].major)}) else "保留现有 Java 绑定";
+    const label = if (choice) |index| if (index == 0) i18n.t().instances.auto_select else fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&label_buf, registered_java[index - 1].vendor, registered_java[index - 1].major)}) else i18n.t().instances.keep_existing_java;
     // A disabled picker keeps the dropdown line leading, not TextEntry glyph padding.
     const control_options = theme.controlOptions(@max(theme.bodyFont().lineHeight(), theme.bodyFont().textSize(label).h));
     if (enabled) {
         const arena = dvui.currentWindow().arena();
         var labels_slice: []const []const u8 = &.{};
         if (arena.alloc([]const u8, registered_java.len + 1)) |labels| {
-            labels[0] = "自动选择";
+            labels[0] = i18n.t().instances.auto_select;
             for (registered_java, 0..) |runtime, index| {
                 var item_buf: [64]u8 = undefined;
                 labels[index + 1] = fmt("{s}", .{@import("../../core/java_runtime.zig").displayName(&item_buf, runtime.vendor, runtime.major)});
@@ -70,7 +71,7 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
             labels_slice = labels;
         } else |_| {}
         var selected = choice;
-        const res = components.dropdownEx(src, "Java", labels_slice, .{ .choice_nullable = &selected }, .{ .placeholder = "保留现有 Java 绑定" }, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .margin = R.all(0) }));
+        const res = components.dropdownEx(src, "Java", labels_slice, .{ .choice_nullable = &selected }, .{ .placeholder = i18n.t().instances.keep_existing_java }, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .margin = R.all(0) }));
         dvui.tag("instance-settings-java-control", .{ .id = res.id, .rect = res.rect, .visible = res.visible });
         if (dvui.focusedWidgetId() == res.id) {
             ui.focus.widget = @backingInt(res.id);
@@ -87,8 +88,8 @@ fn javaPicker(ui: *Ui, src: std.builtin.SourceLocation, registered_java: []const
         const res = components.disabledDropdown(src, label, control_options.override(.{ .tag = "instance-settings-java", .label = .{ .text = "Java" }, .expand = .horizontal, .max_size_content = .width(0), .id_extra = 1, .margin = R.all(0) }));
         dvui.tag("instance-settings-java-control", .{ .id = res.id, .rect = res.rect, .visible = res.visible });
     }
-    if (choice == null) components.text(@src(), if (std.mem.eql(u8, text(&ui.draft.java_path), text(&ui.draft.original_java_path))) "已保存的 Java 不在已登记列表中（可能已隐藏或移除）。保留现有绑定，或选择已登记的运行时。" else "所选 Java 已不在已登记列表中（可能已隐藏或移除）。保留当前选择，或重新选择运行时。", theme.colors.muted);
-    if (registered_java.len == 0) components.text(@src(), "暂无已登记的 Java，请先在 Java 管理中添加。", theme.colors.muted);
+    if (choice == null) components.text(@src(), if (std.mem.eql(u8, text(&ui.draft.java_path), text(&ui.draft.original_java_path))) i18n.t().instances.java_saved_missing_hint else i18n.t().instances.java_selected_missing_hint, theme.colors.muted);
+    if (registered_java.len == 0) components.text(@src(), i18n.t().instances.no_registered_java_hint, theme.colors.muted);
 }
 
 fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, tag: []const u8, buffer: []u8, numeric: bool, enabled: bool) void {
@@ -109,12 +110,12 @@ fn installedEntry(ui: *Ui, src: std.builtin.SourceLocation, name: []const u8, ta
 fn installedForgeWayland(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void {
     const row_height = @max(theme.sizing.switch_height, theme.bodyFont().lineHeight());
     var control: dvui.ButtonWidget = undefined;
-    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{ .tag = "instance-settings-forge-wayland", .label = .{ .text = "禁用 Forge 早期加载窗口" }, .role = .ak_switch, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = row_height }, .padding = R.all(0), .border = R.all(0), .margin = .{ .h = 4 }, .background = false, .tab_index = if (enabled) null else 0 });
+    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{ .tag = "instance-settings-forge-wayland", .label = .{ .text = i18n.t().instances.disable_forge_early_window }, .role = .ak_switch, .expand = .horizontal, .max_size_content = .width(0), .min_size_content = .{ .h = row_height }, .padding = R.all(0), .border = R.all(0), .margin = .{ .h = 4 }, .background = false, .tab_index = if (enabled) null else 0 });
     defer control.deinit();
     components.buttonState(&control, enabled, false);
     if (enabled and control.clicked()) ui.draft.disable_forge_early_window = !ui.draft.disable_forge_early_window;
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (ui.draft.disable_forge_early_window) .ak_true else .ak_false);
-    dvui.labelNoFmt(@src(), "禁用 Forge 早期加载窗口", .{}, .{ .tag = "instance-settings-forge-wayland-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });
+    dvui.labelNoFmt(@src(), i18n.t().instances.disable_forge_early_window, .{}, .{ .tag = "instance-settings-forge-wayland-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });
     const track = dvui.box(@src(), .{}, .{ .tag = "instance-settings-forge-wayland-switch", .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (row_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height }, .padding = R.all(0), .margin = R.all(0), .corners = .all(theme.sizing.switch_height / 2), .border = R.all(0), .background = true, .color_fill = .{ .color = if (ui.draft.disable_forge_early_window) theme.colors.accent else theme.colors.muted }, .role = .none, .tab_index = 0 });
     const knob = dvui.box(@src(), .{}, .{ .tag = "instance-settings-forge-wayland-knob", .rect = .{ .x = if (ui.draft.disable_forge_early_window) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset, .y = theme.sizing.switch_inset, .w = theme.sizing.switch_knob, .h = theme.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(theme.sizing.switch_knob / 2), .color_fill = .{ .color = theme.colors.foreground }, .role = .none, .tab_index = 0 });
     knob.deinit();
@@ -128,12 +129,12 @@ fn installedForgeWayland(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool
 fn installedDebug(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void {
     const row_height = theme.style.cards.disclosure_height;
     var control: dvui.ButtonWidget = undefined;
-    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{ .tag = "instance-settings-debug", .label = .{ .text = "调试启动" }, .role = .ak_switch, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .min_size_content = .{ .h = row_height }, .padding = R.all(0), .border = R.all(0), .margin = R.all(0), .background = false, .tab_index = if (enabled) null else 0 });
+    control.init(src, .{ .grayed = !enabled, .draw_focus = false }, .{ .tag = "instance-settings-debug", .label = .{ .text = i18n.t().instances.debug_launch }, .role = .ak_switch, .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .min_size_content = .{ .h = row_height }, .padding = R.all(0), .border = R.all(0), .margin = R.all(0), .background = false, .tab_index = if (enabled) null else 0 });
     defer control.deinit();
     components.buttonState(&control, enabled, false);
     if (enabled and control.clicked()) ui.draft.debug_launch = !ui.draft.debug_launch;
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (ui.draft.debug_launch) .ak_true else .ak_false);
-    dvui.labelNoFmt(@src(), "调试启动", .{}, .{ .tag = "instance-settings-debug-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });
+    dvui.labelNoFmt(@src(), i18n.t().instances.debug_launch, .{}, .{ .tag = "instance-settings-debug-label", .font = theme.bodyFont(), .expand = .horizontal, .gravity_y = 0.5, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .w = theme.sizing.switch_width + theme.spacing.row_gap }, .color_text = if (enabled) null else .{ .color = theme.colors.muted }, .role = .none, .tab_index = 0 });
     const track = dvui.box(@src(), .{}, .{ .tag = "instance-settings-debug-switch", .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (row_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height }, .padding = R.all(0), .margin = R.all(0), .corners = .all(theme.sizing.switch_height / 2), .border = R.all(0), .background = true, .color_fill = .{ .color = if (ui.draft.debug_launch) theme.colors.accent else theme.colors.muted }, .role = .none, .tab_index = 0 });
     const knob = dvui.box(@src(), .{}, .{ .tag = "instance-settings-debug-knob", .rect = .{ .x = if (ui.draft.debug_launch) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset, .y = theme.sizing.switch_inset, .w = theme.sizing.switch_knob, .h = theme.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(theme.sizing.switch_knob / 2), .color_fill = .{ .color = theme.colors.foreground }, .role = .none, .tab_index = 0 });
     knob.deinit();
@@ -147,18 +148,17 @@ fn installedDebug(ui: *Ui, src: std.builtin.SourceLocation, enabled: bool) void 
 pub fn drawSettingsFooter(ui: *Ui, enabled: bool) void {
     const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "instance-settings-footer", .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 1, .min_size_content = .{ .h = metrics.control_height }, .padding = R.all(0), .margin = .{ .y = theme.spacing.footer_gap }, .background = false });
     defer footer.deinit();
-    const labels: components.FormOptions = .{};
     const width = theme.footerButtonWidth(footer.data().contentRect().w);
-    if (wizardFooterButton(@src(), labels.cancel_label, "instance-settings-cancel", enabled, false, width)) ui.queue(.close, null);
+    if (wizardFooterButton(@src(), i18n.t().common.cancel, "instance-settings-cancel", enabled, false, width)) ui.queue(.close, null);
     const retry = ui.task.operation == .renaming and ui.task_can_retry;
-    const save_label = if (retry) "重试保存" else if (ui.submitted) "正在保存" else labels.save_label;
+    const save_label = if (retry) i18n.t().instances.retry_save else if (ui.submitted) i18n.t().instances.saving else i18n.t().common.save;
     if (wizardFooterButton(@src(), save_label, "instance-settings-save", if (retry) ui.pending == null else enabled, true, width)) ui.queue(if (retry) .retry_publication else .submit, null);
 }
 
 pub fn alertFormFailure(ui: *Ui) void {
     const active: ?anyerror = if (!taskFailureOwned(ui)) (if (ui.failure) |err| (if (err == error.Canceled) null else err) else null) else null;
     if (components.shouldAlert(active, &ui.alerted_failure)) |err| {
-        components.alert(@src(), "操作失败", failureMessage(err));
+        components.alert(@src(), i18n.t().instances.op_failed_title, failureMessage(err));
     }
 }
 
@@ -169,20 +169,20 @@ pub fn drawEditor(ui: *Ui, manager: *manager_module.Manager, registered_java: []
         {
             const panel = components.formPanel(@src(), .{ .tag = "instance-identity", .options = .{ .margin = R.all(0) } });
             defer panel.deinit();
-            installedEntry(ui, @src(), "名称", "instance-settings-name", &ui.draft.name, false, editable);
+            installedEntry(ui, @src(), i18n.t().instances.field_name, "instance-settings-name", &ui.draft.name, false, editable);
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
             javaPicker(ui, @src(), registered_java, editable);
         }
         {
             const actions = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .y = theme.spacing.group_gap, .h = theme.spacing.group_gap }, .background = false });
             defer actions.deinit();
-            if (ui.draft.id != null and components.button(@src(), "资源管理", .{ .standalone = true, .tag = "instance-manage-mods", .enabled = editable, .expand = true, .placement = .footer })) ui.manage_requested = true;
+            if (ui.draft.id != null and components.button(@src(), i18n.t().instances.manage_resources, .{ .standalone = true, .tag = "instance-manage-mods", .enabled = editable, .expand = true, .placement = .footer })) ui.manage_requested = true;
         }
         {
             const available = dvui.parentGet().data().contentRect().w;
             const side_by_side = available >= theme.style.layout.resources_breakpoint;
             const memory_width = (available - theme.spacing.card_gap) * theme.style.layout.memory_share;
-            const field_height = @max(theme.bodyFont().lineHeight(), theme.bodyFont().textSize("最小内存（MiB）").h) + settingsLabelGap() + metrics.control_height;
+            const field_height = @max(theme.bodyFont().lineHeight(), theme.bodyFont().textSize(i18n.t().instances.min_memory).h) + settingsLabelGap() + metrics.control_height;
             const row = dvui.box(@src(), .{ .dir = if (side_by_side) .horizontal else .vertical }, .{ .tag = "instance-resources-row", .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = theme.spacing.group_gap }, .background = false });
             defer row.deinit();
             {
@@ -199,12 +199,12 @@ pub fn drawEditor(ui: *Ui, manager: *manager_module.Manager, registered_java: []
                 {
                     const field = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = if (side_by_side) .{ .w = theme.spacing.field_gap / 2 } else .{ .h = theme.spacing.field_gap }, .background = false });
                     defer field.deinit();
-                    installedEntry(ui, @src(), "最小内存（MiB）", "instance-settings-min-memory", &ui.draft.min_memory, true, editable);
+                    installedEntry(ui, @src(), i18n.t().instances.min_memory, "instance-settings-min-memory", &ui.draft.min_memory, true, editable);
                 }
                 {
                     const field = dvui.box(@src(), .{}, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .x = if (side_by_side) theme.spacing.field_gap / 2 else 0 }, .background = false });
                     defer field.deinit();
-                    installedEntry(ui, @src(), "最大内存（MiB）", "instance-settings-max-memory", &ui.draft.memory, true, editable);
+                    installedEntry(ui, @src(), i18n.t().instances.max_memory, "instance-settings-max-memory", &ui.draft.memory, true, editable);
                 }
             }
             {
@@ -229,9 +229,9 @@ pub fn drawEditor(ui: *Ui, manager: *manager_module.Manager, registered_java: []
             });
             defer panel.deinit();
             installedForgeWayland(ui, @src(), editable);
-            components.textBlock(@src(), "将 config/fml.toml 的 earlyWindowControl 设为 false，避免 Linux Wayland 下 GLFW 初始化崩溃。", .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted } });
+            components.textBlock(@src(), i18n.t().instances.disable_forge_early_window_desc, .{ .font = theme.captionFont(), .color_text = .{ .color = theme.colors.muted } });
         }
-        if (components.button(@src(), "删除", .{ .standalone = true, .tag = "instance-settings-delete", .expand = true, .placement = .footer, .enabled = editable, .destructive = true })) {
+        if (components.button(@src(), i18n.t().common.delete, .{ .standalone = true, .tag = "instance-settings-delete", .expand = true, .placement = .footer, .enabled = editable, .destructive = true })) {
             // Restore the actual trigger, rather than an older entry that would scroll into view.
             if (dvui.tagGet("instance-settings-delete")) |trigger| {
                 ui.focus.widget = @backingInt(trigger.id);

@@ -48,8 +48,8 @@ pub fn modalActions(src: std.builtin.SourceLocation, count: usize) ModalActions 
 pub fn modalFormActions(src: std.builtin.SourceLocation, options: FormOptions) FormAction {
     const actions = modalActions(src, 2);
     defer actions.deinit();
-    const cancel = actions.action(@src(), 0, options.cancel_label, .{ .enabled = options.cancel_enabled });
-    const save = actions.action(@src(), 1, options.save_label, .{ .enabled = options.save_enabled, .primary = true });
+    const cancel = actions.action(@src(), 0, options.cancel_label orelse i18n.t().common.cancel, .{ .enabled = options.cancel_enabled });
+    const save = actions.action(@src(), 1, options.save_label orelse i18n.t().common.save, .{ .enabled = options.save_enabled, .primary = true });
     return if (cancel) .cancel else if (save) .save else .none;
 }
 
