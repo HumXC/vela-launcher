@@ -6,6 +6,7 @@ const server_icon = @import("../core/server_icon.zig");
 const components = @import("components.zig");
 const server_manager = @import("../application/server_manager.zig");
 const style = @import("style.zig");
+const i18n = @import("i18n.zig");
 
 pub const Options = struct {
     selected: bool = false,
@@ -105,24 +106,24 @@ fn backdropSource(icon: *const server_icon.Icon, dark: bool) dvui.ImageSource {
 pub fn draw(src: std.builtin.SourceLocation, server: config.Server, document: *const config.Document, query: server_manager.Snapshot, options: Options) bool {
     const instance = if (server.instance_id) |id| instances.findById(document, id) else null;
     var signal: components.Signal = .unknown;
-    var status: []const u8 = "尚未查询";
+    var status: []const u8 = i18n.t().servers.status_not_queried;
     var live_icon: ?*const server_icon.Icon = null;
     if (query.server) |queried| {
         if (std.mem.eql(u8, queried.id, server.id)) switch (query.state) {
             .idle => {},
-            .querying => status = "正在查询…",
-            .canceled => status = "查询已取消",
+            .querying => status = i18n.t().servers.status_querying,
+            .canceled => status = i18n.t().servers.status_canceled,
             .offline => {
-                status = "无法连接";
+                status = i18n.t().servers.status_offline;
                 signal = .offline;
             },
             .online => if (query.status) |value| {
                 if (value.icon) |*icon| live_icon = icon;
                 if (value.latency_ms) |latency| {
                     signal = if (latency <= 100) .good else if (latency <= 250) .fair else .poor;
-                    status = if (value.players_online) |online| if (value.players_max) |maximum| fmt("{d}/{d} · {d} ms", .{ online, maximum, latency }) else fmt("{d} · {d} ms", .{ online, latency }) else fmt("在线 · {d} ms", .{latency});
+                    status = if (value.players_online) |online| if (value.players_max) |maximum| fmt("{d}/{d} · {d} ms", .{ online, maximum, latency }) else fmt("{d} · {d} ms", .{ online, latency }) else i18n.fmt(i18n.t().servers.status_online_latency, .{ .latency = latency });
                 } else {
-                    status = if (value.players_online) |online| if (value.players_max) |maximum| fmt("{d}/{d} · 延迟未知", .{ online, maximum }) else fmt("{d} · 延迟未知", .{online}) else "在线 · 延迟未知";
+                    status = if (value.players_online) |online| if (value.players_max) |maximum| i18n.fmt(i18n.t().servers.status_players_unknown_latency, .{ .online = online, .max = maximum }) else i18n.fmt(i18n.t().servers.status_online_count_unknown_latency, .{ .online = online }) else i18n.t().servers.status_online_unknown_latency;
                 }
             },
         };
@@ -139,7 +140,7 @@ pub fn draw(src: std.builtin.SourceLocation, server: config.Server, document: *c
         .bounded_text = true,
         .auto_tooltip = false,
         .stretch = options.in_grid,
-        .description = if (instance) |value| value.name else "未绑定实例",
+        .description = if (instance) |value| value.name else i18n.t().servers.unbound_instance,
         .backdrop_source = backdrop,
         .status = status,
         .signal = signal,

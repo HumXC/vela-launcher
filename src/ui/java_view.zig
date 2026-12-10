@@ -9,6 +9,7 @@ const theme = @import("theme.zig");
 const components = @import("components.zig");
 const download_view = @import("java_download_view.zig");
 const file_picker = @import("file_picker.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 
 const Command = union(enum) {
@@ -193,19 +194,19 @@ fn displayName(runtime: java.Runtime) []const u8 {
 fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");
     return switch (err) {
-        error.PathEnvironmentMissing => "未读取到系统 PATH 环境变量。",
-        error.InvalidSearchPath, error.InvalidJavaSearchPath, error.InvalidJavaPath => "搜索路径无效，请重新选择目录或 Java 文件。",
-        error.JavaSearchPathTooLong => "所选路径过长。",
-        error.SearchLimitExceeded => "目录下文件过多，请缩小搜索范围。",
-        error.SearchTimedOut => "搜索超时，请尝试选择更具体的目录。",
-        error.FileNotFound => "找不到指定的路径或文件。",
-        error.JavaNotRegistered => "该 Java 尚未注册或已被移除。",
-        error.JavaNotHidden => "该 Java 当前未被隐藏。",
-        error.JavaHidden => "该 Java 已被隐藏，请先恢复显示。",
-        error.JavaNotInSearchResults => "搜索结果已更新，请重新搜索后再添加。",
-        error.TooManyRuntimes, error.TooManyHiddenRuntimes, error.TooManyJavaPaths => "Java 数量已达上限。",
-        error.JavaDeleteUnavailable => "当前无法删除 Java 文件。",
-        error.UnsafePath => "路径无效，无法打开文件夹。",
+        error.PathEnvironmentMissing => i18n.t().java.err_path_missing,
+        error.InvalidSearchPath, error.InvalidJavaSearchPath, error.InvalidJavaPath => i18n.t().java.err_invalid_search_path,
+        error.JavaSearchPathTooLong => i18n.t().java.err_path_too_long,
+        error.SearchLimitExceeded => i18n.t().java.err_search_limit,
+        error.SearchTimedOut => i18n.t().java.err_search_timeout,
+        error.FileNotFound => i18n.t().java.err_not_found,
+        error.JavaNotRegistered => i18n.t().java.err_not_registered,
+        error.JavaNotHidden => i18n.t().java.err_not_hidden,
+        error.JavaHidden => i18n.t().java.err_hidden,
+        error.JavaNotInSearchResults => i18n.t().java.err_not_in_results,
+        error.TooManyRuntimes, error.TooManyHiddenRuntimes, error.TooManyJavaPaths => i18n.t().java.err_too_many,
+        error.JavaDeleteUnavailable => i18n.t().java.err_delete_unavailable,
+        error.UnsafePath => i18n.t().java.err_unsafe_path,
         else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
@@ -243,7 +244,7 @@ fn requestPicker(ui: *Ui) void {
     if (ui.picker_ticket != null or !ui.acquisition_open or ui.acquisition_mode != .local or !ui.interactive or hasModal(ui)) return;
     const service = ui.picker_service orelse return;
     ui.picker_path_snapshot = ui.path_buffer;
-    const ticket = service.request(.{ .kind = .folder, .title = "选择 Java 搜索目录", .default_path = std.mem.sliceTo(&ui.path_buffer, 0) }) catch |err| {
+    const ticket = service.request(.{ .kind = .folder, .title = i18n.t().java.picker_title, .default_path = std.mem.sliceTo(&ui.path_buffer, 0) }) catch |err| {
         ui.failure = err;
         return;
     };
@@ -352,17 +353,17 @@ fn sidebarRow(ui: *Ui, runtime: java.Runtime, interactive: bool, last: bool) voi
 
 pub fn drawSidebar(ui: *Ui, manager: *java.Manager, interactive: bool) void {
     ui.interactive = interactive;
-    if (components.sidebarAction(@src(), "acquire-java", "获取 Java", .{ .icon = dvui.entypo.plus, .selected = ui.acquisition_open or managementRuntime(ui, manager) == null, .enabled = interactive and !hasModal(ui), .gap_after = 0 })) ui.acquisition_open = true;
+    if (components.sidebarAction(@src(), "acquire-java", i18n.t().java.acquire_java, .{ .icon = dvui.entypo.plus, .selected = ui.acquisition_open or managementRuntime(ui, manager) == null, .enabled = interactive and !hasModal(ui), .gap_after = 0 })) ui.acquisition_open = true;
     const list = components.scrollBody(@src());
     defer list.deinit();
-    components.section(@src(), "已注册 Java");
-    if (manager.entries().len == 0) components.emptyState(@src(), "暂无 Java");
+    components.section(@src(), i18n.t().java.registered_section);
+    if (manager.entries().len == 0) components.emptyState(@src(), i18n.t().java.empty);
     const entries = manager.entries();
     for (entries, 0..) |runtime, index| sidebarRow(ui, runtime, interactive, index + 1 == entries.len);
     const hidden = manager.hiddenEntries();
     if (hidden.len != 0) {
         gap(@src(), theme.spacing.section_gap);
-        if (components.sidebarItem(@src(), "hidden-java", frameFmt("已隐藏 ({d})", .{hidden.len}), .{ .icon = if (ui.show_hidden) dvui.entypo.chevron_down else dvui.entypo.chevron_right, .enabled = !hasModal(ui), .gap_after = if (ui.show_hidden) theme.spacing.section_label_gap else 0 })) ui.show_hidden = !ui.show_hidden;
+        if (components.sidebarItem(@src(), "hidden-java", i18n.fmt(i18n.t().java.hidden_group, .{ .count = hidden.len }), .{ .icon = if (ui.show_hidden) dvui.entypo.chevron_down else dvui.entypo.chevron_right, .enabled = !hasModal(ui), .gap_after = if (ui.show_hidden) theme.spacing.section_label_gap else 0 })) ui.show_hidden = !ui.show_hidden;
         if (ui.show_hidden) for (hidden, 0..) |runtime, index| sidebarRow(ui, runtime, interactive, index + 1 == hidden.len);
     }
 }
@@ -382,11 +383,11 @@ pub fn drawPage(ui: *Ui, manager: *java.Manager, download_ui: *download_view.Ui,
     if (acquiring) {
         const methods = components.toolbar(@src());
         defer methods.deinit();
-        if (components.button(@src(), "下载", .{ .standalone = true, .primary = ui.acquisition_mode == .download, .enabled = ui.interactive and !hasModal(ui), .tag = "java-acquire-download" })) {
+        if (components.button(@src(), i18n.t().java.tab_download, .{ .standalone = true, .primary = ui.acquisition_mode == .download, .enabled = ui.interactive and !hasModal(ui), .tag = "java-acquire-download" })) {
             discardPicker(ui);
             ui.acquisition_mode = .download;
         }
-        if (components.button(@src(), "本机", .{ .standalone = true, .primary = ui.acquisition_mode == .local, .enabled = ui.interactive and !hasModal(ui), .tag = "java-acquire-local" })) ui.acquisition_mode = .local;
+        if (components.button(@src(), i18n.t().java.tab_local, .{ .standalone = true, .primary = ui.acquisition_mode == .local, .enabled = ui.interactive and !hasModal(ui), .tag = "java-acquire-local" })) ui.acquisition_mode = .local;
     }
     if (acquiring) {
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .padding = R.all(0), .margin = .{ .y = theme.spacing.footer_gap }, .tag = "java-actions" });
@@ -401,16 +402,16 @@ pub fn drawPage(ui: *Ui, manager: *java.Manager, download_ui: *download_view.Ui,
         const selected = runtime.?;
         const hidden = manager.isHidden(selected.path);
         const is_registered = registered(manager, selected.path);
-        if (components.button(@src(), "打开文件夹", .{ .standalone = true, .enabled = enabled, .placement = .footer, .tag = "java-open-folder" })) ui.queueOpenFolder(selected.path) catch |err| {
+        if (components.button(@src(), i18n.t().java.open_folder, .{ .standalone = true, .enabled = enabled, .placement = .footer, .tag = "java-open-folder" })) ui.queueOpenFolder(selected.path) catch |err| {
             ui.failure = err;
         };
         const right = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .none, .gravity_x = 1, .padding = R.all(0), .margin = R.all(0), .background = false });
         defer right.deinit();
-        if ((hidden or is_registered) and components.button(@src(), if (hidden) "恢复显示" else "隐藏 Java", .{ .standalone = true, .enabled = enabled, .placement = .footer })) ui.queueManagement(selected.path, if (hidden) .unhide else .hide) catch |err| {
+        if ((hidden or is_registered) and components.button(@src(), if (hidden) i18n.t().java.unhide else i18n.t().java.hide, .{ .standalone = true, .enabled = enabled, .placement = .footer })) ui.queueManagement(selected.path, if (hidden) .unhide else .hide) catch |err| {
             ui.failure = err;
         };
         if ((hidden or is_registered) and is_registered) _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-        if (is_registered and components.button(@src(), "移除 Java", .{ .standalone = true, .enabled = enabled, .destructive = true, .placement = .footer, .tag = "java-remove" })) ui.queuePath(selected.path, false) catch |err| {
+        if (is_registered and components.button(@src(), i18n.t().java.remove, .{ .standalone = true, .enabled = enabled, .destructive = true, .placement = .footer, .tag = "java-remove" })) ui.queuePath(selected.path, false) catch |err| {
             ui.failure = err;
         };
     }
@@ -418,20 +419,20 @@ pub fn drawPage(ui: *Ui, manager: *java.Manager, download_ui: *download_view.Ui,
     defer body.deinit();
     const page = components.scrollBody(@src());
     defer page.deinit();
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
-    if (!ui.interactive) components.text(@src(), "正在启动游戏或管理模组包，请稍后修改 Java。", theme.colors.muted);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().java.op_failed_title, failureMessage(err));
+    if (!ui.interactive) components.text(@src(), i18n.t().java.busy_hint, theme.colors.muted);
     if (deletion.phase == .running) {
-        components.text(@src(), "正在删除 Java…", theme.colors.muted);
-        if (components.button(@src(), "取消删除", .{ .standalone = true, .enabled = ui.interactive })) ui.enqueue(.cancel) catch |err| {
+        components.text(@src(), i18n.t().java.deleting_hint, theme.colors.muted);
+        if (components.button(@src(), i18n.t().java.cancel_delete, .{ .standalone = true, .enabled = ui.interactive })) ui.enqueue(.cancel) catch |err| {
             ui.failure = err;
         };
     } else if (deletion.failure != null) {
-        if (components.shouldAlert(deletion.failure, &ui.alerted_deletion_failure)) |err| components.alert(@src(), "删除未完成", failureMessage(err));
-        if (deletion.files_deleted) components.text(@src(), "Java 文件已删除，条目保存失败；请再次移除条目。", theme.colors.warning);
+        if (components.shouldAlert(deletion.failure, &ui.alerted_deletion_failure)) |err| components.alert(@src(), i18n.t().java.delete_incomplete_title, failureMessage(err));
+        if (deletion.files_deleted) components.text(@src(), i18n.t().java.delete_files_gone_save_failed, theme.colors.warning);
     } else if (deletion.phase == .complete) {
-        components.text(@src(), "Java 已移除", theme.colors.muted);
+        components.text(@src(), i18n.t().java.removed_hint, theme.colors.muted);
     } else if (deletion.phase == .canceled) {
-        components.text(@src(), "删除已取消；条目保留，部分文件可能已删除，可重试完成清理。", theme.colors.warning);
+        components.text(@src(), i18n.t().java.delete_canceled_hint, theme.colors.warning);
     }
     if (acquiring) {
         switch (ui.acquisition_mode) {
@@ -455,18 +456,18 @@ pub fn drawPage(ui: *Ui, manager: *java.Manager, download_ui: *download_view.Ui,
         ui.selected_exists = manager.runtimeExists(selected.path);
         ui.selected_exists_hash = path_hash;
     }
-    components.fieldLabel(@src(), "发行商");
+    components.fieldLabel(@src(), i18n.t().java.vendor);
     components.text(@src(), selected.vendor, theme.colors.foreground);
     gap(@src(), if (compact) theme.spacing.detail_gap else theme.spacing.row_gap);
-    components.fieldLabel(@src(), "路径");
+    components.fieldLabel(@src(), i18n.t().java.path);
     components.hint(@src(), selected.path);
     if (ui.selected_exists == false) {
         gap(@src(), if (compact) theme.spacing.detail_gap else theme.spacing.row_gap);
-        components.text(@src(), "该路径下的 Java 文件已不存在，建议移除此条目。", theme.colors.warning);
+        components.text(@src(), i18n.t().java.missing_path_warning, theme.colors.warning);
     }
     if (manager.isHidden(selected.path)) {
         gap(@src(), if (compact) theme.spacing.detail_gap else theme.spacing.row_gap);
-        components.text(@src(), "已隐藏 · 不参与游戏启动", theme.colors.muted);
+        components.text(@src(), i18n.t().java.hidden_status, theme.colors.muted);
     }
 }
 
@@ -485,9 +486,9 @@ fn drawSearchActions(ui: *Ui, manager: *java.Manager, enabled: bool) SearchActio
     }
     const compact = dvui.parentGet().data().contentRect().w < 400;
     if (!busy and ui.search_started and manager.searchResults().len != 0) {
-        if (components.button(@src(), if (compact) "添加所选" else "添加所选 Java", .{ .standalone = true, .enabled = enabled and ui.selectedCount() != 0, .min_width = 0, .placement = .footer, .tag = "java-search-add", .tooltip = "添加所选 Java" })) return .add;
+        if (components.button(@src(), if (compact) i18n.t().java.add_selected_compact else i18n.t().java.add_selected, .{ .standalone = true, .enabled = enabled and ui.selectedCount() != 0, .min_width = 0, .placement = .footer, .tag = "java-search-add", .tooltip = i18n.t().java.add_selected })) return .add;
     }
-    if (components.button(@src(), if (busy) "取消搜索" else if (compact) "搜索" else "搜索本机 Java", .{ .standalone = true, .enabled = enabled and (!busy or !ui.search_queued), .primary = !busy, .min_width = 0, .gravity_x = 1, .placement = .footer, .tag = "java-search-start", .tooltip = if (busy) "取消搜索" else "搜索本机 Java" })) return if (busy) .cancel else .search;
+    if (components.button(@src(), if (busy) i18n.t().java.cancel_search else if (compact) i18n.t().java.search_compact else i18n.t().java.search_local, .{ .standalone = true, .enabled = enabled and (!busy or !ui.search_queued), .primary = !busy, .min_width = 0, .gravity_x = 1, .placement = .footer, .tag = "java-search-start", .tooltip = if (busy) i18n.t().java.cancel_search else i18n.t().java.search_local })) return if (busy) .cancel else .search;
     return .none;
 }
 
@@ -523,13 +524,13 @@ fn drawDeleteConfirmation(ui: *Ui) void {
     const path = ui.delete_confirmation orelse return;
     var open = true;
     {
-        const modal = components.modalWithClose(@src(), "删除启动器下载的 Java", theme.style.dialogs.java_delete_height, &open);
+        const modal = components.modalWithClose(@src(), i18n.t().java.delete_modal_title, theme.style.dialogs.java_delete_height, &open);
         defer modal.deinit();
         // Reserve all actions before allowing the information to fill the remainder.
         {
             const actions = components.modalActions(@src(), 3);
             defer actions.deinit();
-            if (actions.action(@src(), 0, "仅移除条目", .{ .enabled = ui.interactive })) {
+            if (actions.action(@src(), 0, i18n.t().java.remove_entry_only, .{ .enabled = ui.interactive })) {
                 const owned = ui.allocator.dupe(u8, path) catch |err| {
                     ui.failure = err;
                     return;
@@ -540,14 +541,14 @@ fn drawDeleteConfirmation(ui: *Ui) void {
                 };
                 open = false;
             }
-            if (actions.action(@src(), 1, "删除 Java 文件", .{ .enabled = ui.interactive, .primary = true, .destructive = true })) {
+            if (actions.action(@src(), 1, i18n.t().java.delete_files, .{ .enabled = ui.interactive, .primary = true, .destructive = true })) {
                 ui.queueManagement(path, .delete_files) catch |err| {
                     ui.failure = err;
                     return;
                 };
                 open = false;
             }
-            if (actions.action(@src(), 2, "取消", .{})) open = false;
+            if (actions.action(@src(), 2, i18n.t().common.cancel, .{})) open = false;
         }
         const information = components.scrollBody(@src());
         defer information.deinit();
@@ -555,7 +556,7 @@ fn drawDeleteConfirmation(ui: *Ui) void {
         defer confirmation.deinit();
         components.text(@src(), path, theme.colors.muted);
         gap(@src(), theme.spacing.card_gap);
-        components.text(@src(), "删除文件只作用于经所有权凭据验证的 Java 安装目录。此操作无法撤销。", theme.colors.muted);
+        components.text(@src(), i18n.t().java.delete_modal_warning, theme.colors.muted);
     }
     if (!open) clearDeleteConfirmation(ui);
 }
@@ -570,39 +571,39 @@ fn drawSearch(ui: *Ui, manager: *java.Manager, enabled: bool) void {
     {
         const panel = components.formPanel(@src(), .{ .tag = "java-search-form" });
         defer panel.deinit();
-        components.fieldLabel(@src(), "搜索路径");
+        components.fieldLabel(@src(), i18n.t().java.search_path);
         const input_row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
         defer input_row.deinit();
         {
             var entry: dvui.TextEntryWidget = undefined;
-            entry.init(@src(), .{ .text = .{ .buffer = &ui.path_buffer } }, components.entryOptions("搜索路径", .{ .tag = "java-search-path", .gap_after = 0 }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0) }));
+            entry.init(@src(), .{ .text = .{ .buffer = &ui.path_buffer } }, components.entryOptions(i18n.t().java.search_path, .{ .tag = "java-search-path", .gap_after = 0 }).override(.{ .expand = .horizontal, .max_size_content = .width(0), .margin = R.all(0) }));
             entry.processEvents();
             theme.drawEntry(&entry, false);
             if (entry.text_changed and ui.picker_ticket != null) ui.picker_path_changed = true;
             const placeholder = components.EntryPlaceholder.capture(&entry, false);
             theme.deinitEntry(&entry);
-            placeholder.draw(@src(), "留空自动搜索系统常见路径");
+            placeholder.draw(@src(), i18n.t().java.search_path_placeholder);
         }
         if (ui.picker_service) |service| {
             _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
-            if (components.button(@src(), "浏览文件夹", .{ .enabled = enabled and !busy and ui.picker_ticket == null and !service.isBusy(), .placement = .footer, .tag = "java-search-browse" })) ui.enqueue(.browse_folder) catch |err| {
+            if (components.button(@src(), i18n.t().java.browse_folder, .{ .enabled = enabled and !busy and ui.picker_ticket == null and !service.isBusy(), .placement = .footer, .tag = "java-search-browse" })) ui.enqueue(.browse_folder) catch |err| {
                 ui.failure = err;
             };
         }
     }
     if (!ui.search_started and !busy) return;
     if (busy or ui.search_queued) {
-        components.text(@src(), "正在搜索…", theme.colors.muted);
+        components.text(@src(), i18n.t().java.searching, theme.colors.muted);
         return;
     }
-    if (components.shouldAlert(manager.searchFailure(), &ui.alerted_search_failure)) |err| components.alert(@src(), "搜索失败", failureMessage(err));
+    if (components.shouldAlert(manager.searchFailure(), &ui.alerted_search_failure)) |err| components.alert(@src(), i18n.t().java.search_failed_title, failureMessage(err));
     if (manager.searchFailure() != null) return;
     const results = manager.searchResults();
     ui.syncSelectionWithDefault(results, true) catch |err| {
         ui.failure = err;
         return;
     };
-    if (results.len == 0) components.emptyState(@src(), "未找到 Java，可修改搜索路径后重试。");
+    if (results.len == 0) components.emptyState(@src(), i18n.t().java.no_results);
     if (results.len != 0) {
         const list = dvui.box(@src(), .{}, .{ .expand = .horizontal, .padding = R.all(0), .margin = .{ .y = theme.spacing.card_gap }, .background = false });
         defer list.deinit();
@@ -655,7 +656,7 @@ fn drawSearch(ui: *Ui, manager: *java.Manager, enabled: bool) void {
                 }
                 _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.card_gap) });
                 if (is_reg) {
-                    dvui.labelNoFmt(@src(), "已注册", .{}, .{ .font = caption_font, .color_text = .{ .color = theme.colors.muted }, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false, .role = .none, .tab_index = 0 });
+                    dvui.labelNoFmt(@src(), i18n.t().java.registered_badge, .{}, .{ .font = caption_font, .color_text = .{ .color = theme.colors.muted }, .gravity_y = 0.5, .padding = R.all(0), .margin = R.all(0), .background = false, .role = .none, .tab_index = 0 });
                 } else {
                     components.selectionCheck(@src(), .{ .selected = checked, .enabled = enabled, .gap = 0, .gravity_y = 0.5 });
                 }
@@ -664,7 +665,7 @@ fn drawSearch(ui: *Ui, manager: *java.Manager, enabled: bool) void {
             if (enabled and !is_reg and card.clicked()) ui.search_selection[index] = !ui.search_selection[index];
         }
     }
-    if (components.shouldAlert(ui.add_failure, &ui.alerted_add_failure)) |err| components.alert(@src(), "添加失败", failureMessage(err));
+    if (components.shouldAlert(ui.add_failure, &ui.alerted_add_failure)) |err| components.alert(@src(), i18n.t().java.add_failed_title, failureMessage(err));
 }
 
 // Call only after the parent's entire draw, including floating widgets, is closed.
@@ -824,4 +825,3 @@ fn exerciseQueueAllocations(a: std.mem.Allocator) !void {
 test "deferred command ownership releases all partial allocations" {
     try @import("test_allocations").checkAllAllocationFailures(std.testing.allocator, exerciseQueueAllocations, .{});
 }
-

@@ -5,6 +5,7 @@ const game_launch = @import("../application/game_launch.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
 const toast = @import("toast.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 const row_height = theme.style.feedback.log_row_height;
 const clipboard_limit = 1024 * 1024;
@@ -125,7 +126,7 @@ pub const View = struct {
 
     /// Reserve navigation before the expanding sidebar.
     pub fn drawNavigationFooter(_: *View, _: *game_launch.Controller) bool {
-        return components.sidebarFooter(@src(), "返回主页", true);
+        return components.sidebarFooter(@src(), i18n.t().nav.back_home, true);
     }
 
     /// Draw inside the parent's utility menu, before draw renders the viewport.
@@ -140,7 +141,7 @@ pub const View = struct {
 
         const sessions = controller.sessionsList();
         if (sessions.len > 1) {
-            components.section(@src(), "游戏会话");
+            components.section(@src(), i18n.t().logs.sessions_section);
             const current_attempt = controller.snapshot().attempt_id;
             var s_idx = sessions.len;
             while (s_idx > 0) {
@@ -156,15 +157,16 @@ pub const View = struct {
             }
         }
 
-        components.section(@src(), "快捷筛选");
+        components.section(@src(), i18n.t().logs.quick_filters);
         var changed = false;
         const total_count = buffer.lineCount();
         const error_count = buffer.severityCount(.@"error") + buffer.severityCount(.fatal);
         const warn_and_error_count = buffer.severityCount(.warn) + error_count;
+        const tr = i18n.t().logs;
         const presets = .{
-            .{ FilterPreset.all, "logs-preset-all", "全部日志", total_count, dvui.entypo.list },
-            .{ FilterPreset.warnings_and_errors, "logs-preset-warn", "警告与错误", warn_and_error_count, dvui.entypo.info_with_circle },
-            .{ FilterPreset.errors_only, "logs-preset-error", "仅错误", error_count, dvui.entypo.cross },
+            .{ FilterPreset.all, "logs-preset-all", tr.preset_all, total_count, dvui.entypo.list },
+            .{ FilterPreset.warnings_and_errors, "logs-preset-warn", tr.preset_warn_error, warn_and_error_count, dvui.entypo.info_with_circle },
+            .{ FilterPreset.errors_only, "logs-preset-error", tr.preset_error_only, error_count, dvui.entypo.cross },
         };
         inline for (presets) |preset| {
             const label = if (preset[3] > 0) components.fmt("{s} ({d})", .{ preset[2], preset[3] }) else preset[2];
@@ -179,8 +181,8 @@ pub const View = struct {
 
         if (self.filterBar(buffer)) changed = true;
 
-        components.section(@src(), "显示");
-        _ = components.checkboxStyled(@src(), &self.follow_tail, "自动跟随最新输出", .{ .tag = "logs-filter-follow", .compact = true });
+        components.section(@src(), i18n.t().logs.display_section);
+        _ = components.checkboxStyled(@src(), &self.follow_tail, i18n.t().logs.auto_follow, .{ .tag = "logs-filter-follow", .compact = true });
 
         if (changed) {
             self.anchor = null;
@@ -309,7 +311,7 @@ pub const View = struct {
                 }
                 const visible = visibleRows(count, self.scroll.viewport.y, self.scroll.viewport.h);
                 for (indices[visible.first..visible.end], visible.first..) |index, row| self.drawLine(lines[index], row);
-                if (count == 0) dvui.labelNoFmt(@src(), if (lines.len == 0) "暂无日志输出" else "当前筛选条件下没有可显示的日志", .{}, .{ .padding = R.all(theme.spacing.panel_compact_padding), .color_text = .{ .color = theme.colors.muted } });
+                if (count == 0) dvui.labelNoFmt(@src(), if (lines.len == 0) i18n.t().logs.empty_no_output else i18n.t().logs.empty_filtered, .{}, .{ .padding = R.all(theme.spacing.panel_compact_padding), .color_text = .{ .color = theme.colors.muted } });
             }
         }
         if (copy.selected) self.copySelected(buffer);
@@ -329,12 +331,12 @@ pub const View = struct {
             defer title_row.deinit();
 
             if (error_count > 0) {
-                const error_label = components.fmt("定位错误 ({d})", .{error_count});
+                const error_label = i18n.fmt(i18n.t().logs.locate_errors_fmt, .{ .count = error_count });
                 const font = theme.captionFont();
                 var jump_btn: dvui.ButtonWidget = undefined;
                 jump_btn.init(@src(), .{ .draw_focus = true }, .{
                     .tag = "logs-jump-error",
-                    .label = .{ .text = "跳转到下一条错误日志" },
+                    .label = .{ .text = i18n.t().logs.jump_next_error_tip },
                     .font = font,
                     .gravity_x = 1,
                     .gravity_y = 0.5,
@@ -361,13 +363,13 @@ pub const View = struct {
                 const jump_rect = jump_btn.data().borderRectScale().r;
                 const jump_clicked = jump_btn.clicked();
                 jump_btn.deinit();
-                components.tooltip(@src(), jump_id, jump_rect, "跳转到下一条错误日志");
+                components.tooltip(@src(), jump_id, jump_rect, i18n.t().logs.jump_next_error_tip);
                 if (jump_clicked) {
                     self.jumpToNextError(buffer, indices);
                 }
             }
 
-            dvui.labelNoFmt(@src(), "游戏日志", .{ .ellipsize = true, .align_y = 0.5 }, .{
+            dvui.labelNoFmt(@src(), i18n.t().logs.title, .{ .ellipsize = true, .align_y = 0.5 }, .{
                 .font = theme.titleFont(),
                 .expand = .horizontal,
                 .max_size_content = .width(0),
@@ -379,12 +381,12 @@ pub const View = struct {
         }
 
         const phase_text = phaseLabel(snap.phase);
-        const follow_text = if (self.follow_tail) "实时跟随" else "已暂停滚动";
+        const follow_text = if (self.follow_tail) i18n.t().logs.following else i18n.t().logs.scroll_paused;
         const subtitle = if (snap.exit_code) |code|
             if (snap.version_id) |ver|
-                components.fmt("{s} (退出码 {d}) · {s} · {s}", .{ phase_text, code, ver, follow_text })
+                i18n.fmt(i18n.t().logs.subtitle_exit_ver_fmt, .{ .phase = phase_text, .code = code, .ver = ver, .follow = follow_text })
             else
-                components.fmt("{s} (退出码 {d}) · {s}", .{ phase_text, code, follow_text })
+                i18n.fmt(i18n.t().logs.subtitle_exit_fmt, .{ .phase = phase_text, .code = code, .follow = follow_text })
         else if (snap.version_id) |ver|
             components.fmt("{s} · {s} · {s}", .{ phase_text, ver, follow_text })
         else
@@ -410,14 +412,15 @@ pub const View = struct {
 
     fn filterBar(self: *View, buffer: *const logs.Buffer) bool {
         var changed = false;
-        components.section(@src(), "日志级别");
+        const tr = i18n.t().logs;
+        components.section(@src(), tr.severity_section);
         const severities = .{
-            .{ "追踪", "logs-filter-trace", logs.Severity.trace },
-            .{ "调试", "logs-filter-debug", logs.Severity.debug },
-            .{ "信息", "logs-filter-info", logs.Severity.info },
-            .{ "警告", "logs-filter-warning", logs.Severity.warn },
-            .{ "错误", "logs-filter-error", logs.Severity.@"error" },
-            .{ "致命", "logs-filter-fatal", logs.Severity.fatal },
+            .{ tr.sev_trace, "logs-filter-trace", logs.Severity.trace },
+            .{ tr.sev_debug, "logs-filter-debug", logs.Severity.debug },
+            .{ tr.sev_info, "logs-filter-info", logs.Severity.info },
+            .{ tr.sev_warn, "logs-filter-warning", logs.Severity.warn },
+            .{ tr.sev_error, "logs-filter-error", logs.Severity.@"error" },
+            .{ tr.sev_fatal, "logs-filter-fatal", logs.Severity.fatal },
         };
         inline for (severities, 0..) |item, i| {
             const sev_count = buffer.severityCount(item[2]);
@@ -429,8 +432,8 @@ pub const View = struct {
                 .compact = true,
             }) or changed;
         }
-        components.section(@src(), "输出流");
-        inline for (.{ "标准输出 (stdout)", "错误输出 (stderr)" }, .{ "logs-filter-stdout", "logs-filter-stderr" }, 0..) |name, tag, i| {
+        components.section(@src(), tr.stream_section);
+        inline for (.{ tr.stream_stdout, tr.stream_stderr }, .{ "logs-filter-stdout", "logs-filter-stderr" }, 0..) |name, tag, i| {
             changed = components.checkboxStyled(@src(), &self.filters.sources[i], name, .{ .tag = tag, .id_extra = i, .compact = true }) or changed;
         }
         return changed;
@@ -460,20 +463,20 @@ pub const View = struct {
                 .margin = .{ .x = theme.sizing.sidebar_action_gap },
                 .background = false,
             });
-            const clear_clicked = if (has_query) components.iconButton(@src(), "清空搜索", dvui.entypo.cross, .{ .standalone = true, .tag = "logs-search-clear", .enabled = true }) else false;
-            const previous = components.iconButton(@src(), "上一个匹配", dvui.entypo.chevron_up, .{ .standalone = true, .tag = "logs-search-prev", .enabled = has_query });
-            const next = components.iconButton(@src(), "下一个匹配", dvui.entypo.chevron_down, .{ .standalone = true, .tag = "logs-search-next", .enabled = has_query });
+            const clear_clicked = if (has_query) components.iconButton(@src(), i18n.t().logs.clear_search, dvui.entypo.cross, .{ .standalone = true, .tag = "logs-search-clear", .enabled = true }) else false;
+            const previous = components.iconButton(@src(), i18n.t().logs.prev_match, dvui.entypo.chevron_up, .{ .standalone = true, .tag = "logs-search-prev", .enabled = has_query });
+            const next = components.iconButton(@src(), i18n.t().logs.next_match, dvui.entypo.chevron_down, .{ .standalone = true, .tag = "logs-search-next", .enabled = has_query });
             navigation.deinit();
 
             var input: dvui.TextEntryWidget = undefined;
-            input.init(@src(), .{ .text = .{ .buffer = &self.query } }, components.entryOptions("搜索日志", .{ .tag = "logs-search-entry", .gap_after = 0, .standalone = true }));
+            input.init(@src(), .{ .text = .{ .buffer = &self.query } }, components.entryOptions(i18n.t().logs.search_label, .{ .tag = "logs-search-entry", .gap_after = 0, .standalone = true }));
             input.processEvents();
             theme.drawEntry(&input, true);
             const placeholder = components.EntryPlaceholder.capture(&input, false);
             const changed = input.text_changed;
             const submitted = input.enter_pressed;
             theme.deinitEntry(&input);
-            placeholder.draw(@src(), "搜索日志关键词…");
+            placeholder.draw(@src(), i18n.t().logs.search_placeholder);
 
             if (clear_clicked) {
                 self.query = @splat(0);
@@ -497,9 +500,9 @@ pub const View = struct {
         if (std.mem.sliceTo(&self.query, 0).len != 0 and self.search_status != .none) {
             const message: []const u8 = switch (self.search_status) {
                 .none => "",
-                .found => "已定位到匹配行（按回车继续查找）",
-                .no_match => "当前筛选条件下无匹配结果",
-                .boundary => "已到达匹配边界",
+                .found => i18n.t().logs.search_found,
+                .no_match => i18n.t().logs.search_no_match,
+                .boundary => i18n.t().logs.search_boundary,
             };
             const color = switch (self.search_status) {
                 .found => theme.colors.accent,
@@ -520,7 +523,7 @@ pub const View = struct {
         const side = theme.sizing.icon_button;
         const gap = std.math.clamp((row.data().contentRect().w - 5 * side) / 4, 0, theme.spacing.row_gap);
         const step = side + gap;
-        const latest = components.iconButton(@src(), if (self.follow_tail) "正在跟随最新日志" else "跳转到最新日志", dvui.entypo.chevron_down, .{
+        const latest = components.iconButton(@src(), if (self.follow_tail) i18n.t().logs.following_latest else i18n.t().logs.jump_latest, dvui.entypo.chevron_down, .{
             .standalone = true,
             .selected = self.follow_tail,
             .tag = "logs-jump-latest",
@@ -534,20 +537,20 @@ pub const View = struct {
             self.follow_tail = true;
             self.scroll.velocity = .{};
         }
-        const selected = components.iconButton(@src(), "复制选中行", dvui.entypo.copy, .{
+        const selected = components.iconButton(@src(), i18n.t().logs.copy_selected, dvui.entypo.copy, .{
             .standalone = true,
             .tag = "logs-copy-line",
             .enabled = self.selected != null,
             .rect = .{ .x = step, .y = 0, .w = side, .h = side },
         });
-        const copy_all_label = if (self.filters.isFiltered()) "复制当前筛选日志" else "复制全部日志";
+        const copy_all_label = if (self.filters.isFiltered()) i18n.t().logs.copy_filtered else i18n.t().logs.copy_all;
         const visible = components.iconButton(@src(), copy_all_label, dvui.entypo.documents, .{
             .standalone = true,
             .tag = "logs-copy-output",
             .enabled = visible_count != 0,
             .rect = .{ .x = 2 * step, .y = 0, .w = side, .h = side },
         });
-        if (components.iconButton(@src(), "清空日志", dvui.entypo.trash, .{
+        if (components.iconButton(@src(), i18n.t().logs.clear_logs, dvui.entypo.trash, .{
             .standalone = true,
             .tag = "logs-clear-output",
             .enabled = buffer.lineCount() != 0,
@@ -557,7 +560,7 @@ pub const View = struct {
             self.pending_attempt = snap.attempt_id;
         }
         const can_stop = snap.phase == .preparing or snap.phase == .running;
-        if (components.iconButton(@src(), "停止游戏", dvui.entypo.controller_stop, .{
+        if (components.iconButton(@src(), i18n.t().logs.stop_game, dvui.entypo.controller_stop, .{
             .standalone = true,
             .destructive = can_stop,
             .tag = "logs-stop-game",
@@ -632,7 +635,7 @@ pub const View = struct {
             .color_fill = .{ .color = if (selected) theme.style.colors.pressed_surface else if (matched) theme.style.colors.log_match else theme.style.colors.transparent },
             .color_fill_hover = .{ .color = if (selected) theme.style.colors.pressed_surface else if (matched) theme.style.colors.log_match else theme.colors.selected_surface },
             .color_fill_press = .{ .color = if (matched and !selected) theme.style.colors.log_match else theme.style.colors.pressed_surface },
-            .label = .{ .text = "日志行" },
+            .label = .{ .text = i18n.t().logs.log_line_role },
         });
         defer button.deinit();
         button.processEvents();
@@ -642,7 +645,7 @@ pub const View = struct {
         dvui.labelNoFmt(@src(), severityShortTag(line.severity), .{ .align_y = 0.5 }, opts.override(.{ .rect = .{ .x = 48, .y = 0, .w = 34, .h = row_height }, .color_text = .{ .color = severityColor(line.severity) } }));
         const expanded = expandTabsForDisplay(dvui.currentWindow().arena(), line.text);
         const display_text = if (line.truncated)
-            components.fmt("[截断] {s}", .{expanded})
+            i18n.fmt(i18n.t().logs.truncated_fmt, .{ .text = expanded })
         else if (line.invalid_utf8)
             components.fmt("[UTF] {s}", .{expanded})
         else
@@ -694,7 +697,7 @@ pub const View = struct {
             .rect = .{ .x = x, .y = y, .w = menu_w, .h = menu_h },
             .tag = "logs-context-menu",
             .role = .menu,
-            .label = .{ .text = "日志操作" },
+            .label = .{ .text = i18n.t().logs.log_actions_role },
             .border = R.all(1),
             .corners = .all(theme.controlRadius()),
             .padding = R.all(pad),
@@ -715,18 +718,18 @@ pub const View = struct {
         });
         defer menu_col.deinit();
 
-        if (drawContextMenuItem(0, "logs-ctx-copy-line", "复制此行", dvui.entypo.copy, item_h, true)) {
+        if (drawContextMenuItem(0, "logs-ctx-copy-line", i18n.t().logs.ctx_copy_line, dvui.entypo.copy, item_h, true)) {
             self.selected = line_id;
             self.copySelected(buffer);
             self.closeContextMenu();
             return;
         }
-        if (drawContextMenuItem(1, "logs-ctx-copy-filtered", "复制当前筛选日志", dvui.entypo.documents, item_h, indices.len > 0)) {
+        if (drawContextMenuItem(1, "logs-ctx-copy-filtered", i18n.t().logs.copy_filtered, dvui.entypo.documents, item_h, indices.len > 0)) {
             self.copyLines(buffer.lines(), true);
             self.closeContextMenu();
             return;
         }
-        if (drawContextMenuItem(2, "logs-ctx-copy-all", "复制全部日志", dvui.entypo.archive, item_h, buffer.lineCount() > 0)) {
+        if (drawContextMenuItem(2, "logs-ctx-copy-all", i18n.t().logs.copy_all, dvui.entypo.archive, item_h, buffer.lineCount() > 0)) {
             self.copyLines(buffer.lines(), false);
             self.closeContextMenu();
             return;
@@ -744,12 +747,12 @@ pub const View = struct {
         });
         divider.deinit();
 
-        if (drawContextMenuItem(3, "logs-ctx-next-error", "跳转下一条错误", dvui.entypo.chevron_down, item_h, buffer.errorIds().len > 0)) {
+        if (drawContextMenuItem(3, "logs-ctx-next-error", i18n.t().logs.ctx_next_error, dvui.entypo.chevron_down, item_h, buffer.errorIds().len > 0)) {
             self.jumpToNextError(buffer, indices);
             self.closeContextMenu();
             return;
         }
-        if (drawContextMenuItem(4, "logs-ctx-follow", "跟随最新输出", dvui.entypo.cw, item_h, buffer.lineCount() > 0)) {
+        if (drawContextMenuItem(4, "logs-ctx-follow", i18n.t().logs.ctx_follow, dvui.entypo.cw, item_h, buffer.lineCount() > 0)) {
             self.jump = null;
             self.anchor = null;
             self.anchor_fraction = 0;
@@ -772,7 +775,7 @@ pub const View = struct {
         }
         for (ids[0..bins], 0..) |maybe_id, bin| {
             const id = maybe_id orelse continue;
-            const name = try std.fmt.allocPrint(dvui.currentWindow().arena(), "错误日志 · 第 {d} 行", .{id});
+            const name = i18n.fmt(i18n.t().logs.error_marker_fmt, .{ .line = id });
             var marker: dvui.ButtonWidget = undefined;
             marker.init(@src(), .{ .draw_focus = false }, .{
                 .id_extra = bin,
@@ -803,7 +806,7 @@ pub const View = struct {
         const text = utf8Prefix(line.text, clipboard_limit);
         dvui.clipboardTextSet(text);
         self.copy_status = if (text.len < line.text.len) .limited else .copied;
-        if (text.len < line.text.len) toast.warning("已复制当前行（超过 1 MB 已截断）") else toast.success("已复制当前日志行");
+        if (text.len < line.text.len) toast.warning(i18n.t().logs.toast_line_truncated) else toast.success(i18n.t().logs.toast_line_copied);
     }
 
     fn copyLines(self: *View, lines: []const logs.Line, filtered: bool) void {
@@ -829,7 +832,7 @@ pub const View = struct {
         }
         dvui.clipboardTextSet(memory[0..used]);
         self.copy_status = if (limited) .limited else .copied;
-        if (limited) toast.warning("已复制日志（超过 1 MB 已截断）") else toast.success("已复制日志到剪贴板");
+        if (limited) toast.warning(i18n.t().logs.toast_logs_truncated) else toast.success(i18n.t().logs.toast_logs_copied);
     }
 
     fn status(self: *View, controller: *game_launch.Controller, visible_count: usize) !void {
@@ -839,24 +842,25 @@ pub const View = struct {
         const arena = dvui.currentWindow().arena();
         const total = buffer.lineCount();
         const kib = buffer.byteCount() / 1024;
+        const tr = i18n.t().logs;
         const base = if (visible_count != total)
-            try std.fmt.allocPrint(arena, "显示 {d} / {d} 行 · {d} KiB", .{ visible_count, total, kib })
+            i18n.fmtAlloc(arena, tr.footer_filtered_fmt, .{ .visible = visible_count, .total = total, .kib = kib })
         else
-            try std.fmt.allocPrint(arena, "共 {d} 行 · {d} KiB", .{ total, kib });
+            i18n.fmtAlloc(arena, tr.footer_total_fmt, .{ .total = total, .kib = kib });
         const with_dropped = if (health.dropped_packets > 0)
-            try std.fmt.allocPrint(arena, "{s} · 丢弃 {d} 包", .{ base, health.dropped_packets })
+            i18n.fmtAlloc(arena, tr.footer_dropped_fmt, .{ .base = base, .dropped = health.dropped_packets })
         else
             base;
         const summary = switch (self.copy_status) {
             .none => with_dropped,
-            .copied => try std.fmt.allocPrint(arena, "{s} · 已复制到剪贴板", .{with_dropped}),
-            .limited => try std.fmt.allocPrint(arena, "{s} · 已复制前 1 MiB", .{with_dropped}),
+            .copied => i18n.fmtAlloc(arena, tr.footer_copied_fmt, .{ .base = with_dropped }),
+            .limited => i18n.fmtAlloc(arena, tr.footer_limited_fmt, .{ .base = with_dropped }),
         };
         statusText(@src(), summary, if (self.copy_status != .none) theme.colors.accent else theme.colors.muted, .{ .y = 4 }, 0);
         const failures = .{ health.disk_failure, health.capture_failure, health.view_failure, snap.failure };
-        inline for (.{ "磁盘写入失败", "日志捕获失败", "视图异常", "启动失败" }, 0..) |name, i| {
+        inline for (.{ tr.err_disk_write, tr.err_capture, tr.err_view, tr.err_launch }, 0..) |name, i| {
             if (failures[i]) |failure| {
-                const text = try std.fmt.allocPrint(arena, "{s}：{s}", .{ name, @errorName(failure) });
+                const text = i18n.fmtAlloc(arena, tr.err_detail_fmt, .{ .name = name, .err = @errorName(failure) });
                 statusText(@src(), text, severityColor(.@"error"), R.all(0), i + 1);
             }
         }
@@ -911,12 +915,13 @@ fn drawContextMenuItem(id_extra: usize, tag: []const u8, label: []const u8, icon
 }
 
 fn phaseLabel(phase: game_launch.Phase) []const u8 {
+    const tr = i18n.t().logs;
     return switch (phase) {
-        .idle => "空闲",
-        .preparing => "准备启动",
-        .running => "运行中",
-        .exited => "已退出",
-        .failed => "启动失败",
+        .idle => tr.phase_idle,
+        .preparing => tr.phase_preparing,
+        .running => tr.phase_running,
+        .exited => tr.phase_exited,
+        .failed => tr.phase_failed,
     };
 }
 

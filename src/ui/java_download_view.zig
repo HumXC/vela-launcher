@@ -6,6 +6,7 @@ const java_download = @import("../core/java_download.zig");
 const java_download_controller = @import("../application/java_download_controller.zig");
 const tasks = @import("../core/tasks.zig");
 const task_view = @import("instance_task_view.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 
 const Command = union(enum) { start: java_download_controller.Request, cancel };
@@ -102,12 +103,12 @@ fn selectors(ui: *Ui, locked: bool) void {
     {
         const vendor = fields.cell(@src(), 0);
         defer vendor.deinit();
-        components.fieldLabel(@src(), "发行商");
+        components.fieldLabel(@src(), i18n.t().java.vendor);
         if (locked) {
-            lockedValue(@src(), "发行商", vendorName(ui.vendor), "java-download-vendor");
+            lockedValue(@src(), i18n.t().java.vendor, vendorName(ui.vendor), "java-download-vendor");
         } else {
             var vendor_index: usize = if (ui.vendor == .azul) 0 else 1;
-            if (components.dropdown(@src(), "发行商", &.{ "Azul Zulu CA", "Microsoft OpenJDK" }, .{ .choice = &vendor_index }, .{}, .{ .tag = "java-download-vendor", .margin = R.all(0) })) {
+            if (components.dropdown(@src(), i18n.t().java.vendor, &.{ "Azul Zulu CA", "Microsoft OpenJDK" }, .{ .choice = &vendor_index }, .{}, .{ .tag = "java-download-vendor", .margin = R.all(0) })) {
                 ui.vendor = if (vendor_index == 0) .azul else .microsoft;
                 if (!java_download.supported(ui.vendor, ui.major)) ui.major = 21;
             }
@@ -116,9 +117,9 @@ fn selectors(ui: *Ui, locked: bool) void {
     {
         const major = fields.cell(@src(), 1);
         defer major.deinit();
-        components.fieldLabel(@src(), "版本");
+        components.fieldLabel(@src(), i18n.t().java.version);
         if (locked) {
-            lockedValue(@src(), "版本", frameFmt("Java {d}", .{ui.major}), "java-download-major");
+            lockedValue(@src(), i18n.t().java.version, frameFmt("Java {d}", .{ui.major}), "java-download-major");
         } else {
             const major_values = java_download.vendorMajors(ui.vendor);
             var labels: [java_download.majors.len][]const u8 = undefined;
@@ -130,26 +131,27 @@ fn selectors(ui: *Ui, locked: bool) void {
                     break;
                 }
             }
-            if (components.dropdown(@src(), "版本", labels[0..major_values.len], .{ .choice = &major_index }, .{}, .{ .tag = "java-download-major", .margin = R.all(0) })) ui.major = major_values[major_index];
+            if (components.dropdown(@src(), i18n.t().java.version, labels[0..major_values.len], .{ .choice = &major_index }, .{}, .{ .tag = "java-download-major", .margin = R.all(0) })) ui.major = major_values[major_index];
         }
     }
 }
 
 fn stageName(stage: tasks.Stage) []const u8 {
+    const j = i18n.t().java;
     return switch (stage) {
-        .queued => "等待开始",
-        .metadata => "获取下载信息",
-        .downloading => "正在下载",
-        .verifying => "校验下载文件",
-        .extracting => "解压文件",
-        .installing => "保存运行环境",
-        .scanning => "验证 Java",
-        .finalizing => "完成处理",
-        .backing_up => "正在备份",
-        .restoring => "正在恢复",
-        .copying => "正在复制",
-        .launching => "正在启动",
-        .playing => "正在运行",
+        .queued => j.stage_queued,
+        .metadata => j.stage_metadata,
+        .downloading => j.stage_downloading,
+        .verifying => j.stage_verifying,
+        .extracting => j.stage_extracting,
+        .installing => j.stage_installing,
+        .scanning => j.stage_scanning,
+        .finalizing => j.stage_finalizing,
+        .backing_up => j.stage_backing_up,
+        .restoring => j.stage_restoring,
+        .copying => j.stage_copying,
+        .launching => j.stage_launching,
+        .playing => j.stage_playing,
     };
 }
 
@@ -166,18 +168,18 @@ fn progressText(buffer: []u8, progress: tasks.Progress) ![]const u8 {
         var total_buffer: [48]u8 = undefined;
         const received = try task_view.formatBytes(&received_buffer, progress.completed);
         if (progress.total) |total| {
-            return std.fmt.bufPrint(buffer, "已接收 {s} / {s}", .{ received, try task_view.formatBytes(&total_buffer, total) });
+            return i18n.fmtBuf(buffer, i18n.t().java.progress_received_of, .{ .received = received, .total = try task_view.formatBytes(&total_buffer, total) });
         }
-        return std.fmt.bufPrint(buffer, "已接收 {s}，总量未知", .{received});
+        return i18n.fmtBuf(buffer, i18n.t().java.progress_received_unknown, .{ .received = received });
     }
-    if (progress.total) |total| return std.fmt.bufPrint(buffer, "进度 {d} / {d}", .{ progress.completed, total });
-    return std.fmt.bufPrint(buffer, "进度 {d}，总量未知", .{progress.completed});
+    if (progress.total) |total| return i18n.fmtBuf(buffer, i18n.t().java.progress_count_of, .{ .completed = progress.completed, .total = total });
+    return i18n.fmtBuf(buffer, i18n.t().java.progress_count_unknown, .{ .completed = progress.completed });
 }
 
 fn speedText(buffer: []u8, phase: java_download_controller.Phase, stage: tasks.Stage, speed: f64, cancel_requested: bool) !?[]const u8 {
     if (phase != .running or stage != .downloading or cancel_requested) return null;
     var speed_buffer: [48]u8 = undefined;
-    return try std.fmt.bufPrint(buffer, "速度：{s}", .{try task_view.formatSpeed(&speed_buffer, speed, true)});
+    return try i18n.fmtBuf(buffer, i18n.t().java.speed_fmt, .{ .speed = try task_view.formatSpeed(&speed_buffer, speed, true) });
 }
 
 fn status(snapshot: java_download_controller.Snapshot, cancel_requested: bool) void {
@@ -188,7 +190,7 @@ fn status(snapshot: java_download_controller.Snapshot, cancel_requested: bool) v
     switch (snapshot.phase) {
         .idle => {},
         .running => {
-            text(@src(), if (cancel_requested) "正在取消…" else stageName(snapshot.progress.stage), false);
+            text(@src(), if (cancel_requested) i18n.t().java.canceling else stageName(snapshot.progress.stage), false);
             gap(@src(), theme.spacing.row_gap);
             dvui.progress(@src(), .{ .percent = progressFraction(snapshot.progress) }, .{ .expand = .horizontal, .min_size_content = .{ .h = theme.style.feedback.progress_height }, .margin = R.all(0) });
             gap(@src(), theme.spacing.row_gap);
@@ -200,41 +202,41 @@ fn status(snapshot: java_download_controller.Snapshot, cancel_requested: bool) v
             }
         },
         .complete => {
-            if (snapshot.installed == null) feedback(@src(), "处理已结束，但没有已下载的 Java 运行环境。", theme.colors.warning);
+            if (snapshot.installed == null) feedback(@src(), i18n.t().java.complete_no_runtime, theme.colors.warning);
         },
-        .canceled => text(@src(), "已取消下载", true),
+        .canceled => text(@src(), i18n.t().java.download_canceled, true),
         .failed => {
             if (snapshot.failure) |err| {
                 feedback(@src(), failureMessage(err), theme.colors.danger);
             } else {
-                feedback(@src(), "下载失败，请重试。", theme.colors.danger);
+                feedback(@src(), i18n.t().java.download_failed_retry, theme.colors.danger);
             }
         },
     }
     if (snapshot.release) |release| {
         gap(@src(), theme.spacing.row_gap);
-        text(@src(), frameFmt("运行环境版本：{s}", .{release.version}), true);
+        text(@src(), i18n.fmt(i18n.t().java.runtime_version_fmt, .{ .version = release.version }), true);
     }
     if (snapshot.installed) |installed| {
         gap(@src(), theme.spacing.card_gap);
         if (snapshot.probe_failure != null or installed.status == .unusable) {
-            feedback(@src(), "已下载，但 Java 不可用；文件已保留。", theme.colors.warning);
+            feedback(@src(), i18n.t().java.installed_unusable, theme.colors.warning);
         } else if (installed.status == .installed_unverified) {
-            feedback(@src(), "已下载，尚未验证；不能作为可用 Java。", theme.colors.warning);
+            feedback(@src(), i18n.t().java.installed_unverified, theme.colors.warning);
         } else if (snapshot.registered) {
-            text(@src(), "下载完成，Java 已验证并添加到管理列表。", false);
+            text(@src(), i18n.t().java.installed_registered, false);
         } else {
-            feedback(@src(), "已下载并验证，但未添加到 Java 管理列表。", theme.colors.warning);
+            feedback(@src(), i18n.t().java.installed_unregistered, theme.colors.warning);
         }
         gap(@src(), theme.spacing.row_gap);
-        text(@src(), "保留目录", true);
+        text(@src(), i18n.t().java.kept_directory, true);
         text(@src(), installed.directory, true);
         gap(@src(), theme.spacing.row_gap);
-        text(@src(), "Java 路径", true);
+        text(@src(), i18n.t().java.java_path, true);
         text(@src(), installed.java_path, true);
     }
-    if (snapshot.probe_failure) |err| feedback(@src(), frameFmt("Java 验证失败：{s}", .{failureMessage(err)}), theme.colors.danger);
-    if (snapshot.registration_failure) |err| feedback(@src(), frameFmt("添加到管理列表失败：{s}", .{failureMessage(err)}), theme.colors.danger);
+    if (snapshot.probe_failure) |err| feedback(@src(), i18n.fmt(i18n.t().java.probe_failed_fmt, .{ .err = failureMessage(err) }), theme.colors.danger);
+    if (snapshot.registration_failure) |err| feedback(@src(), i18n.fmt(i18n.t().java.registration_failed_fmt, .{ .err = failureMessage(err) }), theme.colors.danger);
 }
 
 /// Reset presentation admission before drawing any page. Navigation does not cancel work.
@@ -253,19 +255,22 @@ pub const Action = enum { none, start, cancel };
 /// Reserve the fixed footer; capture form values after its input is processed.
 pub fn drawActions(ui: *Ui, controller: *java_download_controller.Controller, enabled: bool) Action {
     const snapshot = controller.snapshot();
-    const platform_hint = if (controller.hostPlatform()) |platform| frameFmt("下载适用于 {s} · {s} 的 Java", .{ switch (platform.os) {
-        .linux => "Linux",
-        .windows => "Windows",
-        .macos => "macOS",
-    }, switch (platform.arch) {
-        .x64 => "x64",
-        .aarch64 => "ARM64",
-    } }) else |_| "当前平台不受支持";
+    const platform_hint = if (controller.hostPlatform()) |platform| i18n.fmt(i18n.t().java.download_for_platform, .{
+        .os = switch (platform.os) {
+            .linux => "Linux",
+            .windows => "Windows",
+            .macos => "macOS",
+        },
+        .arch = switch (platform.arch) {
+            .x64 => "x64",
+            .aarch64 => "ARM64",
+        },
+    }) else |_| i18n.t().java.platform_unsupported;
     const busy = snapshot.phase == .running or ui.pending != null;
     const supported = if (controller.hostPlatform()) |_| true else |_| false;
     if (snapshot.phase == .running) {
-        if (components.button(@src(), "取消下载", .{ .standalone = true, .enabled = enabled and !ui.cancel_requested, .gravity_x = 1, .placement = .footer, .tag = "java-download-cancel" })) return .cancel;
-    } else if (components.button(@src(), "下载 Java", .{ .standalone = true, .enabled = enabled and !busy and supported, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "java-download-start", .tooltip = platform_hint })) return .start;
+        if (components.button(@src(), i18n.t().java.cancel_download, .{ .standalone = true, .enabled = enabled and !ui.cancel_requested, .gravity_x = 1, .placement = .footer, .tag = "java-download-cancel" })) return .cancel;
+    } else if (components.button(@src(), i18n.t().java.download_java, .{ .standalone = true, .enabled = enabled and !busy and supported, .primary = true, .gravity_x = 1, .placement = .footer, .tag = "java-download-start", .tooltip = platform_hint })) return .start;
     return .none;
 }
 
@@ -283,7 +288,7 @@ fn drawBody(ui: *Ui, controller: *java_download_controller.Controller, enabled: 
     const busy = snapshot.phase == .running or ui.pending != null;
     selectors(ui, !enabled or busy);
     if (controller.hostPlatform()) |_| {} else |err| {
-        feedback(@src(), frameFmt("当前平台不受支持：{s}", .{failureMessage(err)}), theme.colors.warning);
+        feedback(@src(), i18n.fmt(i18n.t().java.platform_unsupported_fmt, .{ .err = failureMessage(err) }), theme.colors.warning);
     }
     if (ui.failure) |err| feedback(@src(), failureMessage(err), theme.colors.danger);
     status(snapshot, ui.cancel_requested);
@@ -292,11 +297,11 @@ fn drawBody(ui: *Ui, controller: *java_download_controller.Controller, enabled: 
 fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");
     return switch (err) {
-        error.UnsupportedRelease, error.UnsupportedPlatform => "当前平台或版本不受支持。",
-        error.JavaHidden => "该 Java 已被隐藏，请先恢复显示。",
-        error.TooManyRuntimes => "已注册的 Java 数量已达上限。",
-        error.InvalidJavaRuntime, error.InvalidJavaExecutable, error.InvalidJavaVersion => "下载的 Java 无法正常运行或版本无效。",
-        error.JavaArchitectureMismatch => "Java 架构与当前系统不匹配。",
+        error.UnsupportedRelease, error.UnsupportedPlatform => i18n.t().java.err_unsupported_release,
+        error.JavaHidden => i18n.t().java.err_hidden,
+        error.TooManyRuntimes => i18n.t().java.err_too_many_registered,
+        error.InvalidJavaRuntime, error.InvalidJavaExecutable, error.InvalidJavaVersion => i18n.t().java.err_invalid_runtime,
+        error.JavaArchitectureMismatch => i18n.t().java.err_arch_mismatch,
         else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }

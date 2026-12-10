@@ -8,6 +8,7 @@ const java_runtime = @import("../core/java_runtime.zig");
 const java_download = @import("../core/java_download.zig");
 const creation = @import("../application/instance_creation_controller.zig");
 const preview_types = @import("../application/version_preview_types.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 const fmt = components.fmt;
 
@@ -100,9 +101,9 @@ pub const State = struct {
 
     pub fn confirmButtonLabel(self: *const State, buf: []u8) []const u8 {
         if (self.kind == .download and self.download_major > 0) {
-            return std.fmt.bufPrint(buf, "安装 Java {d} 并创建实例", .{self.download_major}) catch "创建实例";
+            return i18n.fmtBuf(buf, i18n.t().java.install_and_create, .{ .major = self.download_major }) catch i18n.t().java.create_instance;
         }
-        return "创建实例";
+        return i18n.t().java.create_instance;
     }
 
     pub fn sync(self: *State, required_major: ?u32, registered: []const java_manager.Runtime) void {
@@ -154,9 +155,9 @@ pub const State = struct {
 
 fn downloadLabel(major: u8, recommended: ?u8) []const u8 {
     if (recommended != null and major == recommended.?) {
-        return fmt("下载并安装 Java {d}（推荐）", .{major});
+        return i18n.fmt(i18n.t().java.download_install_recommended, .{ .major = major });
     }
-    return fmt("下载并安装 Java {d}", .{major});
+    return i18n.fmt(i18n.t().java.download_install, .{ .major = major });
 }
 
 fn localLabel(runtime: java_manager.Runtime) []const u8 {
@@ -167,7 +168,7 @@ fn localLabel(runtime: java_manager.Runtime) []const u8 {
 fn computeSelection(state: *const State, req: u32, registered: []const java_manager.Runtime, auto_local: ?java_manager.Runtime, rec: ?u8) struct { index: ?usize, label: []const u8 } {
     var idx: usize = 0;
     if (auto_local) |local| {
-        const auto_text = fmt("自动选择（Java {d} · 已安装）", .{local.major});
+        const auto_text = i18n.fmt(i18n.t().java.auto_select_installed, .{ .major = local.major });
         if (state.kind == .auto) return .{ .index = idx, .label = auto_text };
         idx += 1;
         for (registered) |runtime| {
@@ -200,8 +201,8 @@ fn computeSelection(state: *const State, req: u32, registered: []const java_mana
         }
         idx += 1;
     }
-    if (state.kind == .skip) return .{ .index = idx, .label = "不安装" };
-    return .{ .index = null, .label = "自动选择" };
+    if (state.kind == .skip) return .{ .index = idx, .label = i18n.t().java.do_not_install };
+    return .{ .index = null, .label = i18n.t().java.auto_select };
 }
 
 pub fn draw(
@@ -224,19 +225,19 @@ pub fn draw(
     });
     defer card.deinit();
 
-    components.fieldLabel(@src(), "Java 运行时");
+    components.fieldLabel(@src(), i18n.t().java.runtime_label);
     const control_options = theme.controlOptions(theme.bodyFont().lineHeight());
 
     if (req_opt == null) {
-        _ = components.disabledDropdown(@src(), "自动选择", control_options.override(.{
+        _ = components.disabledDropdown(@src(), i18n.t().java.auto_select, control_options.override(.{
             .tag = fmt("{s}-java-picker", .{tag_prefix}),
-            .label = .{ .text = "Java 运行时" },
+            .label = .{ .text = i18n.t().java.runtime_label },
             .expand = .horizontal,
             .max_size_content = .width(0),
             .margin = R.all(0),
         }));
         const preview_matches = if (preview.version) |v| minecraft_version != null and std.mem.eql(u8, v, minecraft_version.?) else false;
-        components.hint(@src(), if (preview_matches and preview.phase == .failed) "目标 Java 版本暂时无法读取，将自动选择兼容版本。" else "正在读取目标 Java 版本…");
+        components.hint(@src(), if (preview_matches and preview.phase == .failed) i18n.t().java.preview_failed_hint else i18n.t().java.preview_loading_hint);
         return;
     }
 
@@ -260,7 +261,7 @@ pub fn draw(
             if (arena.alloc(ChoiceAction, max_entries)) |actions_buf| {
                 var count: usize = 0;
                 if (auto_local) |local| {
-                    labels_buf[count] = fmt("自动选择（Java {d} · 已安装）", .{local.major});
+                    labels_buf[count] = i18n.fmt(i18n.t().java.auto_select_installed, .{ .major = local.major });
                     actions_buf[count] = .auto;
                     count += 1;
                     for (registered) |runtime| {
@@ -288,7 +289,7 @@ pub fn draw(
                         actions_buf[count] = .{ .local = runtime.path };
                         count += 1;
                     }
-                    labels_buf[count] = "不安装";
+                    labels_buf[count] = i18n.t().java.do_not_install;
                     actions_buf[count] = .skip;
                     count += 1;
                 }
@@ -297,9 +298,9 @@ pub fn draw(
             } else |_| {}
         } else |_| {}
         var selected: ?usize = selection.index;
-        if (components.dropdown(@src(), "Java 运行时", labels_slice, .{ .choice_nullable = &selected }, .{ .placeholder = selection.label }, control_options.override(.{
+        if (components.dropdown(@src(), i18n.t().java.runtime_label, labels_slice, .{ .choice_nullable = &selected }, .{ .placeholder = selection.label }, control_options.override(.{
             .tag = fmt("{s}-java-picker", .{tag_prefix}),
-            .label = .{ .text = "Java 运行时" },
+            .label = .{ .text = i18n.t().java.runtime_label },
             .expand = .horizontal,
             .max_size_content = .width(0),
             .margin = R.all(0),
@@ -318,13 +319,12 @@ pub fn draw(
     } else {
         _ = components.disabledDropdown(@src(), selection.label, control_options.override(.{
             .tag = fmt("{s}-java-picker", .{tag_prefix}),
-            .label = .{ .text = "Java 运行时" },
+            .label = .{ .text = i18n.t().java.runtime_label },
             .expand = .horizontal,
             .max_size_content = .width(0),
             .margin = R.all(0),
         }));
     }
-
 }
 
 test "java creation picker defaults to auto when compatible local runtime exists" {

@@ -456,6 +456,226 @@ pub const Accounts = struct {
     err_cred_store_unavailable: []const u8,
 };
 
+pub const Java = struct {
+    acquire_java: []const u8,
+    registered_section: []const u8,
+    empty: []const u8,
+    hidden_group: []const u8,
+    tab_download: []const u8,
+    tab_local: []const u8,
+    open_folder: []const u8,
+    unhide: []const u8,
+    hide: []const u8,
+    remove: []const u8,
+    op_failed_title: []const u8,
+    busy_hint: []const u8,
+    deleting_hint: []const u8,
+    cancel_delete: []const u8,
+    delete_incomplete_title: []const u8,
+    delete_files_gone_save_failed: []const u8,
+    removed_hint: []const u8,
+    delete_canceled_hint: []const u8,
+    vendor: []const u8,
+    version: []const u8,
+    path: []const u8,
+    missing_path_warning: []const u8,
+    hidden_status: []const u8,
+    add_selected_compact: []const u8,
+    add_selected: []const u8,
+    cancel_search: []const u8,
+    search_compact: []const u8,
+    search_local: []const u8,
+    delete_modal_title: []const u8,
+    remove_entry_only: []const u8,
+    delete_files: []const u8,
+    delete_modal_warning: []const u8,
+    search_path: []const u8,
+    search_path_placeholder: []const u8,
+    browse_folder: []const u8,
+    searching: []const u8,
+    search_failed_title: []const u8,
+    no_results: []const u8,
+    registered_badge: []const u8,
+    add_failed_title: []const u8,
+    picker_title: []const u8,
+    stage_queued: []const u8,
+    stage_metadata: []const u8,
+    stage_downloading: []const u8,
+    stage_verifying: []const u8,
+    stage_extracting: []const u8,
+    stage_installing: []const u8,
+    stage_scanning: []const u8,
+    stage_finalizing: []const u8,
+    stage_backing_up: []const u8,
+    stage_restoring: []const u8,
+    stage_copying: []const u8,
+    stage_launching: []const u8,
+    stage_playing: []const u8,
+    progress_received_of: []const u8,
+    progress_received_unknown: []const u8,
+    progress_count_of: []const u8,
+    progress_count_unknown: []const u8,
+    speed_fmt: []const u8,
+    canceling: []const u8,
+    complete_no_runtime: []const u8,
+    download_canceled: []const u8,
+    download_failed_retry: []const u8,
+    runtime_version_fmt: []const u8,
+    installed_unusable: []const u8,
+    installed_unverified: []const u8,
+    installed_registered: []const u8,
+    installed_unregistered: []const u8,
+    kept_directory: []const u8,
+    java_path: []const u8,
+    probe_failed_fmt: []const u8,
+    registration_failed_fmt: []const u8,
+    download_for_platform: []const u8,
+    platform_unsupported: []const u8,
+    platform_unsupported_fmt: []const u8,
+    cancel_download: []const u8,
+    download_java: []const u8,
+    create_instance: []const u8,
+    install_and_create: []const u8,
+    download_install_recommended: []const u8,
+    download_install: []const u8,
+    auto_select_installed: []const u8,
+    do_not_install: []const u8,
+    auto_select: []const u8,
+    runtime_label: []const u8,
+    preview_failed_hint: []const u8,
+    preview_loading_hint: []const u8,
+    err_path_missing: []const u8,
+    err_invalid_search_path: []const u8,
+    err_path_too_long: []const u8,
+    err_search_limit: []const u8,
+    err_search_timeout: []const u8,
+    err_not_found: []const u8,
+    err_not_registered: []const u8,
+    err_not_hidden: []const u8,
+    err_hidden: []const u8,
+    err_not_in_results: []const u8,
+    err_too_many: []const u8,
+    err_too_many_registered: []const u8,
+    err_delete_unavailable: []const u8,
+    err_unsafe_path: []const u8,
+    err_unsupported_release: []const u8,
+    err_invalid_runtime: []const u8,
+    err_arch_mismatch: []const u8,
+};
+
+pub const Servers = struct {
+    instance_only: []const u8,
+    launch_target: []const u8,
+    current_unavailable: []const u8,
+    unbound_instance: []const u8,
+    add_server: []const u8,
+    edit_server: []const u8,
+    done: []const u8,
+    cancel_query: []const u8,
+    refresh_status: []const u8,
+    op_failed_title: []const u8,
+    retry_save: []const u8,
+    field_name: []const u8,
+    field_address: []const u8,
+    field_port: []const u8,
+    field_bound_instance: []const u8,
+    show_icon: []const u8,
+    empty_sidebar: []const u8,
+    empty_title: []const u8,
+    empty_desc: []const u8,
+    select_from_left: []const u8,
+    unbound_modal_title: []const u8,
+    go_to_edit: []const u8,
+    unbound_modal_body: []const u8,
+    cannot_open_editor: []const u8,
+    delete_modal_title: []const u8,
+    confirm_delete: []const u8,
+    delete_prompt_fmt: []const u8,
+    status_not_queried: []const u8,
+    status_querying: []const u8,
+    status_canceled: []const u8,
+    status_offline: []const u8,
+    status_online_latency: []const u8,
+    status_players_unknown_latency: []const u8,
+    status_online_count_unknown_latency: []const u8,
+    status_online_unknown_latency: []const u8,
+    err_invalid_name: []const u8,
+    err_invalid_port: []const u8,
+    err_invalid_address: []const u8,
+    err_not_found: []const u8,
+    err_instance_not_found: []const u8,
+};
+
+pub const Logs = struct {
+    title: []const u8,
+    sessions_section: []const u8,
+    quick_filters: []const u8,
+    preset_all: []const u8,
+    preset_warn_error: []const u8,
+    preset_error_only: []const u8,
+    display_section: []const u8,
+    auto_follow: []const u8,
+    empty_no_output: []const u8,
+    empty_filtered: []const u8,
+    locate_errors_fmt: []const u8,
+    jump_next_error_tip: []const u8,
+    following: []const u8,
+    scroll_paused: []const u8,
+    subtitle_exit_ver_fmt: []const u8,
+    subtitle_exit_fmt: []const u8,
+    severity_section: []const u8,
+    sev_trace: []const u8,
+    sev_debug: []const u8,
+    sev_info: []const u8,
+    sev_warn: []const u8,
+    sev_error: []const u8,
+    sev_fatal: []const u8,
+    stream_section: []const u8,
+    stream_stdout: []const u8,
+    stream_stderr: []const u8,
+    clear_search: []const u8,
+    prev_match: []const u8,
+    next_match: []const u8,
+    search_label: []const u8,
+    search_placeholder: []const u8,
+    search_found: []const u8,
+    search_no_match: []const u8,
+    search_boundary: []const u8,
+    following_latest: []const u8,
+    jump_latest: []const u8,
+    copy_selected: []const u8,
+    copy_filtered: []const u8,
+    copy_all: []const u8,
+    clear_logs: []const u8,
+    stop_game: []const u8,
+    log_line_role: []const u8,
+    truncated_fmt: []const u8,
+    log_actions_role: []const u8,
+    ctx_copy_line: []const u8,
+    ctx_next_error: []const u8,
+    ctx_follow: []const u8,
+    error_marker_fmt: []const u8,
+    toast_line_truncated: []const u8,
+    toast_line_copied: []const u8,
+    toast_logs_truncated: []const u8,
+    toast_logs_copied: []const u8,
+    footer_filtered_fmt: []const u8,
+    footer_total_fmt: []const u8,
+    footer_dropped_fmt: []const u8,
+    footer_copied_fmt: []const u8,
+    footer_limited_fmt: []const u8,
+    err_disk_write: []const u8,
+    err_capture: []const u8,
+    err_view: []const u8,
+    err_launch: []const u8,
+    err_detail_fmt: []const u8,
+    phase_idle: []const u8,
+    phase_preparing: []const u8,
+    phase_running: []const u8,
+    phase_exited: []const u8,
+    phase_failed: []const u8,
+};
+
 pub const Catalog = struct {
     common: Common,
     nav: Nav,
@@ -469,6 +689,9 @@ pub const Catalog = struct {
     proxy: Proxy,
     appearance: Appearance,
     accounts: Accounts,
+    java: Java,
+    servers: Servers,
+    logs: Logs,
 };
 
 const zh_cn_catalog = @import("i18n/zh_cn.zig").catalog;
@@ -567,6 +790,79 @@ pub fn fmtAlloc(a: std.mem.Allocator, template: []const u8, args: anytype) []con
     return out.toOwnedSlice(a) catch template;
 }
 
+/// Formats a runtime translation template with named `{key}` placeholders into
+/// a caller-provided buffer without heap allocation.
+pub fn fmtBuf(buf: []u8, template: []const u8, args: anytype) error{NoSpaceLeft}![]const u8 {
+    var pos: usize = 0;
+    var i: usize = 0;
+    while (i < template.len) {
+        if (template[i] == '{') {
+            if (i + 1 < template.len and template[i + 1] == '{') {
+                try writeSliceBuf(buf, &pos, "{");
+                i += 2;
+                continue;
+            }
+            if (std.mem.indexOfScalarPos(u8, template, i + 1, '}')) |close| {
+                const key = template[i + 1 .. close];
+                if (try appendArgBuf(buf, &pos, key, args)) {
+                    i = close + 1;
+                    continue;
+                }
+            }
+        } else if (template[i] == '}' and i + 1 < template.len and template[i + 1] == '}') {
+            try writeSliceBuf(buf, &pos, "}");
+            i += 2;
+            continue;
+        }
+        try writeSliceBuf(buf, &pos, template[i .. i + 1]);
+        i += 1;
+    }
+    return buf[0..pos];
+}
+
+fn writeSliceBuf(buf: []u8, pos: *usize, slice: []const u8) error{NoSpaceLeft}!void {
+    if (pos.* + slice.len > buf.len) return error.NoSpaceLeft;
+    @memcpy(buf[pos.*..][0..slice.len], slice);
+    pos.* += slice.len;
+}
+
+fn appendArgBuf(buf: []u8, pos: *usize, key: []const u8, args: anytype) error{NoSpaceLeft}!bool {
+    const info = @typeInfo(@TypeOf(args));
+    if (info != .@"struct") return false;
+    inline for (info.@"struct".field_names) |field_name| {
+        if (std.mem.eql(u8, key, field_name)) {
+            const value = @field(args, field_name);
+            const V = @TypeOf(value);
+            switch (@typeInfo(V)) {
+                .int, .comptime_int, .float, .comptime_float => {
+                    var num_buf: [64]u8 = undefined;
+                    const formatted = std.fmt.bufPrint(&num_buf, "{d}", .{value}) catch return error.NoSpaceLeft;
+                    try writeSliceBuf(buf, pos, formatted);
+                    return true;
+                },
+                .pointer => |ptr| {
+                    if (ptr.size == .slice and ptr.child == u8) {
+                        try writeSliceBuf(buf, pos, value);
+                        return true;
+                    }
+                    if (ptr.size == .one) {
+                        switch (@typeInfo(ptr.child)) {
+                            .array => |arr| if (arr.child == u8) {
+                                try writeSliceBuf(buf, pos, value[0..]);
+                                return true;
+                            },
+                            else => {},
+                        }
+                    }
+                    return false;
+                },
+                else => return false,
+            }
+        }
+    }
+    return false;
+}
+
 /// Formats a runtime translation template into the current DVUI frame arena.
 pub fn fmt(template: []const u8, args: anytype) []const u8 {
     return fmtAlloc(dvui.currentWindow().arena(), template, args);
@@ -644,4 +940,13 @@ test "i18n parses POSIX locale strings" {
     try std.testing.expectEqual(ResolvedLanguage.zh_cn, parseLocale("zh-Hans"));
     try std.testing.expectEqual(ResolvedLanguage.en_us, parseLocale("en_US.UTF-8"));
     try std.testing.expectEqual(ResolvedLanguage.en_us, parseLocale("C"));
+}
+
+test "i18n fmtBuf formats into stack buffer and reports NoSpaceLeft" {
+    var buf: [64]u8 = undefined;
+    const out = try fmtBuf(&buf, "Install Java {major} & create", .{ .major = @as(u8, 21) });
+    try std.testing.expectEqualStrings("Install Java 21 & create", out);
+
+    var tiny: [4]u8 = undefined;
+    try std.testing.expectError(error.NoSpaceLeft, fmtBuf(&tiny, "hello {x}", .{ .x = "world" }));
 }

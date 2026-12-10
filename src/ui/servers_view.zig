@@ -6,6 +6,7 @@ const server_manager = @import("../application/server_manager.zig");
 const theme = @import("theme.zig");
 const components = @import("components.zig");
 const server_card = @import("server_card.zig");
+const i18n = @import("i18n.zig");
 const R = dvui.Rect;
 const Allocator = std.mem.Allocator;
 
@@ -108,7 +109,7 @@ fn homeChoices(a: Allocator, doc: *const config.Document) !HomeChoices {
     const labels = try a.alloc([]const u8, count);
     errdefer a.free(labels);
     const ids = try a.alloc(?[]const u8, count);
-    labels[0] = "仅启动实例";
+    labels[0] = i18n.t().servers.instance_only;
     ids[0] = null;
     var choice: ?usize = if (doc.selected_server == null) 0 else null;
     var index: usize = 1;
@@ -131,7 +132,7 @@ pub fn drawHomeWithOptions(ui: *Ui, doc: *const config.Document, compact: bool) 
     };
     defer choices.deinit(ui.allocator);
     var choice = choices.choice;
-    if (components.standaloneDropdown(@src(), "启动目标", choices.labels, .{ .choice_nullable = &choice }, .{ .placeholder = "当前服务器不可用", .null_selectable = false }, .{ .tag = "home-server-target" })) {
+    if (components.standaloneDropdown(@src(), i18n.t().servers.launch_target, choices.labels, .{ .choice_nullable = &choice }, .{ .placeholder = i18n.t().servers.current_unavailable, .null_selectable = false }, .{ .tag = "home-server-target" })) {
         if (choice) |index| {
             if (choices.ids[index]) |id| ui.queue(.select, id) else ui.queue(.clear_server, null);
         }
@@ -152,7 +153,7 @@ pub fn drawHomeSummary(ui: *Ui, doc: *const config.Document, compact: bool) void
             address.deinit();
             const bound_name = if (server.instance_id) |bound| for (doc.instances) |instance| {
                 if (std.mem.eql(u8, instance.id, bound)) break instance.name;
-            } else "未绑定实例" else "未绑定实例";
+            } else i18n.t().servers.unbound_instance else i18n.t().servers.unbound_instance;
             const bound_instance = dvui.textLayout(@src(), .{}, detail_options.override(.{ .tag = "home-server-instance", .color_text = .{ .color = theme.colors.muted } }));
             bound_instance.addText(bound_name, .{});
             bound_instance.deinit();
@@ -167,11 +168,11 @@ fn gap(src: std.builtin.SourceLocation, height: f32) void {
 fn failureMessage(err: anyerror) []const u8 {
     const shared = @import("error_text.zig");
     return switch (err) {
-        error.InvalidServerName => "请输入服务器名称。",
-        error.InvalidServerPort, error.InvalidPort => "端口必须是 1 到 65535 之间的数字。",
-        error.InvalidAddress, error.InvalidServerAddress, error.EmptyAddress => "请输入有效的服务器地址。",
-        error.ServerNotFound => "找不到该服务器，可能已被删除。",
-        error.InstanceNotFound => "所选绑定实例不存在，请重新选择。",
+        error.InvalidServerName => i18n.t().servers.err_invalid_name,
+        error.InvalidServerPort, error.InvalidPort => i18n.t().servers.err_invalid_port,
+        error.InvalidAddress, error.InvalidServerAddress, error.EmptyAddress => i18n.t().servers.err_invalid_address,
+        error.ServerNotFound => i18n.t().servers.err_not_found,
+        error.InstanceNotFound => i18n.t().servers.err_instance_not_found,
         else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
@@ -208,13 +209,13 @@ fn changed(ui: *Ui) void {
 }
 
 fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Manager) void {
-    const title_text = if (ui.adding) "添加服务器" else blk: {
+    const title_text = if (ui.adding) i18n.t().servers.add_server else blk: {
         const name = std.mem.trim(u8, text(&ui.draft.name), " \t\r\n");
-        break :blk if (name.len > 0) name else "编辑服务器";
+        break :blk if (name.len > 0) name else i18n.t().servers.edit_server;
     };
     components.title(@src(), title_text);
     if (ui.adding) {
-        switch (components.formActions(@src(), .{ .save_label = "完成" })) {
+        switch (components.formActions(@src(), .{ .save_label = i18n.t().servers.done })) {
             .save => ui.queue(.save, null),
             .cancel => ui.queue(.cancel_edit, null),
             .none => {},
@@ -223,21 +224,21 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Man
         const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .gravity_y = 1, .padding = R.all(0), .margin = .{ .y = theme.spacing.footer_gap }, .background = false, .tag = "server-editor-actions" });
         defer actions.deinit();
         const querying = manager.pickerSnapshot(id).state == .querying;
-        if (components.button(@src(), if (querying) "取消查询" else "刷新状态", .{ .standalone = true, .enabled = ui.deleting_id == null, .placement = .footer, .tag = "server-refresh" })) {
+        if (components.button(@src(), if (querying) i18n.t().servers.cancel_query else i18n.t().servers.refresh_status, .{ .standalone = true, .enabled = ui.deleting_id == null, .placement = .footer, .tag = "server-refresh" })) {
             ui.queue(if (querying) .cancel_query else .refresh, id);
         }
-        if (components.button(@src(), "删除", .{ .standalone = true, .tag = "server-delete", .destructive = true, .gravity_x = 1, .placement = .footer, .enabled = ui.deleting_id == null })) ui.queue(.ask_delete, id);
+        if (components.button(@src(), i18n.t().common.delete, .{ .standalone = true, .tag = "server-delete", .destructive = true, .gravity_x = 1, .placement = .footer, .enabled = ui.deleting_id == null })) ui.queue(.ask_delete, id);
     }
     gap(@src(), theme.spacing.page_title_gap);
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
-    if (ui.failure != null and ui.dirty and !ui.adding and components.button(@src(), "重试保存", .{ .standalone = true })) ui.queue(.save, null);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().servers.op_failed_title, failureMessage(err));
+    if (ui.failure != null and ui.dirty and !ui.adding and components.button(@src(), i18n.t().servers.retry_save, .{ .standalone = true })) ui.queue(.save, null);
     {
         const panel = components.formPanel(@src(), .{ .tag = "server-editor" });
         defer panel.deinit();
-        if (components.field(@src(), "名称", &ui.draft.name, .{ .gap_after = theme.spacing.field_gap })) changed(ui);
-        if (components.field(@src(), "地址", &ui.draft.address, .{ .gap_after = theme.spacing.field_gap })) {
+        if (components.field(@src(), i18n.t().servers.field_name, &ui.draft.name, .{ .gap_after = theme.spacing.field_gap })) changed(ui);
+        if (components.field(@src(), i18n.t().servers.field_address, &ui.draft.address, .{ .gap_after = theme.spacing.field_gap })) {
             splitPastedHostPort(&ui.draft);
             changed(ui);
         }
@@ -247,22 +248,22 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Man
             {
                 const cell = fields.cell(@src(), 0);
                 defer cell.deinit();
-                if (components.field(@src(), "端口", &ui.draft.port, .{ .gap_after = 0, .digits_only = true })) changed(ui);
+                if (components.field(@src(), i18n.t().servers.field_port, &ui.draft.port, .{ .gap_after = 0, .digits_only = true })) changed(ui);
             }
             const cell = fields.cell(@src(), 1);
             defer cell.deinit();
-            components.fieldLabel(@src(), "绑定实例");
+            components.fieldLabel(@src(), i18n.t().servers.field_bound_instance);
             const labels = dvui.currentWindow().arena().alloc([]const u8, doc.instances.len + 1) catch {
                 ui.failure = error.OutOfMemory;
                 return;
             };
-            labels[0] = "未绑定实例";
+            labels[0] = i18n.t().servers.unbound_instance;
             var choice: ?usize = 0;
             for (doc.instances, 0..) |instance, index| {
                 labels[index + 1] = instance.name;
                 if (sameId(ui.draft.instance_id, instance.id)) choice = index + 1;
             }
-            if (components.dropdown(@src(), "绑定实例", labels, .{ .choice_nullable = &choice }, .{ .null_selectable = false }, .{ .tag = "server-instance-binding", .margin = R.all(0) })) {
+            if (components.dropdown(@src(), i18n.t().servers.field_bound_instance, labels, .{ .choice_nullable = &choice }, .{ .null_selectable = false }, .{ .tag = "server-instance-binding", .margin = R.all(0) })) {
                 if (choice) |index| {
                     const owned = if (index == 0) null else ui.allocator.dupe(u8, doc.instances[index - 1].id) catch |err| {
                         ui.failure = err;
@@ -275,7 +276,7 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Man
             }
         }
         gap(@src(), theme.spacing.field_gap);
-        if (components.toggle(@src(), &ui.draft.show_icon, "显示图标", .{ .gap_after = 0 })) changed(ui);
+        if (components.toggle(@src(), &ui.draft.show_icon, i18n.t().servers.show_icon, .{ .gap_after = 0 })) changed(ui);
     }
 }
 
@@ -283,11 +284,11 @@ fn drawEditor(ui: *Ui, doc: *const config.Document, manager: *server_manager.Man
 pub fn drawSidebar(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) void {
     const doc = store.snapshot();
     const enabled = ui.deleting_id == null;
-    if (components.sidebarAction(@src(), "add-server", "添加服务器", .{ .icon = dvui.entypo.plus, .selected = ui.editor_open and ui.draft.id == null, .enabled = enabled, .gap_after = 0 })) ui.queue(.add, null);
+    if (components.sidebarAction(@src(), "add-server", i18n.t().servers.add_server, .{ .icon = dvui.entypo.plus, .selected = ui.editor_open and ui.draft.id == null, .enabled = enabled, .gap_after = 0 })) ui.queue(.add, null);
     const list = components.scrollBody(@src());
     defer list.deinit();
     _ = dvui.spacer(@src(), .{ .min_size_content = .{ .h = theme.spacing.sidebar_action_gap } });
-    if (doc.servers.len == 0) components.emptyState(@src(), "暂无服务器");
+    if (doc.servers.len == 0) components.emptyState(@src(), i18n.t().servers.empty_sidebar);
     for (doc.servers, 0..) |server, index| {
         const row = dvui.box(@src(), .{}, .{ .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(0, server.id))), .expand = .horizontal, .padding = R.all(0), .margin = .{ .h = if (index + 1 == doc.servers.len) 0 else theme.spacing.card_gap } });
         defer row.deinit();
@@ -314,11 +315,11 @@ fn drawEmptyState(ui: *Ui) void {
         .margin = R.all(0),
     });
     defer card.deinit();
-    components.title(@src(), "尚无服务器");
+    components.title(@src(), i18n.t().servers.empty_title);
     gap(@src(), theme.spacing.row_gap);
-    components.text(@src(), "添加常用多人服务器并绑定游戏实例，即可在主页一键直连进入。", theme.colors.muted);
+    components.text(@src(), i18n.t().servers.empty_desc, theme.colors.muted);
     gap(@src(), theme.spacing.section_gap);
-    if (components.button(@src(), "添加服务器", .{
+    if (components.button(@src(), i18n.t().servers.add_server, .{
         .primary = true,
         .enabled = ui.deleting_id == null,
         .gravity_x = 1,
@@ -335,10 +336,10 @@ pub fn draw(ui: *Ui, store: *config.Store, manager: *server_manager.Manager) voi
     if (ui.editor_open) {
         drawEditor(ui, doc, manager);
     } else if (doc.selected_server) |id| {
-        if (findServer(doc, id) != null) ui.queue(.edit, id) else if (doc.servers.len == 0) drawEmptyState(ui) else components.emptyState(@src(), "从左侧选择服务器");
+        if (findServer(doc, id) != null) ui.queue(.edit, id) else if (doc.servers.len == 0) drawEmptyState(ui) else components.emptyState(@src(), i18n.t().servers.select_from_left);
     } else if (doc.servers.len == 0) {
         drawEmptyState(ui);
-    } else components.emptyState(@src(), "从左侧选择服务器");
+    } else components.emptyState(@src(), i18n.t().servers.select_from_left);
 }
 
 fn clearBindingPrompt(ui: *Ui) void {
@@ -367,7 +368,7 @@ pub fn requestLaunchBinding(ui: *Ui, doc: *const config.Document) !bool {
 }
 
 fn drawBindingPrompt(ui: *Ui, server: config.Server) void {
-    const modal = components.modal(@src(), "服务器未绑定实例", theme.style.dialogs.server_binding_height);
+    const modal = components.modal(@src(), i18n.t().servers.unbound_modal_title, theme.style.dialogs.server_binding_height);
     defer modal.deinit();
     dvui.tag("server-binding-modal", .{ .id = modal.data().id, .rect = modal.data().borderRectScale().r, .visible = modal.data().visible() });
     for (dvui.events()) |*event| {
@@ -380,13 +381,13 @@ fn drawBindingPrompt(ui: *Ui, server: config.Server) void {
     {
         const actions = components.modalActions(@src(), 2);
         defer actions.deinit();
-        if (components.button(@src(), "取消", .{ .tag = "server-binding-cancel", .placement = .footer, .enabled = ui.pending == null })) ui.queue(.cancel_binding, null);
-        if (components.button(@src(), "前往编辑", .{ .tag = "server-binding-edit", .placement = .footer, .gravity_x = 1, .primary = true, .enabled = ui.pending == null })) ui.queue(.edit_binding, server.id);
+        if (components.button(@src(), i18n.t().common.cancel, .{ .tag = "server-binding-cancel", .placement = .footer, .enabled = ui.pending == null })) ui.queue(.cancel_binding, null);
+        if (components.button(@src(), i18n.t().servers.go_to_edit, .{ .tag = "server-binding-edit", .placement = .footer, .gravity_x = 1, .primary = true, .enabled = ui.pending == null })) ui.queue(.edit_binding, server.id);
     }
     const body = components.scrollBody(@src());
     defer body.deinit();
-    components.text(@src(), "请先前往服务器编辑页面绑定实例，再启动游戏。", theme.colors.foreground);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "无法打开编辑页面", failureMessage(err));
+    components.text(@src(), i18n.t().servers.unbound_modal_body, theme.colors.foreground);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().servers.cannot_open_editor, failureMessage(err));
 }
 
 pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
@@ -401,7 +402,7 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
     }
     const id = ui.deleting_id orelse return;
     const server = findServer(doc, id) orelse return;
-    const window = components.modal(@src(), "删除服务器", theme.style.dialogs.server_delete_height);
+    const window = components.modal(@src(), i18n.t().servers.delete_modal_title, theme.style.dialogs.server_delete_height);
     defer window.deinit();
     for (dvui.events()) |*event| {
         if (!dvui.eventMatch(event, .{ .id = window.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = window.data().rectScale().r })) continue;
@@ -413,13 +414,13 @@ pub fn drawModal(ui: *Ui, doc: *const config.Document) void {
     {
         const actions = components.modalActions(@src(), 2);
         defer actions.deinit();
-        if (components.button(@src(), "取消", .{ .placement = .footer, .min_width = 120 })) ui.queue(.cancel_delete, null);
-        if (components.button(@src(), "确认删除", .{ .placement = .footer, .min_width = 152, .gravity_x = 1, .primary = true, .destructive = true })) ui.queue(.delete, id);
+        if (components.button(@src(), i18n.t().common.cancel, .{ .placement = .footer, .min_width = 120 })) ui.queue(.cancel_delete, null);
+        if (components.button(@src(), i18n.t().servers.confirm_delete, .{ .placement = .footer, .min_width = 152, .gravity_x = 1, .primary = true, .destructive = true })) ui.queue(.delete, id);
     }
     const body = components.scrollBody(@src());
     defer body.deinit();
-    components.text(@src(), fmt("删除服务器「{s}」？", .{server.name}), theme.colors.foreground);
-    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), "操作失败", failureMessage(err));
+    components.text(@src(), i18n.fmt(i18n.t().servers.delete_prompt_fmt, .{ .name = server.name }), theme.colors.foreground);
+    if (components.shouldAlert(ui.failure, &ui.alerted_failure)) |err| components.alert(@src(), i18n.t().servers.op_failed_title, failureMessage(err));
 }
 
 pub fn selectLaunchTarget(store: *config.Store, manager: *server_manager.Manager, id: []const u8) !void {
