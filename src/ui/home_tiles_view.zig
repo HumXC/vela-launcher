@@ -134,11 +134,37 @@ pub const QuickLaunchEditor = struct {
     }
 };
 
+pub const DragMode = enum { none, pending_move, moving, resizing };
+
+pub const TileDrag = struct {
+    mode: DragMode = .none,
+    tile_id: u32 = 0,
+    start_mouse_nat: dvui.Point = .{},
+    current_mouse_nat: dvui.Point = .{},
+    origin_col: u8 = 0,
+    origin_row: u8 = 0,
+    origin_w: u8 = 1,
+    origin_h: u8 = 1,
+    preview: ?home_tiles.PlacementPreview = null,
+    suppress_click_tile_id: ?u32 = null,
+
+    pub fn isDragging(self: *const TileDrag) bool {
+        return self.mode == .moving or self.mode == .resizing;
+    }
+
+    pub fn reset(self: *TileDrag) void {
+        self.mode = .none;
+        self.tile_id = 0;
+        self.preview = null;
+    }
+};
+
 pub const Ui = struct {
     current_page: usize = 0,
     anim_offset: f32 = 0,
     active_picker: ActivePicker = .none,
     ql_editor: QuickLaunchEditor = .{},
+    drag: TileDrag = .{},
     pending_launch: ?OwnedLaunchTarget = null,
     waiting_account_switch: bool = false,
     instances_expanded: bool = true,
@@ -1263,6 +1289,307 @@ fn drawOverlays(ui: *Ui, ctx: Context) void {
     }
 }
 
+
+fn tileRectFor(col: u8, row: u8, col_span: u8, row_span: u8, cell_w: f32, cell_h: f32, gap: f32, slide_px: f32) R {
+    const col_f: f32 = @floatFromInt(col);
+    const row_f: f32 = @floatFromInt(row);
+    const cs_f: f32 = @floatFromInt(col_span);
+    const rs_f: f32 = @floatFromInt(row_span);
+    return .{
+        .x = col_f * (cell_w + gap) + slide_px,
+        .y = row_f * (cell_h + gap),
+        .w = cs_f * cell_w + (cs_f - 1) * gap,
+        .h = rs_f * cell_h + (rs_f - 1) * gap,
+    };
+}
+
+fn findTileOnPage(page: home_tiles.Page, tile_id: u32) ?home_tiles.Tile {
+    for (page.tiles) |t| if (t.id == tile_id) return t;
+    return null;
+}
+
+fn drawGridGuides(grid_phys: dvui.Rect.Physical, cell_w: f32, cell_h: f32, gap: f32) void {
+    const scale = dvui.windowRectScale();
+    const grid_nat = scale.rectFromPhysical(grid_phys);
+    var guide_col = theme.colors.control_outline;
+    guide_col.a = 95;
+    var row: u8 = 0;
+    while (row < home_tiles.grid_rows) : (row += 1) {
+        var col: u8 = 0;
+        while (col < home_tiles.grid_cols) : (col += 1) {
+            const r_local = tileRectFor(col, row, 1, 1, cell_w, cell_h, gap, 0);
+            const r_nat: R = .{ .x = grid_nat.x + r_local.x, .y = grid_nat.y + r_local.y, .w = r_local.w, .h = r_local.h };
+            const r_phys = scale.rectToPhysical(r_nat);
+            r_phys.stroke(.all(theme.cardRadius() * scale.s), .{ .thickness = 1.0 * scale.s, .color = .{ .color = guide_col }, .closed = true });
+        }
+    }
+}
+
+fn drawSnapPreview(preview: home_tiles.PlacementPreview, grid_phys: dvui.Rect.Physical, cell_w: f32, cell_h: f32, gap: f32) void {
+    const scale = dvui.windowRectScale();
+    const grid_nat = scale.rectFromPhysical(grid_phys);
+    const r_local = tileRectFor(preview.col, preview.row, preview.col_span, preview.row_span, cell_w, cell_h, gap, 0);
+    const r_nat: R = .{ .x = grid_nat.x + r_local.x, .y = grid_nat.y + r_local.y, .w = r_local.w, .h = r_local.h };
+    const r_phys = scale.rectToPhysical(r_nat);
+    var fill_col = if (preview.valid) theme.colors.accent else theme.style.colors.danger;
+    fill_col.a = 42;
+    var stroke_col = if (preview.valid) theme.colors.accent else theme.style.colors.danger;
+    stroke_col.a = 210;
+    const rad = theme.cardRadius() * scale.s;
+    r_phys.fill(.all(rad), .{ .color = .{ .color = fill_col } });
+    r_phys.stroke(.all(rad), .{ .thickness = 2.0 * scale.s, .color = .{ .color = stroke_col }, .closed = true });
+}
+
+fn drawResizeHandleGrip(tile_phys: dvui.Rect.Physical, active: bool) void {
+    const scale = dvui.windowRectScale();
+    const s = scale.s;
+    var col = if (active) theme.colors.accent else theme.colors.muted;
+    col.a = if (active) 235 else 155;
+    const inset: f32 = 6.0 * s;
+    const bx = tile_phys.x + tile_phys.w - inset;
+    const by = tile_phys.y + tile_phys.h - inset;
+    const p1_a: dvui.Point.Physical = .{ .x = bx - 8.0 * s, .y = by };
+    const p1_b: dvui.Point.Physical = .{ .x = bx, .y = by - 8.0 * s };
+    const p2_a: dvui.Point.Physical = .{ .x = bx - 4.0 * s, .y = by };
+    const p2_b: dvui.Point.Physical = .{ .x = bx, .y = by - 4.0 * s };
+    dvui.Path.stroke(.{ .points = &.{ p1_a, p1_b } }, .{ .thickness = 1.5 * s, .color = .{ .color = col } });
+    dvui.Path.stroke(.{ .points = &.{ p2_a, p2_b } }, .{ .thickness = 1.5 * s, .color = .{ .color = col } });
+}
+
+fn processTileDragInput(
+    ui: *Ui,
+    ctx: Context,
+    pages: []const home_tiles.Page,
+    grid_phys: dvui.Rect.Physical,
+    cell_w: f32,
+    cell_h: f32,
+    gap: f32,
+) void {
+    ui.drag.suppress_click_tile_id = null;
+    if (!ctx.allow_mutations or ui.active_picker != .none or ui.ql_editor.open) {
+        ui.drag.reset();
+        return;
+    }
+
+    const page = pages[ui.current_page];
+    const scale = dvui.windowRectScale();
+    const grid_nat = scale.rectFromPhysical(grid_phys);
+    const step_x = @max(1.0, cell_w + gap);
+    const step_y = @max(1.0, cell_h + gap);
+
+    if (ui.drag.mode == .none) {
+        for (dvui.events()) |*event| {
+            if (event.handled) continue;
+            if (event.evt == .mouse and event.evt.mouse.action == .press and event.evt.mouse.button == .left) {
+                if (event.evt.mouse.floating_win != dvui.subwindowCurrentId()) continue;
+                const p_phys = event.evt.mouse.p;
+                if (!grid_phys.contains(p_phys)) continue;
+                const p_nat = scale.pointFromPhysical(p_phys);
+
+                // Check tiles from top-most to bottom-most
+                var idx: usize = page.tiles.len;
+                while (idx > 0) {
+                    idx -= 1;
+                    const tile = page.tiles[idx];
+                    const r_local = tileRectFor(tile.col, tile.row, tile.col_span, tile.row_span, cell_w, cell_h, gap, 0);
+                    const r_nat: R = .{ .x = grid_nat.x + r_local.x, .y = grid_nat.y + r_local.y, .w = r_local.w, .h = r_local.h };
+                    const r_phys = scale.rectToPhysical(r_nat);
+                    if (!r_phys.contains(p_phys)) continue;
+
+                    const handle_sz: f32 = 20.0;
+                    const handle_nat: R = .{
+                        .x = r_nat.x + @max(0, r_nat.w - handle_sz),
+                        .y = r_nat.y + @max(0, r_nat.h - handle_sz),
+                        .w = @min(handle_sz, r_nat.w),
+                        .h = @min(handle_sz, r_nat.h),
+                    };
+                    const handle_phys = scale.rectToPhysical(handle_nat);
+                    if (handle_phys.contains(p_phys)) {
+                        event.handle(@src(), dvui.parentGet().data());
+                        ui.drag = .{
+                            .mode = .resizing,
+                            .tile_id = tile.id,
+                            .start_mouse_nat = p_nat,
+                            .current_mouse_nat = p_nat,
+                            .origin_col = tile.col,
+                            .origin_row = tile.row,
+                            .origin_w = tile.col_span,
+                            .origin_h = tile.row_span,
+                            .preview = home_tiles.previewResize(page.tiles, tile, tile.col_span, tile.row_span),
+                        };
+                    } else {
+                        // Do not consume press yet so normal clicks still fire cleanly.
+                        ui.drag = .{
+                            .mode = .pending_move,
+                            .tile_id = tile.id,
+                            .start_mouse_nat = p_nat,
+                            .current_mouse_nat = p_nat,
+                            .origin_col = tile.col,
+                            .origin_row = tile.row,
+                            .origin_w = tile.col_span,
+                            .origin_h = tile.row_span,
+                            .preview = null,
+                        };
+                    }
+                    break;
+                }
+                break;
+            }
+        }
+        return;
+    }
+
+    const active_tile = findTileOnPage(page, ui.drag.tile_id) orelse {
+        ui.drag.reset();
+        return;
+    };
+
+    for (dvui.events()) |*event| {
+        if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+            event.handle(@src(), dvui.parentGet().data());
+            ui.drag.reset();
+            dvui.refresh(null, @src(), null);
+            return;
+        }
+        if (event.evt == .mouse) {
+            const m = event.evt.mouse;
+            const p_nat = scale.pointFromPhysical(m.p);
+            switch (m.action) {
+                .motion => {
+                    ui.drag.current_mouse_nat = p_nat;
+                    const dx = p_nat.x - ui.drag.start_mouse_nat.x;
+                    const dy = p_nat.y - ui.drag.start_mouse_nat.y;
+                    if (ui.drag.mode == .pending_move) {
+                        if (dx * dx + dy * dy >= 64.0) {
+                            ui.drag.mode = .moving;
+                        }
+                    }
+                    if (ui.drag.mode == .moving) {
+                        event.handle(@src(), dvui.parentGet().data());
+                        const dcol: i32 = @intFromFloat(@round(dx / step_x));
+                        const drow: i32 = @intFromFloat(@round(dy / step_y));
+                        ui.drag.preview = home_tiles.previewMove(page.tiles, active_tile, @as(i32, ui.drag.origin_col) + dcol, @as(i32, ui.drag.origin_row) + drow);
+                        dvui.refresh(null, @src(), null);
+                    } else if (ui.drag.mode == .resizing) {
+                        event.handle(@src(), dvui.parentGet().data());
+                        const dw: i32 = @intFromFloat(@round(dx / step_x));
+                        const dh: i32 = @intFromFloat(@round(dy / step_y));
+                        const desired_w: u8 = @intCast(std.math.clamp(@as(i32, ui.drag.origin_w) + dw, 1, @as(i32, home_tiles.grid_cols)));
+                        const desired_h: u8 = @intCast(std.math.clamp(@as(i32, ui.drag.origin_h) + dh, 1, @as(i32, home_tiles.grid_rows)));
+                        ui.drag.preview = home_tiles.previewResize(page.tiles, active_tile, desired_w, desired_h);
+                        dvui.refresh(null, @src(), null);
+                    }
+                },
+                .release => {
+                    if (m.button == .left) {
+                        if (ui.drag.mode == .moving or ui.drag.mode == .resizing) {
+                            event.handle(@src(), dvui.parentGet().data());
+                            ui.drag.suppress_click_tile_id = active_tile.id;
+                            if (ui.drag.preview) |prev| {
+                                if (prev.valid) {
+                                    const arena = dvui.currentWindow().arena();
+                                    if (ui.drag.mode == .moving and (prev.col != ui.drag.origin_col or prev.row != ui.drag.origin_row)) {
+                                        if (home_tiles.moveTile(arena, pages, active_tile.id, prev.col, prev.row)) |next_pages| {
+                                            persistPages(ctx.store, next_pages);
+                                        } else |_| {}
+                                    } else if (ui.drag.mode == .resizing and (prev.col_span != ui.drag.origin_w or prev.row_span != ui.drag.origin_h)) {
+                                        if (home_tiles.resizeTile(arena, pages, active_tile.id, prev.col_span, prev.row_span)) |next_pages| {
+                                            persistPages(ctx.store, next_pages);
+                                        } else |_| {}
+                                    }
+                                }
+                            }
+                        }
+                        ui.drag.reset();
+                        dvui.refresh(null, @src(), null);
+                        return;
+                    }
+                },
+                else => {},
+            }
+        }
+    }
+
+    if (ui.drag.mode == .resizing) dvui.cursorSet(.arrow_nw_se);
+    if (ui.drag.mode == .moving) dvui.cursorSet(.arrow_all);
+}
+
+fn drawTileContextMenu(
+    ui: *Ui,
+    ctx: Context,
+    pages: []const home_tiles.Page,
+    tile: home_tiles.Tile,
+    tile_phys: dvui.Rect.Physical,
+) void {
+    const home_t = i18n.t().home;
+    const can_prev = ctx.allow_mutations and ui.current_page > 0 and !(home_tiles.isPageCombo(tile.kind) and home_tiles.pageHasKind(pages[ui.current_page - 1], tile.kind));
+    const next_exists = ui.current_page + 1 < pages.len;
+    const can_next = ctx.allow_mutations and (ui.current_page + 1 < home_tiles.max_pages) and !(next_exists and home_tiles.isPageCombo(tile.kind) and home_tiles.pageHasKind(pages[ui.current_page + 1], tile.kind));
+
+    var items_buf: [4]components.ContextMenuItem = undefined;
+    var count: usize = 0;
+    const edit_idx: ?usize = if (tile.kind == .quick_launch) blk: {
+        const idx = count;
+        items_buf[count] = .{
+            .label = home_t.edit_quick_launch,
+            .icon = dvui.entypo.edit,
+            .enabled = ctx.allow_mutations,
+        };
+        count += 1;
+        break :blk idx;
+    } else null;
+
+    const prev_idx = count;
+    items_buf[count] = .{
+        .label = home_t.move_prev_page,
+        .icon = dvui.entypo.chevron_small_left,
+        .enabled = can_prev,
+        .separator_before = edit_idx != null,
+    };
+    count += 1;
+
+    const next_idx = count;
+    items_buf[count] = .{
+        .label = home_t.move_next_page,
+        .icon = dvui.entypo.chevron_small_right,
+        .enabled = can_next,
+    };
+    count += 1;
+
+    const remove_idx = count;
+    items_buf[count] = .{
+        .label = home_t.remove_from_home,
+        .icon = dvui.entypo.cross,
+        .enabled = ctx.allow_mutations,
+        .destructive = true,
+        .separator_before = true,
+    };
+    count += 1;
+
+    const picked = components.contextMenu(@src(), @as(usize, tile.id) + 1000, tile_phys, items_buf[0..count]) orelse return;
+    if (!ctx.allow_mutations) return;
+    const arena = dvui.currentWindow().arena();
+
+    if (edit_idx != null and picked == edit_idx.?) {
+        ui.ql_editor.openExisting(ui.current_page, tile);
+    } else if (picked == prev_idx and can_prev) {
+        if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page - 1)) |next_pages| {
+            persistPages(ctx.store, next_pages);
+            ui.goToPage(ui.current_page - 1, next_pages.len);
+        } else |_| {}
+    } else if (picked == next_idx and can_next) {
+        if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page + 1)) |next_pages| {
+            persistPages(ctx.store, next_pages);
+            ui.goToPage(ui.current_page + 1, next_pages.len);
+        } else |_| {}
+    } else if (picked == remove_idx) {
+        if (home_tiles.removeTileById(arena, pages, tile.id)) |next_pages| {
+            persistPages(ctx.store, next_pages);
+            if (ui.current_page >= next_pages.len) ui.current_page = next_pages.len - 1;
+        } else |_| {}
+    }
+}
+
 pub fn draw(ui: *Ui, ctx: Context) void {
     const doc = ctx.store.snapshot();
     const pages = home_tiles.resolve(doc.home_pages);
@@ -1320,41 +1647,65 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const cell_h: f32 = @max(1, (grid_rect.h - gap * (rows_f - 1)) / rows_f);
     const slide_px: f32 = ui.anim_offset * grid_rect.w * 0.18;
 
-    const page = pages[ui.current_page];
-    const page_target = resolvePageTarget(doc, page, ui.current_page);
+    processTileDragInput(ui, ctx, pages, grid_phys, cell_w, cell_h, gap);
+
+    const fresh_pages = home_tiles.resolve(ctx.store.snapshot().home_pages);
+    if (ui.current_page >= fresh_pages.len) ui.current_page = fresh_pages.len - 1;
+    const page = fresh_pages[ui.current_page];
+    const page_target = resolvePageTarget(ctx.store.snapshot(), page, ui.current_page);
+
+    if (ui.drag.isDragging()) {
+        drawGridGuides(grid_phys, cell_w, cell_h, gap);
+        if (ui.drag.preview) |prev| drawSnapPreview(prev, grid_phys, cell_w, cell_h, gap);
+    }
+
+    const scale = dvui.windowRectScale();
+    const grid_nat = scale.rectFromPhysical(grid_phys);
+    const mouse_phys = dvui.currentWindow().mouse_pt;
 
     for (page.tiles) |tile| {
-        const col_f: f32 = @floatFromInt(tile.col);
-        const row_f: f32 = @floatFromInt(tile.row);
-        const cs_f: f32 = @floatFromInt(tile.col_span);
-        const rs_f: f32 = @floatFromInt(tile.row_span);
-        const tile_rect: R = .{
-            .x = col_f * (cell_w + gap) + slide_px,
-            .y = row_f * (cell_h + gap),
-            .w = cs_f * cell_w + (cs_f - 1) * gap,
-            .h = rs_f * cell_h + (rs_f - 1) * gap,
-        };
+        const is_active_drag = ui.drag.isDragging() and ui.drag.tile_id == tile.id;
+        var tile_rect = tileRectFor(tile.col, tile.row, tile.col_span, tile.row_span, cell_w, cell_h, gap, slide_px);
+        if (is_active_drag) {
+            const dx = ui.drag.current_mouse_nat.x - ui.drag.start_mouse_nat.x;
+            const dy = ui.drag.current_mouse_nat.y - ui.drag.start_mouse_nat.y;
+            if (ui.drag.mode == .moving) {
+                tile_rect.x += dx;
+                tile_rect.y += dy;
+            } else if (ui.drag.mode == .resizing) {
+                tile_rect.w = @max(cell_w * 0.6, tile_rect.w + dx);
+                tile_rect.h = @max(cell_h * 0.6, tile_rect.h + dy);
+            }
+        }
+
+        const tile_nat: R = .{ .x = grid_nat.x + tile_rect.x, .y = grid_nat.y + tile_rect.y, .w = tile_rect.w, .h = tile_rect.h };
+        const tile_phys = scale.rectToPhysical(tile_nat);
+        const allow_click = !ui.drag.isDragging() and (ui.drag.suppress_click_tile_id == null or ui.drag.suppress_click_tile_id.? != tile.id);
 
         switch (tile.kind) {
             .select_account => {
-                if (drawAccountTile(tile, tile_rect, doc, page_target, ctx.avatars, ctx.selection_enabled)) {
+                if (drawAccountTile(tile, tile_rect, ctx.store.snapshot(), page_target, ctx.avatars, ctx.selection_enabled) and allow_click) {
                     ui.active_picker = .{ .page_account = ui.current_page };
                 }
             },
             .select_game => {
-                switch (drawGameTile(tile, tile_rect, doc, page_target, ctx.servers, ctx.selection_enabled)) {
-                    .game => ui.active_picker = .{ .page_game = ui.current_page },
-                    .world => ui.active_picker = .{ .page_world = ui.current_page },
+                switch (drawGameTile(tile, tile_rect, ctx.store.snapshot(), page_target, ctx.servers, ctx.selection_enabled)) {
+                    .game => if (allow_click) {
+                        ui.active_picker = .{ .page_game = ui.current_page };
+                    },
+                    .world => if (allow_click) {
+                        ui.active_picker = .{ .page_world = ui.current_page };
+                    },
                     .none => {},
                 }
             },
             .launch_game => {
-                if (drawLaunchTile(tile, tile_rect, doc, page_target, ctx.launcher, ctx.launch_disabled)) {
+                if (drawLaunchTile(tile, tile_rect, ctx.store.snapshot(), page_target, ctx.launcher, ctx.launch_disabled) and allow_click) {
                     ctx.launch_target_out.* = OwnedLaunchTarget.from(page_target);
                 }
             },
             .quick_launch => {
-                if (drawQuickLaunchTile(tile, tile_rect, doc, ctx.launcher, ctx.launch_disabled)) {
+                if (drawQuickLaunchTile(tile, tile_rect, ctx.store.snapshot(), ctx.launcher, ctx.launch_disabled) and allow_click) {
                     const ql = tile.quick_launch orelse home_tiles.QuickLaunch{};
                     if (ql.account_id != null and (ql.instance_id != null or ql.server_id != null)) {
                         ctx.launch_target_out.* = OwnedLaunchTarget.from(.{
@@ -1369,10 +1720,32 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                 }
             },
             else => {
-                if (drawFeatureTile(tile, tile_rect)) {
+                if (drawFeatureTile(tile, tile_rect) and allow_click) {
                     triggerFeatureNavigation(ctx.model, ctx.pending, tile.kind);
                 }
             },
+        }
+
+        // Draw subtle bottom-right resize grip when hovered or resizing.
+        if (ctx.allow_mutations and ui.active_picker == .none and !ui.ql_editor.open) {
+            const hovered = tile_phys.contains(mouse_phys);
+            const handle_sz: f32 = 20.0;
+            const handle_nat: R = .{
+                .x = tile_nat.x + @max(0, tile_nat.w - handle_sz),
+                .y = tile_nat.y + @max(0, tile_nat.h - handle_sz),
+                .w = @min(handle_sz, tile_nat.w),
+                .h = @min(handle_sz, tile_nat.h),
+            };
+            const handle_hovered = scale.rectToPhysical(handle_nat).contains(mouse_phys);
+            if (handle_hovered and !ui.drag.isDragging()) dvui.cursorSet(.arrow_nw_se);
+            if (hovered or (is_active_drag and ui.drag.mode == .resizing)) {
+                drawResizeHandleGrip(tile_phys, handle_hovered or (is_active_drag and ui.drag.mode == .resizing));
+            }
+        }
+
+        // Per-tile right-click menu (runs before blank-area menu so it claims right-clicks on tiles).
+        if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
+            drawTileContextMenu(ui, ctx, fresh_pages, tile, tile_phys);
         }
     }
 
@@ -1380,8 +1753,8 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     grid_box.deinit();
 
     // Blank-area right-click menu ("Add Tile" + "New Page")
-    if (ui.active_picker == .none and !ui.ql_editor.open) {
-        drawBlankAreaContextMenu(ui, ctx, pages, grid_phys, cell_w, cell_h, gap);
+    if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
+        drawBlankAreaContextMenu(ui, ctx, home_tiles.resolve(ctx.store.snapshot().home_pages), grid_phys, cell_w, cell_h, gap);
     }
 
     // Wheel & keyboard page switching when no modal is open.
