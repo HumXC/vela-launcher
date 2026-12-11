@@ -1157,7 +1157,7 @@ pub fn drawTasksTile(
     rect: R,
     registry: ?*task_registry.Registry,
     interactive: bool,
-) ?tasks_view.DrawerAction {
+) tasks_view.EmbeddedResult {
     const summary: tasks_view.Summary = if (registry) |reg| tasks_view.summarize(reg) else .{};
     const shape = classifyShape(tile, rect);
     const pad: f32 = switch (shape) {
@@ -1187,7 +1187,7 @@ pub fn drawTasksTile(
     defer card.deinit();
 
     const inner = card.data().contentRect();
-    var nav_action: ?tasks_view.DrawerAction = null;
+    var result: tasks_view.EmbeddedResult = .{};
 
     switch (shape) {
         .micro => {
@@ -1290,19 +1290,19 @@ pub fn drawTasksTile(
         },
         .portrait_or_square, .landscape => {
             if (registry) |reg| {
-                nav_action = tasks_view.drawEmbeddedContent(reg, tile.id, inner.w, inner.h, interactive);
+                result = tasks_view.drawEmbeddedContent(reg, tile.id, inner.w, inner.h, interactive);
             }
         },
     }
 
-    return nav_action;
+    return result;
 }
 
 pub fn drawNotificationsTile(
     tile: home_tiles.Tile,
     rect: R,
     interactive: bool,
-) void {
+) bool {
     const queue = toast.current();
     const items = queue.slice();
     const shape = classifyShape(tile, rect);
@@ -1397,7 +1397,8 @@ pub fn drawNotificationsTile(
             });
         },
         .portrait_or_square, .landscape => {
-            toast.drawEmbeddedContent(tile.id, inner.w, inner.h, interactive);
+            return toast.drawEmbeddedContent(tile.id, inner.w, inner.h, interactive);
         },
     }
+    return false;
 }

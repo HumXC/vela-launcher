@@ -132,6 +132,28 @@ pub fn draw(ui: *Ui, ctx: Context) void {
 
     const fresh_pages = home_tiles.resolve(ctx.store.snapshot().home_pages);
     if (ui.current_page >= fresh_pages.len) ui.current_page = fresh_pages.len - 1;
+
+    const workspace_phys = root.data().borderRectScale().r;
+    // Ctrl + wheel flips Home pages anywhere on the workspace (including over scrollable tiles
+    // and regardless of plain wheel_paging), processed before tiles so scroll areas don't steal it.
+    if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open and !components.isContextMenuOpen() and fresh_pages.len > 1) {
+        for (dvui.events()) |*event| {
+            if (event.handled) continue;
+            if (event.evt == .mouse and event.evt.mouse.action == .wheel_y and event.evt.mouse.mod.control()) {
+                if (dvui.eventMatch(event, .{ .id = root.data().id, .r = workspace_phys })) {
+                    const dy = if (hs.wheel_invert) -event.evt.mouse.action.wheel_y else event.evt.mouse.action.wheel_y;
+                    event.handle(@src(), root.data());
+                    if (dy < 0 and ui.current_page + 1 < fresh_pages.len) {
+                        ui.goToPage(ui.current_page + 1, fresh_pages.len);
+                    } else if (dy > 0 and ui.current_page > 0) {
+                        ui.goToPage(ui.current_page - 1, fresh_pages.len);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
     const page = fresh_pages[ui.current_page];
     const page_target = resolvePageTarget(ctx.store.snapshot(), page, ui.current_page);
 
@@ -202,14 +224,16 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                 }
             },
             .tasks => {
-                if (tile_phys.contains(mouse_phys)) wheel_over_container = true;
-                if (drawTasksTile(tile, tile_rect, ctx.tasks, allow_click)) |act| {
+                const res = drawTasksTile(tile, tile_rect, ctx.tasks, allow_click);
+                if (res.scrollable and tile_phys.contains(mouse_phys)) wheel_over_container = true;
+                if (res.action) |act| {
                     if (ctx.task_action_out) |out| out.* = act;
                 }
             },
             .notifications => {
-                if (tile_phys.contains(mouse_phys)) wheel_over_container = true;
-                drawNotificationsTile(tile, tile_rect, allow_click);
+                if (drawNotificationsTile(tile, tile_rect, allow_click) and tile_phys.contains(mouse_phys)) {
+                    wheel_over_container = true;
+                }
             },
             else => {
                 if (drawFeatureTile(tile, tile_rect) and allow_click) {
@@ -249,14 +273,14 @@ pub fn draw(ui: *Ui, ctx: Context) void {
 
     // Blank-area right-click menu ("Add Tile" + "New Page") works on grid blank cells and outer margins
     if (layout_editable and !ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
-        drawBlankAreaContextMenu(ui, ctx, home_tiles.resolve(ctx.store.snapshot().home_pages), root.data().borderRectScale().r, grid_phys, cell_w, cell_h, gap);
+        drawBlankAreaContextMenu(ui, ctx, home_tiles.resolve(ctx.store.snapshot().home_pages), workspace_phys, grid_phys, cell_w, cell_h, gap);
     }
 
     const current_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
     if (ui.current_page >= current_pages_len) ui.current_page = current_pages_len - 1;
 
     // Wheel & keyboard page switching when no modal or context menu is open.
-    if (ui.active_picker == .none and !ui.ql_editor.open and !components.isContextMenuOpen() and current_pages_len > 1) {
+    if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open and !components.isContextMenuOpen() and current_pages_len > 1) {
         for (dvui.events()) |*event| {
             if (event.handled) continue;
             if (event.evt == .key and event.evt.key.action == .down) {
@@ -271,7 +295,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                     break;
                 }
             } else if (hs.wheel_paging and !wheel_over_container and event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
-                if (dvui.eventMatch(event, .{ .id = root.data().id, .r = grid_phys })) {
+                if (dvui.eventMatch(event, .{ .id = root.data().id, .r = workspace_phys })) {
                     const dy = if (hs.wheel_invert) -event.evt.mouse.action.wheel_y else event.evt.mouse.action.wheel_y;
                     if (dy < 0 and ui.current_page + 1 < current_pages_len) {
                         event.handle(@src(), root.data());

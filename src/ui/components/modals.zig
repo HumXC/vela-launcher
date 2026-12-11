@@ -155,6 +155,7 @@ pub fn modalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_h
 const modal_backdrop_settle_ns: i128 = 120 * std.time.ns_per_ms;
 
 const ModalBackdropState = struct {
+    initialized: bool = false,
     generation: u32 = 1,
     last_region: dvui.Rect.Physical = .{},
     last_sig: u64 = 0,
@@ -163,7 +164,8 @@ const ModalBackdropState = struct {
 };
 
 fn drawModalPanelSurface(window: *dvui.FloatingWindowWidget) void {
-    if (window.init_options.modal and !dvui.firstFrame(window.data().id)) {
+    const first = dvui.firstFrame(window.data().id);
+    if (window.init_options.modal and !first) {
         var col = window.options.color(.text).toColor();
         col.a = window.init_options.modal_alpha orelse (if (dvui.themeGet().dark) 60 else 80);
         dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = col } });
@@ -176,16 +178,25 @@ fn drawModalPanelSurface(window: *dvui.FloatingWindowWidget) void {
     window.layout.?.init(@src(), .{ .dir = .vertical }, window.options.override(.{ .expand = .both, .name = "Box" }));
 
     const region = window.layout.?.data().borderRectScale();
+    const state = dvui.dataGetPtrDefault(null, window.data().id, "_vela_modal_bg_cache", ModalBackdropState, .{});
+    // FloatingWindowWidget hides its first frame by setting rect w/h to 0.
+    // Don't seed last_region with that 0x0 rect, or frame 2 (the first visible
+    // frame) will misdetect a resize and flash the unblurred fallback for 120ms.
+    if (first or region.r.empty()) {
+        state.initialized = false;
+        state.resize_dirty = false;
+        return;
+    }
+
     const sig = theme.backdropSignature();
     const now = dvui.frameTimeNS();
-    const first = dvui.firstFrame(window.data().id);
-    const state = dvui.dataGetPtrDefault(null, window.data().id, "_vela_modal_bg_cache", ModalBackdropState, .{});
     const moved = @abs(state.last_region.x - region.r.x) > 0.5 or
         @abs(state.last_region.y - region.r.y) > 0.5 or
         @abs(state.last_region.w - region.r.w) > 0.5 or
         @abs(state.last_region.h - region.r.h) > 0.5;
 
-    if (first or state.last_sig != sig) {
+    if (!state.initialized or state.last_sig != sig) {
+        state.initialized = true;
         state.generation +%= 1;
         if (state.generation == 0) state.generation = 1;
         state.last_region = region.r;

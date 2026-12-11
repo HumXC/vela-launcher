@@ -507,9 +507,14 @@ fn drawDrawerCard(item: DrawerCardItem, id_extra: usize) CardClick {
     return result;
 }
 
+pub const EmbeddedResult = struct {
+    action: ?DrawerAction = null,
+    scrollable: bool = false,
+};
+
 /// Renders the embedded background task list directly inside a Home workspace tile.
-pub fn drawEmbeddedContent(registry: *tasks.Registry, tile_id: u32, inner_w: f32, inner_h: f32, interactive: bool) ?DrawerAction {
-    if (builtin.is_test) return null;
+pub fn drawEmbeddedContent(registry: *tasks.Registry, tile_id: u32, inner_w: f32, inner_h: f32, interactive: bool) EmbeddedResult {
+    if (builtin.is_test) return .{};
 
     const entries = registry.tasks();
     var active_count: usize = 0;
@@ -588,121 +593,131 @@ pub fn drawEmbeddedContent(registry: *tasks.Registry, tile_id: u32, inner_w: f32
     });
     divider.deinit();
 
-    const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{
-        .id_extra = tile_id,
-        .expand = .both,
-        .background = false,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .border = R.all(0),
-    });
-    defer scroll.deinit();
-
-    if (active_count == 0 and finished_count == 0) {
-        dvui.labelNoFmt(@src(), tr.empty, .{ .align_x = 0.5 }, .{
-            .font = theme.captionFont(),
-            .expand = .horizontal,
-            .color_text = .{ .color = theme.colors.muted },
-            .padding = .{ .y = 16, .h = 8 },
-            .margin = R.all(0),
+    const has_items = active_count > 0 or finished_count > 0;
+    const scrollable = blk: {
+        const scroll = components.scrollArea(@src(), .{
+            .vertical = if (has_items) .auto else .none,
+            .horizontal = .none,
+        }, .{
+            .id_extra = tile_id,
+            .expand = .both,
             .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
         });
-    } else {
-        if (active_count > 0) {
-            if (finished_count > 0) {
-                dvui.labelNoFmt(@src(), i18n.fmt(tr.section_active, .{ .count = active_count }), .{}, .{
-                    .font = theme.captionFont(),
-                    .color_text = .{ .color = theme.colors.muted },
-                    .background = false,
-                    .padding = R.all(0),
-                    .margin = .{ .h = 4 },
-                });
-            }
-            var i = entries.len;
-            while (i > 0) {
-                i -= 1;
-                const entry = entries[i];
-                if (!entry.primary or !active(entry.state)) continue;
-                const click = drawDrawerCard(.{
-                    .id = entry.id,
-                    .title = localizeTitle(entry.title),
-                    .state = entry.state,
-                    .progress = entry.progress(),
-                    .capabilities = entry.capabilities,
-                    .action_kind = entry.action_kind,
-                    .action_target = entry.action_target,
-                    .failure_name = if (entry.failure) |f| @errorName(f) else null,
-                }, @truncate(entry.id));
-                if (!interactive) continue;
-                switch (click) {
-                    .close => {
-                        if (entry.state == .paused) {
-                            nav_action = .{ .abandon_task = .{ .task_id = entry.id, .persistence_key = entry.persistence_key } };
-                        } else {
-                            pending_action = .{ .cancel = entry.id };
-                        }
-                    },
-                    .pause => pending_action = .{ .pause = entry.id },
-                    .resume_task => {
-                        if (entry.persistence_key) |key| {
-                            nav_action = .{ .resume_task = .{ .task_id = entry.id, .persistence_key = key } };
-                        }
-                    },
-                    .open_action => {
-                        if (entry.action_kind == .open_logs) {
-                            nav_action = .{ .open_logs = if (entry.action_target) |t| @as([]const u8, t) else null };
-                        }
-                    },
-                    .none => {},
-                }
-            }
-        }
+        const si = scroll.si;
+        {
+            defer scroll.deinit();
 
-        if (finished_count > 0) {
-            if (active_count > 0) {
-                dvui.labelNoFmt(@src(), i18n.fmt(tr.section_finished, .{ .count = finished_count }), .{}, .{
+            if (!has_items) {
+                dvui.labelNoFmt(@src(), tr.empty, .{ .align_x = 0.5 }, .{
                     .font = theme.captionFont(),
+                    .expand = .horizontal,
                     .color_text = .{ .color = theme.colors.muted },
+                    .padding = .{ .y = 16, .h = 8 },
+                    .margin = R.all(0),
                     .background = false,
-                    .padding = R.all(0),
-                    .margin = .{ .y = 4, .h = 4 },
                 });
-            }
-            var i = entries.len;
-            while (i > 0) {
-                i -= 1;
-                const entry = entries[i];
-                if (!entry.primary or active(entry.state)) continue;
-                const click = drawDrawerCard(.{
-                    .id = entry.id,
-                    .title = localizeTitle(entry.title),
-                    .state = entry.state,
-                    .progress = entry.progress(),
-                    .capabilities = entry.capabilities,
-                    .action_kind = entry.action_kind,
-                    .action_target = entry.action_target,
-                    .failure_name = if (entry.failure) |f| @errorName(f) else null,
-                }, @truncate(entry.id));
-                if (!interactive) continue;
-                switch (click) {
-                    .close => pending_action = .{ .dismiss = entry.id },
-                    .pause, .resume_task => {},
-                    .open_action => {
-                        switch (entry.action_kind) {
-                            .open_instance => if (entry.action_target) |target| {
-                                nav_action = .{ .open_instance = target };
+            } else {
+                if (active_count > 0) {
+                    if (finished_count > 0) {
+                        dvui.labelNoFmt(@src(), i18n.fmt(tr.section_active, .{ .count = active_count }), .{}, .{
+                            .font = theme.captionFont(),
+                            .color_text = .{ .color = theme.colors.muted },
+                            .background = false,
+                            .padding = R.all(0),
+                            .margin = .{ .h = 4 },
+                        });
+                    }
+                    var i = entries.len;
+                    while (i > 0) {
+                        i -= 1;
+                        const entry = entries[i];
+                        if (!entry.primary or !active(entry.state)) continue;
+                        const click = drawDrawerCard(.{
+                            .id = entry.id,
+                            .title = localizeTitle(entry.title),
+                            .state = entry.state,
+                            .progress = entry.progress(),
+                            .capabilities = entry.capabilities,
+                            .action_kind = entry.action_kind,
+                            .action_target = entry.action_target,
+                            .failure_name = if (entry.failure) |f| @errorName(f) else null,
+                        }, @truncate(entry.id));
+                        if (!interactive) continue;
+                        switch (click) {
+                            .close => {
+                                if (entry.state == .paused) {
+                                    nav_action = .{ .abandon_task = .{ .task_id = entry.id, .persistence_key = entry.persistence_key } };
+                                } else {
+                                    pending_action = .{ .cancel = entry.id };
+                                }
                             },
-                            .open_logs => {
-                                nav_action = .{ .open_logs = if (entry.action_target) |t| @as([]const u8, t) else null };
+                            .pause => pending_action = .{ .pause = entry.id },
+                            .resume_task => {
+                                if (entry.persistence_key) |key| {
+                                    nav_action = .{ .resume_task = .{ .task_id = entry.id, .persistence_key = key } };
+                                }
+                            },
+                            .open_action => {
+                                if (entry.action_kind == .open_logs) {
+                                    nav_action = .{ .open_logs = if (entry.action_target) |t| @as([]const u8, t) else null };
+                                }
                             },
                             .none => {},
                         }
-                    },
-                    .none => {},
+                    }
+                }
+
+                if (finished_count > 0) {
+                    if (active_count > 0) {
+                        dvui.labelNoFmt(@src(), i18n.fmt(tr.section_finished, .{ .count = finished_count }), .{}, .{
+                            .font = theme.captionFont(),
+                            .color_text = .{ .color = theme.colors.muted },
+                            .background = false,
+                            .padding = R.all(0),
+                            .margin = .{ .y = 4, .h = 4 },
+                        });
+                    }
+                    var i = entries.len;
+                    while (i > 0) {
+                        i -= 1;
+                        const entry = entries[i];
+                        if (!entry.primary or active(entry.state)) continue;
+                        const click = drawDrawerCard(.{
+                            .id = entry.id,
+                            .title = localizeTitle(entry.title),
+                            .state = entry.state,
+                            .progress = entry.progress(),
+                            .capabilities = entry.capabilities,
+                            .action_kind = entry.action_kind,
+                            .action_target = entry.action_target,
+                            .failure_name = if (entry.failure) |f| @errorName(f) else null,
+                        }, @truncate(entry.id));
+                        if (!interactive) continue;
+                        switch (click) {
+                            .close => pending_action = .{ .dismiss = entry.id },
+                            .pause, .resume_task => {},
+                            .open_action => {
+                                switch (entry.action_kind) {
+                                    .open_instance => if (entry.action_target) |target| {
+                                        nav_action = .{ .open_instance = target };
+                                    },
+                                    .open_logs => {
+                                        nav_action = .{ .open_logs = if (entry.action_target) |t| @as([]const u8, t) else null };
+                                    },
+                                    .none => {},
+                                }
+                            },
+                            .none => {},
+                        }
+                    }
                 }
             }
         }
-    }
+        break :blk has_items and si.scrollMax(.vertical) > 0.5;
+    };
 
     if (pending_action) |act| {
         switch (act) {
@@ -712,7 +727,7 @@ pub fn drawEmbeddedContent(registry: *tasks.Registry, tile_id: u32, inner_w: f32
             .clear_finished => registry.pruneFinished(0),
         }
     }
-    return nav_action;
+    return .{ .action = nav_action, .scrollable = scrollable };
 }
 
 test "task rows distinguish every outcome and cap only finished history" {

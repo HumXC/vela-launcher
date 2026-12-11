@@ -219,7 +219,8 @@ fn drawIconButton(src: std.builtin.SourceLocation, id_extra: usize, tip: []const
 }
 
 /// Renders the embedded notification feed inside a Home workspace tile.
-pub fn drawEmbeddedContent(tile_id: u32, inner_w: f32, inner_h: f32, interactive: bool) void {
+/// Returns true when the list has vertically scrollable overflow.
+pub fn drawEmbeddedContent(tile_id: u32, inner_w: f32, inner_h: f32, interactive: bool) bool {
     const queue = current();
     const items = queue.slice();
     const home_t = i18n.t().home;
@@ -293,84 +294,95 @@ pub fn drawEmbeddedContent(tile_id: u32, inner_w: f32, inner_h: f32, interactive
     });
     divider.deinit();
 
-    const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{
-        .id_extra = tile_id,
-        .expand = .both,
-        .background = false,
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .border = R.all(0),
-    });
-    defer scroll.deinit();
-
-    if (items.len == 0) {
-        dvui.labelNoFmt(@src(), home_t.notifications_empty, .{ .align_x = 0.5 }, .{
-            .font = theme.captionFont(),
-            .expand = .horizontal,
-            .color_text = .{ .color = theme.colors.muted },
-            .padding = .{ .y = 16, .h = 8 },
-            .margin = R.all(0),
+    const has_items = items.len > 0;
+    const scrollable = blk: {
+        const scroll = components.scrollArea(@src(), .{
+            .vertical = if (has_items) .auto else .none,
+            .horizontal = .none,
+        }, .{
+            .id_extra = tile_id,
+            .expand = .both,
             .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .border = R.all(0),
         });
-    } else {
-        for (items) |item| {
-            const card = theme.panel(@src(), .{ .dir = .horizontal }, .{
-                .id_extra = @truncate(item.id),
-                .tag = components.fmt("notif-card-{d}", .{item.id}),
-                .expand = .horizontal,
-                .max_size_content = .width(0),
-                .padding = .{ .x = 10, .w = 8, .y = 8, .h = 8 },
-                .margin = .{ .h = 6 },
-                .border = R.all(1),
-                .corners = .all(theme.controlRadius()),
-                .background = true,
-                .color_fill = .{ .color = theme.colors.surface },
-                .color_border = .{ .color = kindBorder(item.kind) },
-            });
-            defer card.deinit();
+        const si = scroll.si;
+        {
+            defer scroll.deinit();
 
-            if (interactive) {
-                if (drawIconButton(@src(), @truncate(item.id), common_t.dismiss_notice, components.fmt("notif-dismiss-{d}", .{item.id}), dvui.entypo.cross, 20, 11)) {
-                    dismiss_id = item.id;
+            if (!has_items) {
+                dvui.labelNoFmt(@src(), home_t.notifications_empty, .{ .align_x = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .expand = .horizontal,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .padding = .{ .y = 16, .h = 8 },
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            } else {
+                for (items) |item| {
+                    const card = theme.panel(@src(), .{ .dir = .horizontal }, .{
+                        .id_extra = @truncate(item.id),
+                        .tag = components.fmt("notif-card-{d}", .{item.id}),
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .padding = .{ .x = 10, .w = 8, .y = 8, .h = 8 },
+                        .margin = .{ .h = 6 },
+                        .border = R.all(1),
+                        .corners = .all(theme.controlRadius()),
+                        .background = true,
+                        .color_fill = .{ .color = theme.colors.surface },
+                        .color_border = .{ .color = kindBorder(item.kind) },
+                    });
+                    defer card.deinit();
+
+                    if (interactive) {
+                        if (drawIconButton(@src(), @truncate(item.id), common_t.dismiss_notice, components.fmt("notif-dismiss-{d}", .{item.id}), dvui.entypo.cross, 20, 11)) {
+                            dismiss_id = item.id;
+                        }
+                    }
+
+                    if (item.repeat_count > 1) {
+                        dvui.labelNoFmt(@src(), components.fmt("×{d}", .{item.repeat_count}), .{ .align_y = 0.5 }, .{
+                            .font = theme.captionFont(),
+                            .gravity_x = 1,
+                            .gravity_y = 0.5,
+                            .color_text = .{ .color = theme.colors.muted },
+                            .background = false,
+                            .padding = R.all(0),
+                            .margin = .{ .x = 4 },
+                        });
+                    }
+
+                    components.fixedIcon(@src(), common_t.notice_status, kindIcon(item.kind), 13, .{
+                        .gravity_y = 0.5,
+                        .margin = .{ .w = 8 },
+                        .color_text = .{ .color = kindAccent(item.kind) },
+                    });
+
+                    dvui.labelNoFmt(@src(), item.message(), .{ .ellipsize = true, .align_y = 0.5 }, .{
+                        .font = theme.bodyFont(),
+                        .color_text = .{ .color = theme.colors.foreground },
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .gravity_y = 0.5,
+                        .background = false,
+                        .padding = R.all(0),
+                        .margin = R.all(0),
+                    });
                 }
             }
-
-            if (item.repeat_count > 1) {
-                dvui.labelNoFmt(@src(), components.fmt("×{d}", .{item.repeat_count}), .{ .align_y = 0.5 }, .{
-                    .font = theme.captionFont(),
-                    .gravity_x = 1,
-                    .gravity_y = 0.5,
-                    .color_text = .{ .color = theme.colors.muted },
-                    .background = false,
-                    .padding = R.all(0),
-                    .margin = .{ .x = 4 },
-                });
-            }
-
-            components.fixedIcon(@src(), common_t.notice_status, kindIcon(item.kind), 13, .{
-                .gravity_y = 0.5,
-                .margin = .{ .w = 8 },
-                .color_text = .{ .color = kindAccent(item.kind) },
-            });
-
-            dvui.labelNoFmt(@src(), item.message(), .{ .ellipsize = true, .align_y = 0.5 }, .{
-                .font = theme.bodyFont(),
-                .color_text = .{ .color = theme.colors.foreground },
-                .expand = .horizontal,
-                .max_size_content = .width(0),
-                .gravity_y = 0.5,
-                .background = false,
-                .padding = R.all(0),
-                .margin = R.all(0),
-            });
         }
-    }
+        break :blk has_items and si.scrollMax(.vertical) > 0.5;
+    };
 
     if (clear_all) {
         queue.clear();
     } else if (dismiss_id) |id| {
         queue.dismiss(id);
     }
+    return scrollable;
 }
 
 test "toast queue deduplicates, caps capacity, dismisses, and clears" {
