@@ -402,7 +402,7 @@ pub fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEdito
             }
         }
     } else {
-        const next_pages = home_tiles.addTileAt(
+        const next_pages = home_tiles.addTileAtGrid(
             arena,
             pages,
             editor.target_page,
@@ -410,6 +410,7 @@ pub fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEdito
             editor.target_col,
             editor.target_row,
             ql,
+            doc.settings.home.gridSize(),
         ) catch return;
         persistPages(store, next_pages);
     }

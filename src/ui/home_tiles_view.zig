@@ -56,9 +56,17 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         dvui.refresh(null, @src(), null);
     }
 
+    const hs = doc.settings.home;
+    const grid = hs.gridSize();
+    const layout_editable = ctx.allow_mutations and !hs.lock_layout;
+
     const viewport = dvui.windowRect();
     const compact = viewport.w < 720 or viewport.h < 480;
-    const outer_pad: f32 = if (compact) 16 else 24;
+    const outer_pad: f32 = switch (hs.outer_margin) {
+        .compact => if (compact) 10.0 else 14.0,
+        .normal => if (compact) 16.0 else 24.0,
+        .relaxed => if (compact) 22.0 else 36.0,
+    };
     const root = dvui.box(@src(), .{}, .{
         .tag = "home-tiles-workspace",
         .expand = .both,
@@ -71,16 +79,26 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const bounds = root.data().contentRect();
     const avail_w: f32 = @max(1.0, bounds.w - outer_pad * 2.0);
     const avail_h: f32 = @max(1.0, bounds.h - outer_pad * 2.0);
-    const gap: f32 = @max(6.0, @min(10.0, @round(@min(avail_w, avail_h) * 0.014)));
-    const cols_f: f32 = @floatFromInt(home_tiles.grid_cols);
-    const rows_f: f32 = @floatFromInt(home_tiles.grid_rows);
+    const min_avail = @min(avail_w, avail_h);
+    const gap: f32 = switch (hs.tile_gap) {
+        .compact => @max(4.0, @min(6.0, @round(min_avail * 0.008))),
+        .normal => @max(6.0, @min(10.0, @round(min_avail * 0.014))),
+        .relaxed => @max(10.0, @min(16.0, @round(min_avail * 0.022))),
+    };
+    const cols_f: f32 = @floatFromInt(grid.cols);
+    const rows_f: f32 = @floatFromInt(grid.rows);
     const max_cell_w: f32 = (avail_w - gap * (cols_f - 1.0)) / cols_f;
     const max_cell_h: f32 = (avail_h - gap * (rows_f - 1.0)) / rows_f;
-    const cell_size: f32 = @max(1.0, @min(max_cell_w, max_cell_h));
-    const cell_w: f32 = cell_size;
-    const cell_h: f32 = cell_size;
-    const total_grid_w: f32 = cols_f * cell_size + (cols_f - 1.0) * gap;
-    const total_grid_h: f32 = rows_f * cell_size + (rows_f - 1.0) * gap;
+    const cell_w: f32 = switch (hs.cell_mode) {
+        .square => @max(1.0, @min(max_cell_w, max_cell_h)),
+        .stretch => @max(1.0, max_cell_w),
+    };
+    const cell_h: f32 = switch (hs.cell_mode) {
+        .square => @max(1.0, @min(max_cell_w, max_cell_h)),
+        .stretch => @max(1.0, max_cell_h),
+    };
+    const total_grid_w: f32 = cols_f * cell_w + (cols_f - 1.0) * gap;
+    const total_grid_h: f32 = rows_f * cell_h + (rows_f - 1.0) * gap;
     const grid_rect: R = .{
         .x = @round(outer_pad + @max(0.0, (avail_w - total_grid_w) / 2.0)),
         .y = @round(outer_pad + @max(0.0, (avail_h - total_grid_h) / 2.0)),
@@ -108,7 +126,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const prev_clip = dvui.clip(grid_phys);
     const slide_px: f32 = ui.anim_offset * grid_rect.w * 0.18;
 
-    processTileDragInput(ui, ctx, pages, grid_phys, cell_w, cell_h, gap);
+    processTileDragInput(ui, ctx, pages, grid_phys, cell_w, cell_h, gap, grid, layout_editable);
 
     const fresh_pages = home_tiles.resolve(ctx.store.snapshot().home_pages);
     if (ui.current_page >= fresh_pages.len) ui.current_page = fresh_pages.len - 1;
@@ -116,7 +134,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const page_target = resolvePageTarget(ctx.store.snapshot(), page, ui.current_page);
 
     if (ui.drag.isDragging()) {
-        drawGridGuides(grid_phys, cell_w, cell_h, gap);
+        drawGridGuides(grid_phys, cell_w, cell_h, gap, grid);
         if (ui.drag.preview) |prev| drawSnapPreview(prev, grid_phys, cell_w, cell_h, gap);
     }
 
@@ -175,7 +193,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                             .server_id = ql.server_id,
                             .world_folder = ql.world_folder,
                         });
-                    } else if (ctx.allow_mutations) {
+                    } else if (layout_editable) {
                         ui.ql_editor.openExisting(ui.current_page, tile);
                     }
                 }
@@ -188,7 +206,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         }
 
         // Draw subtle bottom-right resize grip when hovered or resizing.
-        if (ctx.allow_mutations and ui.active_picker == .none and !ui.ql_editor.open) {
+        if (layout_editable and ui.active_picker == .none and !ui.ql_editor.open) {
             const hovered = tile_phys.contains(mouse_phys);
             const handle_sz: f32 = 20.0;
             const handle_nat: R = .{
@@ -205,7 +223,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         }
 
         // Per-tile right-click menu (runs before blank-area menu so it claims right-clicks on tiles).
-        if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
+        if (layout_editable and !ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
             if (drawTileContextMenu(ui, ctx, fresh_pages, tile, tile_phys)) {
                 dvui.refresh(null, @src(), null);
                 break;
@@ -217,7 +235,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     grid_box.deinit();
 
     // Blank-area right-click menu ("Add Tile" + "New Page") works on grid blank cells and outer margins
-    if (!ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
+    if (layout_editable and !ui.drag.isDragging() and ui.active_picker == .none and !ui.ql_editor.open) {
         drawBlankAreaContextMenu(ui, ctx, home_tiles.resolve(ctx.store.snapshot().home_pages), root.data().borderRectScale().r, grid_phys, cell_w, cell_h, gap);
     }
 
@@ -239,13 +257,14 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                     ui.goToPage(ui.current_page + 1, current_pages_len);
                     break;
                 }
-            } else if (event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
+            } else if (hs.wheel_paging and event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
                 if (dvui.eventMatch(event, .{ .id = root.data().id, .r = grid_phys })) {
-                    if (event.evt.mouse.action.wheel_y < 0 and ui.current_page + 1 < current_pages_len) {
+                    const dy = if (hs.wheel_invert) -event.evt.mouse.action.wheel_y else event.evt.mouse.action.wheel_y;
+                    if (dy < 0 and ui.current_page + 1 < current_pages_len) {
                         event.handle(@src(), root.data());
                         ui.goToPage(ui.current_page + 1, current_pages_len);
                         break;
-                    } else if (event.evt.mouse.action.wheel_y > 0 and ui.current_page > 0) {
+                    } else if (dy > 0 and ui.current_page > 0) {
                         event.handle(@src(), root.data());
                         ui.goToPage(ui.current_page - 1, current_pages_len);
                         break;
@@ -255,7 +274,12 @@ pub fn draw(ui: *Ui, ctx: Context) void {
         }
     }
 
-    drawPaginationBar(ui, current_pages_len, bar_rect, compact);
+    const show_pagination = switch (hs.pagination_visibility) {
+        .always => true,
+        .multi_page => current_pages_len > 1,
+        .hidden => false,
+    };
+    if (show_pagination) drawPaginationBar(ui, current_pages_len, bar_rect, compact);
     drawQuickLaunchEditorModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

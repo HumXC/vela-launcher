@@ -41,7 +41,7 @@ fn togglePinnedFeature(store: *config.Store, kind: config.home_tiles.Kind, pinne
     const updated_pages = if (pinned)
         config.home_tiles.removeFeatureKind(arena, current_pages, kind) catch return
     else
-        config.home_tiles.addTileAt(arena, current_pages, 0, kind, null, null, null) catch return;
+        config.home_tiles.addTileAtGrid(arena, current_pages, 0, kind, null, null, null, current_doc.settings.home.gridSize()) catch return;
     var next_doc = current_doc.*;
     next_doc.home_pages = updated_pages;
     store.update(next_doc) catch {};

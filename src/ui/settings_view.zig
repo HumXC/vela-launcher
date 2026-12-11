@@ -16,7 +16,7 @@ const R = dvui.Rect;
 const max_auto_retries: u8 = 3;
 const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
-const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language, download_mirror, content_mirror };
+const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language, download_mirror, content_mirror, home_grid_cols, home_grid_rows, home_cell_mode, home_tile_gap, home_outer_margin, home_lock_layout, home_wheel_paging, home_wheel_invert, home_pagination };
 const field_count = @typeInfo(Field).@"enum".field_names.len;
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
 fn now() i128 {
@@ -47,6 +47,15 @@ pub const Ui = struct {
     language: config.Language,
     download_mirror: config.DownloadMirror,
     content_mirror: config.ContentMirror,
+    home_cols_buffer: [12]u8 = @splat(0),
+    home_rows_buffer: [12]u8 = @splat(0),
+    home_cell_mode: config.home_tiles.CellMode,
+    home_tile_gap: config.home_tiles.SpacingPreset,
+    home_outer_margin: config.home_tiles.SpacingPreset,
+    home_lock_layout: bool,
+    home_wheel_paging: bool,
+    home_wheel_invert: bool,
+    home_pagination: config.home_tiles.PaginationVisibility,
     edits: [field_count]EditState = @splat(.{}),
     last_focus: ?dvui.Id = null,
     restore_field: ?Field = null,
@@ -66,11 +75,30 @@ pub const Ui = struct {
     proxy_controller: ?*proxy_controller.Controller = null,
 
     pub fn init(a: std.mem.Allocator, initial_settings: config.Settings) !Ui {
-        var self: Ui = .{ .a = a, .game_launch_behavior = initial_settings.game_launch_behavior, .game_exit_behavior = initial_settings.game_exit_behavior, .curseforge_enabled = initial_settings.curseforge_enabled, .curseforge_terms_approved = initial_settings.curseforge_terms_approved, .language = initial_settings.language, .download_mirror = initial_settings.download_mirror, .content_mirror = initial_settings.content_mirror, .proxy = try proxy_ui.Draft.init(initial_settings.proxy) };
+        var self: Ui = .{
+            .a = a,
+            .game_launch_behavior = initial_settings.game_launch_behavior,
+            .game_exit_behavior = initial_settings.game_exit_behavior,
+            .curseforge_enabled = initial_settings.curseforge_enabled,
+            .curseforge_terms_approved = initial_settings.curseforge_terms_approved,
+            .language = initial_settings.language,
+            .download_mirror = initial_settings.download_mirror,
+            .content_mirror = initial_settings.content_mirror,
+            .home_cell_mode = initial_settings.home.cell_mode,
+            .home_tile_gap = initial_settings.home.tile_gap,
+            .home_outer_margin = initial_settings.home.outer_margin,
+            .home_lock_layout = initial_settings.home.lock_layout,
+            .home_wheel_paging = initial_settings.home.wheel_paging,
+            .home_wheel_invert = initial_settings.home.wheel_invert,
+            .home_pagination = initial_settings.home.pagination_visibility,
+            .proxy = try proxy_ui.Draft.init(initial_settings.proxy),
+        };
         errdefer self.client_id.deinit(a);
         try self.client_id.appendSlice(a, initial_settings.microsoft_client_id);
         _ = try std.fmt.bufPrint(&self.memory_buffer, "{d}", .{initial_settings.default_memory_mb});
         _ = try std.fmt.bufPrint(&self.connections_buffer, "{d}", .{initial_settings.download_connections});
+        _ = try std.fmt.bufPrint(&self.home_cols_buffer, "{d}", .{initial_settings.home.grid_cols});
+        _ = try std.fmt.bufPrint(&self.home_rows_buffer, "{d}", .{initial_settings.home.grid_rows});
         return self;
     }
 
@@ -156,7 +184,35 @@ pub const Ui = struct {
         if (client_id.len > 4096 or !std.unicode.utf8ValidateSlice(client_id)) return error.InvalidClientId;
         var it = std.unicode.Utf8View.initUnchecked(client_id).iterator();
         while (it.nextCodepoint()) |cp| if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) return error.InvalidClientId;
-        return .{ .default_memory_mb = memory, .download_connections = connections, .download_mirror = self.download_mirror, .content_mirror = self.content_mirror, .microsoft_client_id = client_id, .game_launch_behavior = self.game_launch_behavior, .game_exit_behavior = self.game_exit_behavior, .curseforge_enabled = self.curseforge_enabled, .curseforge_terms_approved = self.curseforge_terms_approved, .language = self.language };
+        const home_cols_text = std.mem.trim(u8, std.mem.sliceTo(&self.home_cols_buffer, 0), " ");
+        const home_rows_text = std.mem.trim(u8, std.mem.sliceTo(&self.home_rows_buffer, 0), " ");
+        const home_cols = std.fmt.parseInt(u8, home_cols_text, 10) catch return error.InvalidHomeGridCols;
+        if (home_cols < config.home_tiles.min_grid_cols or home_cols > config.home_tiles.max_grid_cols) return error.InvalidHomeGridCols;
+        const home_rows = std.fmt.parseInt(u8, home_rows_text, 10) catch return error.InvalidHomeGridRows;
+        if (home_rows < config.home_tiles.min_grid_rows or home_rows > config.home_tiles.max_grid_rows) return error.InvalidHomeGridRows;
+        return .{
+            .default_memory_mb = memory,
+            .download_connections = connections,
+            .download_mirror = self.download_mirror,
+            .content_mirror = self.content_mirror,
+            .microsoft_client_id = client_id,
+            .game_launch_behavior = self.game_launch_behavior,
+            .game_exit_behavior = self.game_exit_behavior,
+            .curseforge_enabled = self.curseforge_enabled,
+            .curseforge_terms_approved = self.curseforge_terms_approved,
+            .language = self.language,
+            .home = .{
+                .grid_cols = home_cols,
+                .grid_rows = home_rows,
+                .cell_mode = self.home_cell_mode,
+                .tile_gap = self.home_tile_gap,
+                .outer_margin = self.home_outer_margin,
+                .lock_layout = self.home_lock_layout,
+                .wheel_paging = self.home_wheel_paging,
+                .wheel_invert = self.home_wheel_invert,
+                .pagination_visibility = self.home_pagination,
+            },
+        };
     }
 };
 
@@ -166,6 +222,8 @@ fn failureText(failure: anyerror) []const u8 {
         error.InvalidMemory => s.invalid_memory,
         error.InvalidDownloadConnections => s.invalid_connections,
         error.InvalidClientId => s.invalid_client_id,
+        error.InvalidHomeGridCols => s.invalid_home_grid_cols,
+        error.InvalidHomeGridRows => s.invalid_home_grid_rows,
         else => error_text.common(failure) orelse s.save_failed,
     };
 }
@@ -320,6 +378,119 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
                 ui.language = .en_us;
                 ui.edited(.language, false);
             }
+        }
+        {
+            const panel = components.formPanel(@src(), .{ .tag = "settings-home" });
+            defer panel.deinit();
+            components.section(@src(), s.home_title);
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+            {
+                const fields = components.formRow(@src());
+                defer fields.deinit();
+                {
+                    const cell = fields.cell(@src(), 0);
+                    defer cell.deinit();
+                    components.fieldLabel(@src(), s.home_grid_cols);
+                    {
+                        const row = fieldRow(@src());
+                        defer row.deinit();
+                        if (components.entry(@src(), s.home_grid_cols, &ui.home_cols_buffer, .{ .gap_after = 0, .digits_only = true, .tag = "settings-home-cols" })) ui.edited(.home_grid_cols, true);
+                        drawFieldReset(ui, .home_grid_cols);
+                    }
+                    drawFieldStatus(ui, .home_grid_cols);
+                }
+                {
+                    const cell = fields.cell(@src(), 1);
+                    defer cell.deinit();
+                    components.fieldLabel(@src(), s.home_grid_rows);
+                    {
+                        const row = fieldRow(@src());
+                        defer row.deinit();
+                        if (components.entry(@src(), s.home_grid_rows, &ui.home_rows_buffer, .{ .gap_after = 0, .digits_only = true, .tag = "settings-home-rows" })) ui.edited(.home_grid_rows, true);
+                        drawFieldReset(ui, .home_grid_rows);
+                    }
+                    drawFieldStatus(ui, .home_grid_rows);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+            components.fieldLabel(@src(), s.home_cell_mode);
+            {
+                const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
+                defer modes.deinit();
+                if (components.button(@src(), s.home_cell_square, .{ .primary = ui.home_cell_mode == .square, .placement = .footer })) {
+                    ui.home_cell_mode = .square;
+                    ui.edited(.home_cell_mode, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_cell_stretch, .{ .primary = ui.home_cell_mode == .stretch, .placement = .footer })) {
+                    ui.home_cell_mode = .stretch;
+                    ui.edited(.home_cell_mode, false);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+            components.fieldLabel(@src(), s.home_tile_gap);
+            {
+                const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(420), .padding = R.all(0), .margin = R.all(0) });
+                defer modes.deinit();
+                if (components.button(@src(), s.home_spacing_compact, .{ .primary = ui.home_tile_gap == .compact, .placement = .footer })) {
+                    ui.home_tile_gap = .compact;
+                    ui.edited(.home_tile_gap, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_spacing_normal, .{ .primary = ui.home_tile_gap == .normal, .placement = .footer })) {
+                    ui.home_tile_gap = .normal;
+                    ui.edited(.home_tile_gap, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_spacing_relaxed, .{ .primary = ui.home_tile_gap == .relaxed, .placement = .footer })) {
+                    ui.home_tile_gap = .relaxed;
+                    ui.edited(.home_tile_gap, false);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+            components.fieldLabel(@src(), s.home_outer_margin);
+            {
+                const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(420), .padding = R.all(0), .margin = R.all(0) });
+                defer modes.deinit();
+                if (components.button(@src(), s.home_spacing_compact, .{ .primary = ui.home_outer_margin == .compact, .placement = .footer })) {
+                    ui.home_outer_margin = .compact;
+                    ui.edited(.home_outer_margin, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_spacing_normal, .{ .primary = ui.home_outer_margin == .normal, .placement = .footer })) {
+                    ui.home_outer_margin = .normal;
+                    ui.edited(.home_outer_margin, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_spacing_relaxed, .{ .primary = ui.home_outer_margin == .relaxed, .placement = .footer })) {
+                    ui.home_outer_margin = .relaxed;
+                    ui.edited(.home_outer_margin, false);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+            components.fieldLabel(@src(), s.home_pagination);
+            {
+                const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(460), .padding = R.all(0), .margin = R.all(0) });
+                defer modes.deinit();
+                if (components.button(@src(), s.home_pagination_always, .{ .primary = ui.home_pagination == .always, .placement = .footer })) {
+                    ui.home_pagination = .always;
+                    ui.edited(.home_pagination, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_pagination_multi, .{ .primary = ui.home_pagination == .multi_page, .placement = .footer })) {
+                    ui.home_pagination = .multi_page;
+                    ui.edited(.home_pagination, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.home_pagination_hidden, .{ .primary = ui.home_pagination == .hidden, .placement = .footer })) {
+                    ui.home_pagination = .hidden;
+                    ui.edited(.home_pagination, false);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+            if (components.toggle(@src(), &ui.home_lock_layout, s.home_lock_layout, .{})) ui.edited(.home_lock_layout, false);
+            if (components.toggle(@src(), &ui.home_wheel_paging, s.home_wheel_paging, .{})) ui.edited(.home_wheel_paging, false);
+            if (components.toggle(@src(), &ui.home_wheel_invert, s.home_wheel_invert, .{ .enabled = ui.home_wheel_paging })) ui.edited(.home_wheel_invert, false);
         }
         {
             const panel = components.formPanel(@src(), .{ .tag = "settings-resources" });
@@ -578,6 +749,46 @@ fn mergeField(ui: *const Ui, field: Field, value: *config.Settings) !bool {
             if (value.content_mirror == ui.content_mirror) return false;
             value.content_mirror = ui.content_mirror;
         },
+        .home_grid_cols => {
+            const parsed = std.fmt.parseInt(u8, std.mem.trim(u8, std.mem.sliceTo(&ui.home_cols_buffer, 0), " "), 10) catch return error.InvalidHomeGridCols;
+            if (parsed < config.home_tiles.min_grid_cols or parsed > config.home_tiles.max_grid_cols) return error.InvalidHomeGridCols;
+            if (value.home.grid_cols == parsed) return false;
+            value.home.grid_cols = parsed;
+        },
+        .home_grid_rows => {
+            const parsed = std.fmt.parseInt(u8, std.mem.trim(u8, std.mem.sliceTo(&ui.home_rows_buffer, 0), " "), 10) catch return error.InvalidHomeGridRows;
+            if (parsed < config.home_tiles.min_grid_rows or parsed > config.home_tiles.max_grid_rows) return error.InvalidHomeGridRows;
+            if (value.home.grid_rows == parsed) return false;
+            value.home.grid_rows = parsed;
+        },
+        .home_cell_mode => {
+            if (value.home.cell_mode == ui.home_cell_mode) return false;
+            value.home.cell_mode = ui.home_cell_mode;
+        },
+        .home_tile_gap => {
+            if (value.home.tile_gap == ui.home_tile_gap) return false;
+            value.home.tile_gap = ui.home_tile_gap;
+        },
+        .home_outer_margin => {
+            if (value.home.outer_margin == ui.home_outer_margin) return false;
+            value.home.outer_margin = ui.home_outer_margin;
+        },
+        .home_lock_layout => {
+            if (value.home.lock_layout == ui.home_lock_layout) return false;
+            value.home.lock_layout = ui.home_lock_layout;
+        },
+        .home_wheel_paging => {
+            if (value.home.wheel_paging == ui.home_wheel_paging) return false;
+            value.home.wheel_paging = ui.home_wheel_paging;
+        },
+        .home_wheel_invert => {
+            if (value.home.wheel_invert == ui.home_wheel_invert) return false;
+            value.home.wheel_invert = ui.home_wheel_invert;
+        },
+        .home_pagination => {
+            if (value.home.pagination_visibility == ui.home_pagination) return false;
+            value.home.pagination_visibility = ui.home_pagination;
+        },
     }
     return true;
 }
@@ -605,6 +816,21 @@ fn restoreField(ui: *Ui, field: Field, value: config.Settings) !void {
         .language => ui.language = value.language,
         .download_mirror => ui.download_mirror = value.download_mirror,
         .content_mirror => ui.content_mirror = value.content_mirror,
+        .home_grid_cols => {
+            @memset(&ui.home_cols_buffer, 0);
+            _ = try std.fmt.bufPrint(&ui.home_cols_buffer, "{d}", .{value.home.grid_cols});
+        },
+        .home_grid_rows => {
+            @memset(&ui.home_rows_buffer, 0);
+            _ = try std.fmt.bufPrint(&ui.home_rows_buffer, "{d}", .{value.home.grid_rows});
+        },
+        .home_cell_mode => ui.home_cell_mode = value.home.cell_mode,
+        .home_tile_gap => ui.home_tile_gap = value.home.tile_gap,
+        .home_outer_margin => ui.home_outer_margin = value.home.outer_margin,
+        .home_lock_layout => ui.home_lock_layout = value.home.lock_layout,
+        .home_wheel_paging => ui.home_wheel_paging = value.home.wheel_paging,
+        .home_wheel_invert => ui.home_wheel_invert = value.home.wheel_invert,
+        .home_pagination => ui.home_pagination = value.home.pagination_visibility,
     }
     ui.edits[@backingInt(field)] = .{};
 }
@@ -660,6 +886,22 @@ fn finishSettings(ui: *Ui, store: *config.Store, preserve_cf_policy: bool) void 
     for (accepted, 0..) |accept, i| if (accept) {
         changed = (mergeField(ui, @fromBackingInt(@intCast(i)), &document.settings) catch unreachable) or changed;
     };
+    var reflow_arena = std.heap.ArenaAllocator.init(ui.a);
+    defer reflow_arena.deinit();
+    if (changed) {
+        const prev_grid = store.snapshot().settings.home.gridSize();
+        const next_grid = document.settings.home.gridSize();
+        if (prev_grid.cols != next_grid.cols or prev_grid.rows != next_grid.rows) {
+            const current_pages = config.home_tiles.resolve(document.home_pages);
+            if (!config.home_tiles.allFitGrid(current_pages, next_grid)) {
+                document.home_pages = config.home_tiles.reflowForGrid(reflow_arena.allocator(), current_pages, next_grid) catch |err| {
+                    ui.failure = err;
+                    ui.retry_due = 0;
+                    return;
+                };
+            }
+        }
+    }
     if (changed) store.update(document) catch |err| {
         ui.failure = err;
         if (ui.auto_retry_count < max_auto_retries) {

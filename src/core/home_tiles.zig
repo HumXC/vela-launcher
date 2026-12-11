@@ -9,7 +9,44 @@ const Allocator = std.mem.Allocator;
 
 pub const grid_cols: u8 = 12;
 pub const grid_rows: u8 = 8;
+pub const min_grid_cols: u8 = 6;
+pub const max_grid_cols: u8 = 20;
+pub const min_grid_rows: u8 = 4;
+pub const max_grid_rows: u8 = 12;
 pub const max_pages: u8 = 16;
+
+pub const GridSize = struct {
+    cols: u8 = grid_cols,
+    rows: u8 = grid_rows,
+};
+
+pub const CellMode = enum { square, stretch };
+pub const SpacingPreset = enum { compact, normal, relaxed };
+pub const PaginationVisibility = enum { always, multi_page, hidden };
+
+pub const Settings = struct {
+    grid_cols: u8 = grid_cols,
+    grid_rows: u8 = grid_rows,
+    cell_mode: CellMode = .square,
+    tile_gap: SpacingPreset = .normal,
+    outer_margin: SpacingPreset = .normal,
+    lock_layout: bool = false,
+    wheel_paging: bool = true,
+    wheel_invert: bool = false,
+    pagination_visibility: PaginationVisibility = .always,
+
+    pub fn gridSize(self: Settings) GridSize {
+        return .{
+            .cols = std.math.clamp(self.grid_cols, min_grid_cols, max_grid_cols),
+            .rows = std.math.clamp(self.grid_rows, min_grid_rows, max_grid_rows),
+        };
+    }
+
+    pub fn valid(self: Settings) bool {
+        return self.grid_cols >= min_grid_cols and self.grid_cols <= max_grid_cols and
+            self.grid_rows >= min_grid_rows and self.grid_rows <= max_grid_rows;
+    }
+};
 
 pub const Kind = enum {
     // Page-scoped launch combo (at most 1 of each per page)
@@ -126,12 +163,16 @@ pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     };
 }
 
-pub fn inBounds(tile: Tile) bool {
+pub fn inBoundsGrid(tile: Tile, grid: GridSize) bool {
     if (tile.id == 0) return false;
     if (tile.col_span == 0 or tile.row_span == 0) return false;
-    if (@as(u16, tile.col) + tile.col_span > grid_cols) return false;
-    if (@as(u16, tile.row) + tile.row_span > grid_rows) return false;
+    if (@as(u16, tile.col) + tile.col_span > grid.cols) return false;
+    if (@as(u16, tile.row) + tile.row_span > grid.rows) return false;
     return true;
+}
+
+pub fn inBounds(tile: Tile) bool {
+    return inBoundsGrid(tile, .{});
 }
 
 pub fn rectsOverlap(a: Tile, b: Tile) bool {
@@ -142,13 +183,17 @@ pub fn rectsOverlap(a: Tile, b: Tile) bool {
     return a.col < b_right and b.col < a_right and a.row < b_bottom and b.row < a_bottom;
 }
 
-pub fn canPlace(tiles: []const Tile, candidate: Tile, ignore_id: ?u32) bool {
-    if (!inBounds(candidate)) return false;
+pub fn canPlaceGrid(tiles: []const Tile, candidate: Tile, ignore_id: ?u32, grid: GridSize) bool {
+    if (!inBoundsGrid(candidate, grid)) return false;
     for (tiles) |existing| {
         if (ignore_id) |ignored| if (existing.id == ignored) continue;
         if (rectsOverlap(candidate, existing)) return false;
     }
     return true;
+}
+
+pub fn canPlace(tiles: []const Tile, candidate: Tile, ignore_id: ?u32) bool {
+    return canPlaceGrid(tiles, candidate, ignore_id, .{});
 }
 
 pub fn pageHasKind(page: Page, kind: Kind) bool {
@@ -172,9 +217,13 @@ pub fn nextTileId(pages: []const Page) u32 {
 }
 
 pub fn validate(pages: []const Page) !void {
+    return validateWithGrid(pages, .{});
+}
+
+pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
     if (pages.len > max_pages) return error.TooManyHomePages;
-    const max_tiles_per_page: usize = @as(usize, grid_cols) * grid_rows;
-    var seen_ids: [@as(usize, max_pages) * grid_cols * grid_rows]u32 = undefined;
+    const max_tiles_per_page: usize = @as(usize, grid.cols) * grid.rows;
+    var seen_ids: [@as(usize, max_pages) * max_grid_cols * max_grid_rows]u32 = undefined;
     var seen_count: usize = 0;
     for (pages) |page| {
         if (page.tiles.len > max_tiles_per_page) return error.TooManyHomeTiles;
@@ -182,7 +231,7 @@ pub fn validate(pages: []const Page) !void {
         var has_game = false;
         var has_launch = false;
         for (page.tiles, 0..) |tile, i| {
-            if (!inBounds(tile)) return error.InvalidHomeTile;
+            if (!inBoundsGrid(tile, grid)) return error.InvalidHomeTile;
             if (tile.kind != .quick_launch and tile.quick_launch != null) return error.InvalidHomeTile;
             switch (tile.kind) {
                 .select_account => {
@@ -214,21 +263,27 @@ pub fn validate(pages: []const Page) !void {
 pub const Slot = struct { col: u8, row: u8, col_span: u8, row_span: u8 };
 
 pub fn findSlot(tiles: []const Tile, preferred_w: u8, preferred_h: u8, ignore_id: ?u32) ?Slot {
-    if (findExactSlot(tiles, preferred_w, preferred_h, ignore_id)) |slot| return slot;
-    if (preferred_w != 1 or preferred_h != 1) {
-        if (findExactSlot(tiles, 1, 1, ignore_id)) |slot| return slot;
+    return findSlotGrid(tiles, preferred_w, preferred_h, ignore_id, .{});
+}
+
+pub fn findSlotGrid(tiles: []const Tile, preferred_w: u8, preferred_h: u8, ignore_id: ?u32, grid: GridSize) ?Slot {
+    const cw = @min(preferred_w, grid.cols);
+    const ch = @min(preferred_h, grid.rows);
+    if (findExactSlotGrid(tiles, cw, ch, ignore_id, grid)) |slot| return slot;
+    if (cw != 1 or ch != 1) {
+        if (findExactSlotGrid(tiles, 1, 1, ignore_id, grid)) |slot| return slot;
     }
     return null;
 }
 
-fn findExactSlot(tiles: []const Tile, w: u8, h: u8, ignore_id: ?u32) ?Slot {
-    if (w == 0 or h == 0 or w > grid_cols or h > grid_rows) return null;
+fn findExactSlotGrid(tiles: []const Tile, w: u8, h: u8, ignore_id: ?u32, grid: GridSize) ?Slot {
+    if (w == 0 or h == 0 or w > grid.cols or h > grid.rows) return null;
     var row: u8 = 0;
-    while (row + h <= grid_rows) : (row += 1) {
+    while (row + h <= grid.rows) : (row += 1) {
         var col: u8 = 0;
-        while (col + w <= grid_cols) : (col += 1) {
+        while (col + w <= grid.cols) : (col += 1) {
             const candidate: Tile = .{ .id = 1, .kind = .instances, .col = col, .row = row, .col_span = w, .row_span = h };
-            if (canPlace(tiles, candidate, ignore_id)) return .{ .col = col, .row = row, .col_span = w, .row_span = h };
+            if (canPlaceGrid(tiles, candidate, ignore_id, grid)) return .{ .col = col, .row = row, .col_span = w, .row_span = h };
         }
     }
     return null;
@@ -246,11 +301,28 @@ pub fn addTileAt(
     preferred_row: ?u8,
     quick_launch: ?QuickLaunch,
 ) ![]Page {
+    return addTileAtGrid(a, current, page_index, kind, preferred_col, preferred_row, quick_launch, .{});
+}
+
+pub fn addTileAtGrid(
+    a: Allocator,
+    current: []const Page,
+    page_index: usize,
+    kind: Kind,
+    preferred_col: ?u8,
+    preferred_row: ?u8,
+    quick_launch: ?QuickLaunch,
+    grid: GridSize,
+) ![]Page {
     const base_pages = if (current.len == 0) &default_pages else current;
     const start_page = @min(page_index, base_pages.len - 1);
     const id = nextTileId(base_pages);
     if (id == 0) return error.HomeTilesFull;
-    const span = defaultSpan(kind);
+    const raw_span = defaultSpan(kind);
+    const span = .{
+        .col_span = @min(raw_span.col_span, grid.cols),
+        .row_span = @min(raw_span.row_span, grid.rows),
+    };
     const ql = if (kind == .quick_launch) (quick_launch orelse QuickLaunch{}) else null;
 
     if (isPageCombo(kind) and pageHasKind(base_pages[start_page], kind)) {
@@ -261,12 +333,12 @@ pub fn addTileAt(
     var target_page: ?usize = null;
     var chosen_slot: ?Slot = null;
     if (preferred_col != null and preferred_row != null) {
-        const col = preferred_col.?;
-        const row = preferred_row.?;
+        const col = @min(preferred_col.?, grid.cols - 1);
+        const row = @min(preferred_row.?, grid.rows - 1);
         // Prefer full default span covering (col, row), trying the exact anchor first and then
         // shifting left/up near grid edges or neighbors before degrading to 1x1.
-        const max_c: u8 = grid_cols - span.col_span;
-        const max_r: u8 = grid_rows - span.row_span;
+        const max_c: u8 = grid.cols - span.col_span;
+        const max_r: u8 = grid.rows - span.row_span;
         const min_c: u8 = col -| (span.col_span - 1);
         const min_r: u8 = row -| (span.row_span - 1);
         const start_c: u8 = @min(col, max_c);
@@ -279,7 +351,7 @@ pub fn addTileAt(
             var c_try: u8 = min_c;
             while (c_try <= start_c) : (c_try += 1) {
                 const candidate: Tile = .{ .id = id, .kind = kind, .col = c_try, .row = r_try, .col_span = span.col_span, .row_span = span.row_span, .quick_launch = ql };
-                if (canPlace(base_pages[start_page].tiles, candidate, null)) {
+                if (canPlaceGrid(base_pages[start_page].tiles, candidate, null, grid)) {
                     const dc: u16 = @as(u16, col - c_try);
                     const dr: u16 = @as(u16, row - r_try);
                     const dist = dc + dr;
@@ -295,14 +367,14 @@ pub fn addTileAt(
             chosen_slot = slot;
         } else {
             const single: Tile = .{ .id = id, .kind = kind, .col = col, .row = row, .col_span = 1, .row_span = 1, .quick_launch = ql };
-            if (canPlace(base_pages[start_page].tiles, single, null)) {
+            if (canPlaceGrid(base_pages[start_page].tiles, single, null, grid)) {
                 target_page = start_page;
                 chosen_slot = .{ .col = col, .row = row, .col_span = 1, .row_span = 1 };
             }
         }
     }
     if (chosen_slot == null) {
-        if (findSlot(base_pages[start_page].tiles, span.col_span, span.row_span, null)) |slot| {
+        if (findSlotGrid(base_pages[start_page].tiles, span.col_span, span.row_span, null, grid)) |slot| {
             target_page = start_page;
             chosen_slot = slot;
         }
@@ -310,7 +382,7 @@ pub fn addTileAt(
     if (chosen_slot == null and !isPageCombo(kind)) {
         for (base_pages, 0..) |page, p| {
             if (p == start_page) continue;
-            if (findSlot(page.tiles, span.col_span, span.row_span, null)) |slot| {
+            if (findSlotGrid(page.tiles, span.col_span, span.row_span, null, grid)) |slot| {
                 target_page = p;
                 chosen_slot = slot;
                 break;
@@ -421,31 +493,43 @@ pub const PlacementPreview = struct {
 };
 
 pub fn previewResize(tiles: []const Tile, tile: Tile, desired_w: u8, desired_h: u8) PlacementPreview {
-    const max_w: u8 = grid_cols - tile.col;
-    const max_h: u8 = grid_rows - tile.row;
+    return previewResizeGrid(tiles, tile, desired_w, desired_h, .{});
+}
+
+pub fn previewResizeGrid(tiles: []const Tile, tile: Tile, desired_w: u8, desired_h: u8, grid: GridSize) PlacementPreview {
+    const max_w: u8 = @max(1, grid.cols -| tile.col);
+    const max_h: u8 = @max(1, grid.rows -| tile.row);
     const w = std.math.clamp(desired_w, 1, max_w);
     const h = std.math.clamp(desired_h, 1, max_h);
     const candidate: Tile = .{ .id = tile.id, .kind = tile.kind, .col = tile.col, .row = tile.row, .col_span = w, .row_span = h };
-    return .{ .col = tile.col, .row = tile.row, .col_span = w, .row_span = h, .valid = canPlace(tiles, candidate, tile.id) };
+    return .{ .col = tile.col, .row = tile.row, .col_span = w, .row_span = h, .valid = canPlaceGrid(tiles, candidate, tile.id, grid) };
 }
 
 pub fn previewMove(tiles: []const Tile, tile: Tile, desired_col: i32, desired_row: i32) PlacementPreview {
-    const max_col: i32 = @as(i32, grid_cols) - tile.col_span;
-    const max_row: i32 = @as(i32, grid_rows) - tile.row_span;
+    return previewMoveGrid(tiles, tile, desired_col, desired_row, .{});
+}
+
+pub fn previewMoveGrid(tiles: []const Tile, tile: Tile, desired_col: i32, desired_row: i32, grid: GridSize) PlacementPreview {
+    const max_col: i32 = @max(0, @as(i32, grid.cols) - tile.col_span);
+    const max_row: i32 = @max(0, @as(i32, grid.rows) - tile.row_span);
     const col: u8 = @intCast(std.math.clamp(desired_col, 0, max_col));
     const row: u8 = @intCast(std.math.clamp(desired_row, 0, max_row));
     const candidate: Tile = .{ .id = tile.id, .kind = tile.kind, .col = col, .row = row, .col_span = tile.col_span, .row_span = tile.row_span };
-    return .{ .col = col, .row = row, .col_span = tile.col_span, .row_span = tile.row_span, .valid = canPlace(tiles, candidate, tile.id) };
+    return .{ .col = col, .row = row, .col_span = tile.col_span, .row_span = tile.row_span, .valid = canPlaceGrid(tiles, candidate, tile.id, grid) };
 }
 
 pub fn resizeTile(a: Allocator, current: []const Page, tile_id: u32, new_col_span: u8, new_row_span: u8) ![]Page {
+    return resizeTileGrid(a, current, tile_id, new_col_span, new_row_span, .{});
+}
+
+pub fn resizeTileGrid(a: Allocator, current: []const Page, tile_id: u32, new_col_span: u8, new_row_span: u8, grid: GridSize) ![]Page {
     for (current, 0..) |page, p| {
         for (page.tiles, 0..) |tile, idx| {
             if (tile.id != tile_id) continue;
             var updated = tile;
             updated.col_span = new_col_span;
             updated.row_span = new_row_span;
-            if (!canPlace(page.tiles, updated, tile.id)) return error.InvalidHomeTile;
+            if (!canPlaceGrid(page.tiles, updated, tile.id, grid)) return error.InvalidHomeTile;
             const new_pages = try a.alloc(Page, current.len);
             @memcpy(new_pages, current);
             const tiles = try a.dupe(Tile, page.tiles);
@@ -458,13 +542,17 @@ pub fn resizeTile(a: Allocator, current: []const Page, tile_id: u32, new_col_spa
 }
 
 pub fn moveTile(a: Allocator, current: []const Page, tile_id: u32, new_col: u8, new_row: u8) ![]Page {
+    return moveTileGrid(a, current, tile_id, new_col, new_row, .{});
+}
+
+pub fn moveTileGrid(a: Allocator, current: []const Page, tile_id: u32, new_col: u8, new_row: u8, grid: GridSize) ![]Page {
     for (current, 0..) |page, p| {
         for (page.tiles, 0..) |tile, idx| {
             if (tile.id != tile_id) continue;
             var updated = tile;
             updated.col = new_col;
             updated.row = new_row;
-            if (!canPlace(page.tiles, updated, tile.id)) return error.InvalidHomeTile;
+            if (!canPlaceGrid(page.tiles, updated, tile.id, grid)) return error.InvalidHomeTile;
             const new_pages = try a.alloc(Page, current.len);
             @memcpy(new_pages, current);
             const tiles = try a.dupe(Tile, page.tiles);
@@ -477,6 +565,10 @@ pub fn moveTile(a: Allocator, current: []const Page, tile_id: u32, new_col: u8, 
 }
 
 pub fn moveTileToPage(a: Allocator, current: []const Page, tile_id: u32, target_page: usize) ![]Page {
+    return moveTileToPageGrid(a, current, tile_id, target_page, .{});
+}
+
+pub fn moveTileToPageGrid(a: Allocator, current: []const Page, tile_id: u32, target_page: usize, grid: GridSize) ![]Page {
     if (target_page >= max_pages) return error.TooManyHomePages;
     var source_page: ?usize = null;
     var source_idx: ?usize = null;
@@ -499,7 +591,7 @@ pub fn moveTileToPage(a: Allocator, current: []const Page, tile_id: u32, target_
     if (isPageCombo(tile.kind) and target_page < current.len and pageHasKind(current[target_page], tile.kind)) {
         return error.DuplicatePageComboTile;
     }
-    const slot = findSlot(dest_tiles, tile.col_span, tile.row_span, null) orelse return error.PageFull;
+    const slot = findSlotGrid(dest_tiles, tile.col_span, tile.row_span, null, grid) orelse return error.PageFull;
 
     const new_pages = try a.alloc(Page, dest_len);
     for (new_pages, 0..) |*page, p| {
@@ -520,6 +612,124 @@ pub fn moveTileToPage(a: Allocator, current: []const Page, tile_id: u32, target_
     expanded[dest_tiles.len] = moved;
     new_pages[target_page].tiles = expanded;
     return trimTrailingEmptyPages(a, new_pages);
+}
+
+pub fn allFitGrid(pages: []const Page, grid: GridSize) bool {
+    for (pages) |page| {
+        for (page.tiles) |tile| {
+            if (!inBoundsGrid(tile, grid)) return false;
+        }
+    }
+    return true;
+}
+
+/// Reflows tiles that overflow `grid` so all pages remain valid after shrinking rows or columns.
+pub fn reflowForGrid(a: Allocator, current: []const Page, grid: GridSize) ![]Page {
+    const base_pages = if (current.len == 0) &default_pages else current;
+    var page_lists: std.ArrayList(std.ArrayList(Tile)) = .empty;
+    var page_meta: std.ArrayList(Page) = .empty;
+    for (base_pages) |page| {
+        try page_lists.append(a, .empty);
+        try page_meta.append(a, page);
+    }
+
+    var overflow: std.ArrayList(struct { orig_page: usize, tile: Tile }) = .empty;
+    for (base_pages, 0..) |page, p| {
+        for (page.tiles) |tile| {
+            if (inBoundsGrid(tile, grid) and canPlaceGrid(page_lists.items[p].items, tile, null, grid)) {
+                try page_lists.items[p].append(a, tile);
+            } else {
+                try overflow.append(a, .{ .orig_page = p, .tile = tile });
+            }
+        }
+    }
+
+    for (overflow.items) |entry| {
+        var t = entry.tile;
+        t.col_span = @min(t.col_span, grid.cols);
+        t.row_span = @min(t.row_span, grid.rows);
+        const clamped_col = @min(t.col, grid.cols - t.col_span);
+        const clamped_row = @min(t.row, grid.rows - t.row_span);
+
+        var placed = false;
+        // 1. Try clamped position on original page.
+        var cand = t;
+        cand.col = clamped_col;
+        cand.row = clamped_row;
+        if (canPlaceGrid(page_lists.items[entry.orig_page].items, cand, null, grid)) {
+            try page_lists.items[entry.orig_page].append(a, cand);
+            placed = true;
+        }
+        // 2. Try any free slot on original page.
+        if (!placed) {
+            if (findSlotGrid(page_lists.items[entry.orig_page].items, t.col_span, t.row_span, null, grid)) |slot| {
+                cand = t;
+                cand.col = slot.col;
+                cand.row = slot.row;
+                cand.col_span = slot.col_span;
+                cand.row_span = slot.row_span;
+                try page_lists.items[entry.orig_page].append(a, cand);
+                placed = true;
+            }
+        }
+        // 3. Try subsequent existing pages (respecting page-combo uniqueness).
+        if (!placed) {
+            for (page_lists.items, 0..) |*list, p| {
+                if (p == entry.orig_page) continue;
+                if (isPageCombo(t.kind)) {
+                    var has_same = false;
+                    for (list.items) |ex| if (ex.kind == t.kind) {
+                        has_same = true;
+                        break;
+                    };
+                    if (has_same) continue;
+                }
+                if (findSlotGrid(list.items, t.col_span, t.row_span, null, grid)) |slot| {
+                    cand = t;
+                    cand.col = slot.col;
+                    cand.row = slot.row;
+                    cand.col_span = slot.col_span;
+                    cand.row_span = slot.row_span;
+                    try list.append(a, cand);
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        // 4. Append a new page if room permits.
+        if (!placed and page_lists.items.len < max_pages) {
+            var new_list: std.ArrayList(Tile) = .empty;
+            cand = t;
+            cand.col = 0;
+            cand.row = 0;
+            try new_list.append(a, cand);
+            try page_lists.append(a, new_list);
+            try page_meta.append(a, .{});
+            placed = true;
+        }
+        if (!placed) return error.HomeTilesFull;
+    }
+
+    const out = try a.alloc(Page, page_lists.items.len);
+    for (page_lists.items, 0..) |list, p| {
+        var meta = page_meta.items[p];
+        meta.tiles = try a.dupe(Tile, list.items);
+        out[p] = meta;
+    }
+    return trimTrailingEmptyPages(a, out);
+}
+
+test "reflowForGrid preserves all tiles cleanly when shrinking 12x8 to 8x6" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const small: GridSize = .{ .cols = 8, .rows = 6 };
+    try std.testing.expect(!allFitGrid(&default_pages, small));
+    const reflowed = try reflowForGrid(a, &default_pages, small);
+    try validateWithGrid(reflowed, small);
+    var total: usize = 0;
+    for (reflowed) |page| total += page.tiles.len;
+    try std.testing.expectEqual(default_page0_tiles.len, total);
 }
 
 test "default home page layout is valid and includes combo plus four default features" {

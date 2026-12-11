@@ -29,15 +29,15 @@ pub fn findTileOnPage(page: home_tiles.Page, tile_id: u32) ?home_tiles.Tile {
     return null;
 }
 
-pub fn drawGridGuides(grid_phys: dvui.Rect.Physical, cell_w: f32, cell_h: f32, gap: f32) void {
+pub fn drawGridGuides(grid_phys: dvui.Rect.Physical, cell_w: f32, cell_h: f32, gap: f32, grid: home_tiles.GridSize) void {
     const scale = dvui.windowRectScale();
     const grid_nat = scale.rectFromPhysical(grid_phys);
     var guide_col = theme.colors.control_outline;
     guide_col.a = 95;
     var row: u8 = 0;
-    while (row < home_tiles.grid_rows) : (row += 1) {
+    while (row < grid.rows) : (row += 1) {
         var col: u8 = 0;
-        while (col < home_tiles.grid_cols) : (col += 1) {
+        while (col < grid.cols) : (col += 1) {
             const r_local = tileRectFor(col, row, 1, 1, cell_w, cell_h, gap, 0);
             const r_nat: R = .{ .x = grid_nat.x + r_local.x, .y = grid_nat.y + r_local.y, .w = r_local.w, .h = r_local.h };
             const r_phys = scale.rectToPhysical(r_nat);
@@ -85,9 +85,11 @@ pub fn processTileDragInput(
     cell_w: f32,
     cell_h: f32,
     gap: f32,
+    grid: home_tiles.GridSize,
+    editable: bool,
 ) void {
     ui.drag.suppress_click_tile_id = null;
-    if (!ctx.allow_mutations or ui.active_picker != .none or ui.ql_editor.open) {
+    if (!editable or ui.active_picker != .none or ui.ql_editor.open) {
         ui.drag.reset();
         return;
     }
@@ -136,7 +138,7 @@ pub fn processTileDragInput(
                             .origin_row = tile.row,
                             .origin_w = tile.col_span,
                             .origin_h = tile.row_span,
-                            .preview = home_tiles.previewResize(page.tiles, tile, tile.col_span, tile.row_span),
+                            .preview = home_tiles.previewResizeGrid(page.tiles, tile, tile.col_span, tile.row_span, grid),
                         };
                     } else {
                         // Do not consume press yet so normal clicks still fire cleanly.
@@ -189,15 +191,15 @@ pub fn processTileDragInput(
                         event.handle(@src(), dvui.parentGet().data());
                         const dcol: i32 = @intFromFloat(@round(dx / step_x));
                         const drow: i32 = @intFromFloat(@round(dy / step_y));
-                        ui.drag.preview = home_tiles.previewMove(page.tiles, active_tile, @as(i32, ui.drag.origin_col) + dcol, @as(i32, ui.drag.origin_row) + drow);
+                        ui.drag.preview = home_tiles.previewMoveGrid(page.tiles, active_tile, @as(i32, ui.drag.origin_col) + dcol, @as(i32, ui.drag.origin_row) + drow, grid);
                         dvui.refresh(null, @src(), null);
                     } else if (ui.drag.mode == .resizing) {
                         event.handle(@src(), dvui.parentGet().data());
                         const dw: i32 = @intFromFloat(@round(dx / step_x));
                         const dh: i32 = @intFromFloat(@round(dy / step_y));
-                        const desired_w: u8 = @intCast(std.math.clamp(@as(i32, ui.drag.origin_w) + dw, 1, @as(i32, home_tiles.grid_cols)));
-                        const desired_h: u8 = @intCast(std.math.clamp(@as(i32, ui.drag.origin_h) + dh, 1, @as(i32, home_tiles.grid_rows)));
-                        ui.drag.preview = home_tiles.previewResize(page.tiles, active_tile, desired_w, desired_h);
+                        const desired_w: u8 = @intCast(std.math.clamp(@as(i32, ui.drag.origin_w) + dw, 1, @as(i32, grid.cols)));
+                        const desired_h: u8 = @intCast(std.math.clamp(@as(i32, ui.drag.origin_h) + dh, 1, @as(i32, grid.rows)));
+                        ui.drag.preview = home_tiles.previewResizeGrid(page.tiles, active_tile, desired_w, desired_h, grid);
                         dvui.refresh(null, @src(), null);
                     }
                 },
@@ -210,11 +212,11 @@ pub fn processTileDragInput(
                                 if (prev.valid) {
                                     const arena = dvui.currentWindow().arena();
                                     if (ui.drag.mode == .moving and (prev.col != ui.drag.origin_col or prev.row != ui.drag.origin_row)) {
-                                        if (home_tiles.moveTile(arena, pages, active_tile.id, prev.col, prev.row)) |next_pages| {
+                                        if (home_tiles.moveTileGrid(arena, pages, active_tile.id, prev.col, prev.row, grid)) |next_pages| {
                                             persistPages(ctx.store, next_pages);
                                         } else |_| {}
                                     } else if (ui.drag.mode == .resizing and (prev.col_span != ui.drag.origin_w or prev.row_span != ui.drag.origin_h)) {
-                                        if (home_tiles.resizeTile(arena, pages, active_tile.id, prev.col_span, prev.row_span)) |next_pages| {
+                                        if (home_tiles.resizeTileGrid(arena, pages, active_tile.id, prev.col_span, prev.row_span, grid)) |next_pages| {
                                             persistPages(ctx.store, next_pages);
                                         } else |_| {}
                                     }

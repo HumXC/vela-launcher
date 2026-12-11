@@ -69,6 +69,7 @@ pub const Settings = struct {
     curseforge_credential_ref: ?[]const u8 = null,
     curseforge_terms_approved: bool = false,
     resource_list_view: bool = false,
+    home: home_tiles.Settings = .{},
 };
 pub const Document = struct {
     schema_version: u32 = 1,
@@ -186,7 +187,8 @@ fn validate(doc: Document) !void {
     if (doc.selected_world) |folder| {
         if (!validText(folder, 200, false) or std.mem.indexOfAny(u8, folder, "/\\") != null or std.mem.eql(u8, folder, ".") or std.mem.eql(u8, folder, "..")) return error.InvalidSelectedWorld;
     }
-    if (doc.home_pages) |pages| try home_tiles.validate(pages);
+    if (!doc.settings.home.valid()) return error.InvalidHomeGrid;
+    if (doc.home_pages) |pages| try home_tiles.validateWithGrid(pages, doc.settings.home.gridSize());
 }
 
 fn serialize(a: Allocator, doc: Document) ![]u8 {

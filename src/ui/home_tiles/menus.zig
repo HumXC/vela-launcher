@@ -136,8 +136,9 @@ pub fn drawBlankAreaContextMenu(
         const step_y = @max(1.0, cell_h + gap);
         const col_f = @floor(@max(0.0, rel_x) / step_x);
         const row_f = @floor(@max(0.0, rel_y) / step_y);
-        pref_col = @intFromFloat(std.math.clamp(col_f, 0.0, @as(f32, @floatFromInt(home_tiles.grid_cols - 1))));
-        pref_row = @intFromFloat(std.math.clamp(row_f, 0.0, @as(f32, @floatFromInt(home_tiles.grid_rows - 1))));
+        const grid = ctx.store.snapshot().settings.home.gridSize();
+        pref_col = @intFromFloat(std.math.clamp(col_f, 0.0, @as(f32, @floatFromInt(grid.cols - 1))));
+        pref_row = @intFromFloat(std.math.clamp(row_f, 0.0, @as(f32, @floatFromInt(grid.rows - 1))));
     }
 
     const arena = dvui.currentWindow().arena();
@@ -165,7 +166,8 @@ pub fn drawBlankAreaContextMenu(
     else
         return;
 
-    const next_pages = home_tiles.addTileAt(arena, pages, ui.current_page, kind, pref_col, pref_row, null) catch return;
+    const grid = ctx.store.snapshot().settings.home.gridSize();
+    const next_pages = home_tiles.addTileAtGrid(arena, pages, ui.current_page, kind, pref_col, pref_row, null, grid) catch return;
     persistPages(ctx.store, next_pages);
     if (next_pages.len > pages.len) {
         ui.goToPage(next_pages.len - 1, next_pages.len);
@@ -624,13 +626,13 @@ pub fn drawTileContextMenu(
     if (edit_idx != null and picked == edit_idx.?) {
         ui.ql_editor.openExisting(ui.current_page, tile);
     } else if (picked == prev_idx and can_prev) {
-        if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page - 1)) |next_pages| {
+        if (home_tiles.moveTileToPageGrid(arena, pages, tile.id, ui.current_page - 1, ctx.store.snapshot().settings.home.gridSize())) |next_pages| {
             persistPages(ctx.store, next_pages);
             ui.goToPage(ui.current_page - 1, next_pages.len);
             return true;
         } else |_| {}
     } else if (picked == next_idx and can_next) {
-        if (home_tiles.moveTileToPage(arena, pages, tile.id, ui.current_page + 1)) |next_pages| {
+        if (home_tiles.moveTileToPageGrid(arena, pages, tile.id, ui.current_page + 1, ctx.store.snapshot().settings.home.gridSize())) |next_pages| {
             persistPages(ctx.store, next_pages);
             ui.goToPage(ui.current_page + 1, next_pages.len);
             return true;
