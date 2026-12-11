@@ -10,6 +10,7 @@ const launch = @import("../../application/game_launch.zig");
 const server_manager = @import("../../application/server_manager.zig");
 const avatar_manager = @import("../avatar_manager.zig");
 const avatar_image = @import("../avatar_image.zig");
+const news_manager = @import("../news_manager.zig");
 const game_selection_view = @import("../game_selection_view.zig");
 const tasks_view = @import("../tasks_view.zig");
 const toast = @import("../toast.zig");
@@ -1401,4 +1402,501 @@ pub fn drawNotificationsTile(
         },
     }
     return false;
+}
+
+fn drawNewsIconButton(src: std.builtin.SourceLocation, id_extra: usize, tip: []const u8, tag: []const u8, icon: []const u8) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(src, .{ .draw_focus = false }, .{
+        .id_extra = id_extra,
+        .tag = tag,
+        .label = .{ .text = tip },
+        .gravity_x = 1,
+        .gravity_y = 0.5,
+        .min_size_content = dvui.Size.all(24),
+        .max_size_content = .size(dvui.Size.all(24)),
+        .padding = R.all(0),
+        .margin = .{ .x = 4 },
+        .border = R.all(0),
+        .corners = .all(12),
+        .background = true,
+        .color_fill = .{ .color = theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.colors.selected_surface },
+        .color_fill_press = .{ .color = theme.colors.pressed_surface },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    components.fixedIcon(@src(), tip, icon, 13, .{
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .color_text = .{ .color = if (btn.hovered() or btn.pressed()) theme.colors.foreground else theme.colors.muted },
+    });
+    const clicked = btn.clicked();
+    const id = btn.data().id;
+    const rect = btn.data().borderRectScale().r;
+    btn.deinit();
+    components.tooltip(src, id, rect, tip);
+    return clicked;
+}
+
+fn drawNewsFeedPill(src: std.builtin.SourceLocation, id_extra: usize, label: []const u8, active: bool) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(src, .{ .draw_focus = false }, .{
+        .id_extra = id_extra,
+        .label = .{ .text = label },
+        .gravity_x = 1,
+        .gravity_y = 0.5,
+        .padding = .{ .x = 8, .w = 8, .y = 3, .h = 3 },
+        .margin = .{ .x = 4 },
+        .border = R.all(1),
+        .corners = .all(theme.controlRadius()),
+        .background = true,
+        .color_fill = .{ .color = if (active) theme.colors.selected_surface else theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.colors.selected_surface },
+        .color_fill_press = .{ .color = theme.colors.pressed_surface },
+        .color_border = .{ .color = if (active) theme.colors.accent else theme.colors.outline },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    dvui.labelNoFmt(@src(), label, .{ .align_x = 0.5, .align_y = 0.5 }, .{
+        .font = theme.captionFont(),
+        .color_text = .{ .color = if (active or btn.hovered()) theme.colors.foreground else theme.colors.muted },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    const clicked = btn.clicked();
+    btn.deinit();
+    return clicked;
+}
+
+pub const NewsTileResult = struct {
+    scrollable: bool = false,
+    open_reader: bool = false,
+    selected_entry_id: ?[]const u8 = null,
+};
+
+pub fn drawNewsTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    manager: ?*news_manager.Manager,
+    feed: *news_manager.Feed,
+    channels: home_tiles.NewsChannels,
+    interactive: bool,
+) NewsTileResult {
+    var result: NewsTileResult = .{};
+    if (!feed.isEnabled(channels)) {
+        feed.* = news_manager.Feed.firstEnabled(channels);
+    }
+    if (manager) |mgr| mgr.ensureLoaded(feed.*);
+    const snap: news_manager.FeedSnapshot = if (manager) |mgr| mgr.snapshot(feed.*) else .{};
+    const entries = snap.entries;
+    const shape = classifyShape(tile, rect);
+    const pad: f32 = switch (shape) {
+        .micro => @max(4.0, @min(8.0, @min(rect.w, rect.h) * 0.10)),
+        .strip => @max(8.0, @min(12.0, rect.h * 0.16)),
+        .portrait_or_square, .landscape => @max(10.0, @min(14.0, @min(rect.w, rect.h) * 0.08)),
+    };
+    const news_icon = if (@hasDecl(dvui.entypo, "news")) dvui.entypo.news else dvui.entypo.text_document;
+
+    const card = theme.panel(@src(), .{ .dir = .vertical }, .{
+        .id_extra = tile.id,
+        .tag = fmt("home-tile-{d}", .{tile.id}),
+        .rect = rect,
+        .padding = R.all(pad),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = theme.colors.control_outline },
+    });
+    defer card.deinit();
+
+    theme.pushSuppressBackdrop();
+    defer theme.popSuppressBackdrop();
+
+    const inner = card.data().contentRect();
+    const home_t = i18n.t().home;
+
+    switch (shape) {
+        .micro => {
+            var btn: dvui.ButtonWidget = undefined;
+            btn.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = tile.id,
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .corners = .all(theme.controlRadius()),
+                .background = false,
+                .label = .{ .text = home_t.tile_news },
+            });
+            btn.processEvents();
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.50, 16.0, 28.0);
+            components.fixedIcon(@src(), home_t.tile_news, news_icon, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (entries.len > 0) theme.colors.accent else theme.colors.muted },
+                .background = false,
+            });
+            const clicked = interactive and btn.clicked();
+            btn.deinit();
+            if (clicked) {
+                result.open_reader = true;
+                if (entries.len > 0) result.selected_entry_id = entries[0].id;
+            }
+            return result;
+        },
+        .strip => {
+            const headline = if (entries.len > 0)
+                entries[0].title
+            else if (snap.phase == .loading)
+                home_t.news_loading
+            else if (snap.phase == .failed)
+                home_t.news_failed
+            else
+                home_t.news_empty;
+            var btn: dvui.ButtonWidget = undefined;
+            btn.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = tile.id,
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .corners = .all(theme.controlRadius()),
+                .background = false,
+                .label = .{ .text = headline },
+            });
+            btn.processEvents();
+            {
+                const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                    .expand = .both,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                defer row.deinit();
+                components.fixedIcon(@src(), home_t.tile_news, news_icon, std.math.clamp(inner.h * 0.42, 15.0, 22.0), .{
+                    .gravity_y = 0.5,
+                    .margin = .{ .w = 10 },
+                    .color_text = .{ .color = theme.colors.accent },
+                    .background = false,
+                });
+                if (entries.len > 0 and entries[0].date.len > 0 and inner.w >= 240) {
+                    dvui.labelNoFmt(@src(), entries[0].date, .{ .align_y = 0.5 }, .{
+                        .font = theme.captionFont(),
+                        .gravity_x = 1,
+                        .gravity_y = 0.5,
+                        .color_text = .{ .color = theme.colors.muted },
+                        .padding = R.all(0),
+                        .margin = .{ .x = 8 },
+                        .background = false,
+                    });
+                }
+                dvui.labelNoFmt(@src(), headline, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                    .font = theme.bodyFont(),
+                    .color_text = .{ .color = if (entries.len > 0) theme.colors.foreground else theme.colors.muted },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            }
+            const clicked = interactive and btn.clicked();
+            btn.deinit();
+            if (clicked) {
+                if (entries.len > 0) {
+                    result.open_reader = true;
+                    result.selected_entry_id = entries[0].id;
+                } else if (snap.phase == .failed) {
+                    if (manager) |mgr| mgr.refresh(feed.*);
+                }
+            }
+            return result;
+        },
+        .portrait_or_square, .landscape => {},
+    }
+
+    // Header row: title + feed switcher + refresh button
+    {
+        const header_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .padding = R.all(0),
+            .margin = .{ .h = 6 },
+            .background = false,
+        });
+        defer header_row.deinit();
+
+        if (interactive) {
+            const expand_icon = if (@hasDecl(dvui.entypo, "resize_full_screen")) dvui.entypo.resize_full_screen else dvui.entypo.popup;
+            if (drawNewsIconButton(@src(), tile.id * 4 + 3, home_t.news_expand, fmt("news-tile-expand-{d}", .{tile.id}), expand_icon)) {
+                result.open_reader = true;
+                if (entries.len > 0) result.selected_entry_id = entries[0].id;
+            }
+            const refresh_icon = if (@hasDecl(dvui.entypo, "cw")) dvui.entypo.cw else dvui.entypo.cycle;
+            if (drawNewsIconButton(@src(), tile.id, home_t.news_refresh, fmt("news-tile-refresh-{d}", .{tile.id}), refresh_icon)) {
+                if (manager) |mgr| mgr.refresh(feed.*);
+            }
+            if (inner.w >= 210) {
+                if (channels.zh_minecraft_wiki and drawNewsFeedPill(@src(), tile.id * 4 + 3, home_t.news_feed_zh_wiki, feed.* == .zh_minecraft_wiki)) {
+                    feed.* = .zh_minecraft_wiki;
+                    if (manager) |mgr| mgr.ensureLoaded(feed.*);
+                }
+                if (channels.java_patch_notes and drawNewsFeedPill(@src(), tile.id * 4 + 2, home_t.news_feed_patch_notes, feed.* == .java_patch_notes)) {
+                    feed.* = .java_patch_notes;
+                    if (manager) |mgr| mgr.ensureLoaded(feed.*);
+                }
+                if (channels.official_news and drawNewsFeedPill(@src(), tile.id * 4 + 1, home_t.news_feed_official, feed.* == .official_news)) {
+                    feed.* = .official_news;
+                    if (manager) |mgr| mgr.ensureLoaded(feed.*);
+                }
+            }
+        }
+
+        dvui.labelNoFmt(@src(), home_t.tile_news, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = if (inner.w >= 180) theme.headingFont() else theme.bodyFont(),
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .background = false,
+            .padding = R.all(0),
+            .margin = R.all(0),
+        });
+    }
+
+    const divider = dvui.box(@src(), .{}, .{
+        .expand = .horizontal,
+        .min_size_content = .{ .h = 1 },
+        .max_size_content = .height(1),
+        .padding = R.all(0),
+        .margin = .{ .h = 6 },
+        .background = true,
+        .color_fill = .{ .color = theme.colors.outline },
+        .role = .none,
+    });
+    divider.deinit();
+
+    const has_entries = entries.len > 0;
+    const scroll = components.scrollArea(@src(), .{
+        .vertical = if (has_entries) .auto else .none,
+        .horizontal = .none,
+    }, .{
+        .id_extra = tile.id,
+        .expand = .both,
+        .background = false,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .border = R.all(0),
+    });
+    const si = scroll.si;
+    {
+        defer scroll.deinit();
+
+        if (!has_entries) {
+            if (snap.phase == .loading) {
+                dvui.labelNoFmt(@src(), home_t.news_loading, .{ .align_x = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .expand = .horizontal,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .padding = .{ .y = 16, .h = 8 },
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            } else if (snap.phase == .failed) {
+                var retry_btn: dvui.ButtonWidget = undefined;
+                retry_btn.init(@src(), .{ .draw_focus = false }, .{
+                    .id_extra = tile.id,
+                    .expand = .horizontal,
+                    .padding = .{ .x = 10, .w = 10, .y = 12, .h = 12 },
+                    .margin = .{ .y = 8 },
+                    .border = R.all(1),
+                    .corners = .all(theme.controlRadius()),
+                    .background = true,
+                    .color_fill = .{ .color = theme.colors.sidebar },
+                    .color_fill_hover = .{ .color = theme.colors.selected_surface },
+                    .color_fill_press = .{ .color = theme.colors.pressed_surface },
+                    .color_border = .{ .color = theme.colors.outline },
+                    .label = .{ .text = home_t.news_failed },
+                });
+                retry_btn.processEvents();
+                theme.surface.buttonBackground(&retry_btn);
+                dvui.labelNoFmt(@src(), home_t.news_failed, .{ .align_x = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .expand = .horizontal,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                const retry_clicked = interactive and retry_btn.clicked();
+                retry_btn.deinit();
+                if (retry_clicked) {
+                    if (manager) |mgr| mgr.refresh(feed.*);
+                }
+            } else {
+                dvui.labelNoFmt(@src(), home_t.news_empty, .{ .align_x = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .expand = .horizontal,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .padding = .{ .y = 16, .h = 8 },
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            }
+        } else {
+            const show_thumb = inner.w >= 260;
+            const thumb_draw_w: f32 = if (inner.w >= 380) 96.0 else 76.0;
+            const thumb_draw_h: f32 = @round(thumb_draw_w * 9.0 / 16.0);
+            for (entries, 0..) |entry, idx| {
+                var item_btn: dvui.ButtonWidget = undefined;
+                item_btn.init(@src(), .{ .draw_focus = false }, .{
+                    .id_extra = @as(usize, tile.id) * 64 + idx,
+                    .tag = fmt("news-card-{d}-{d}", .{ tile.id, idx }),
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .padding = .{ .x = 10, .w = 10, .y = 8, .h = 8 },
+                    .margin = .{ .h = 6 },
+                    .border = R.all(1),
+                    .corners = .all(theme.controlRadius()),
+                    .background = true,
+                    .color_fill = .{ .color = theme.colors.sidebar },
+                    .color_fill_hover = .{ .color = theme.colors.selected_surface },
+                    .color_fill_press = .{ .color = theme.colors.pressed_surface },
+                    .color_border = .{ .color = theme.colors.outline },
+                    .label = .{ .text = entry.title },
+                });
+                item_btn.processEvents();
+                theme.surface.buttonBackground(&item_btn);
+                {
+                    const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .padding = R.all(0),
+                        .margin = R.all(0),
+                        .background = false,
+                    });
+                    defer row.deinit();
+
+                    const has_thumb = show_thumb and entry.image_url != null;
+                    if (has_thumb) {
+                        const img_box = dvui.box(@src(), .{}, .{
+                            .min_size_content = .{ .w = thumb_draw_w, .h = thumb_draw_h },
+                            .max_size_content = .size(.{ .w = thumb_draw_w, .h = thumb_draw_h }),
+                            .gravity_y = 0.5,
+                            .padding = R.all(0),
+                            .margin = .{ .w = 10 },
+                            .background = false,
+                            .role = .none,
+                        });
+                        const img_rs = img_box.data().contentRectScale();
+                        img_box.deinit();
+                        if (img_rs.r.w > 0 and img_rs.r.h > 0) {
+                            const img_corners = dvui.CornerRect.all(@min(6.0, theme.controlRadius()));
+                            const bmp = if (item_btn.data().visible())
+                                if (manager) |mgr| mgr.thumbnail(entry.image_url.?) else null
+                            else
+                                null;
+                            if (bmp) |pixels| {
+                                theme.surface.renderImage(.{
+                                    .pixelsPMA = .{
+                                        .rgba = @constCast(pixels[0..]),
+                                        .width = news_manager.thumb_w,
+                                        .height = news_manager.thumb_h,
+                                    },
+                                }, img_rs, .{
+                                    .corners = img_corners,
+                                }) catch {};
+                            } else {
+                                theme.surface.fill(img_rs, img_corners, .{ .color = theme.colors.surface });
+                            }
+                        }
+                    }
+
+                    const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .padding = R.all(0),
+                        .margin = R.all(0),
+                        .background = false,
+                    });
+                    defer text_col.deinit();
+
+                    const text_w = @max(40.0, inner.w - 30.0 - (if (has_thumb) thumb_draw_w + 10.0 else 0.0));
+
+                    // Meta line: category + date
+                    {
+                        const meta_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                            .expand = .horizontal,
+                            .max_size_content = .width(0),
+                            .padding = R.all(0),
+                            .margin = .{ .h = 2 },
+                            .background = false,
+                        });
+                        defer meta_row.deinit();
+
+                        if (entry.date.len > 0) {
+                            dvui.labelNoFmt(@src(), entry.date, .{ .align_y = 0.5 }, .{
+                                .font = theme.captionFont(),
+                                .gravity_x = 1,
+                                .gravity_y = 0.5,
+                                .color_text = .{ .color = theme.colors.muted },
+                                .padding = R.all(0),
+                                .margin = .{ .x = 6 },
+                                .background = false,
+                            });
+                        }
+                        dvui.labelNoFmt(@src(), entry.category, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                            .font = theme.captionFont(),
+                            .expand = .horizontal,
+                            .max_size_content = .width(0),
+                            .gravity_y = 0.5,
+                            .color_text = .{ .color = theme.colors.accent },
+                            .padding = R.all(0),
+                            .margin = R.all(0),
+                            .background = false,
+                        });
+                    }
+
+                    const title_clamped = components.clampLines(entry.title, theme.bodyFont(), text_w, 2);
+                    dvui.labelNoFmt(@src(), title_clamped, .{}, .{
+                        .font = theme.bodyFont(),
+                        .expand = .horizontal,
+                        .max_size_content = .width(0),
+                        .color_text = .{ .color = theme.colors.foreground },
+                        .padding = R.all(0),
+                        .margin = R.all(0),
+                        .background = false,
+                    });
+
+                    if (entry.summary.len > 0 and inner.h >= 150) {
+                        const summary_clamped = components.clampLines(entry.summary, theme.captionFont(), text_w, 2);
+                        dvui.labelNoFmt(@src(), summary_clamped, .{}, .{
+                            .font = theme.captionFont(),
+                            .expand = .horizontal,
+                            .max_size_content = .width(0),
+                            .color_text = .{ .color = theme.colors.muted },
+                            .padding = R.all(0),
+                            .margin = .{ .y = 2 },
+                            .background = false,
+                        });
+                    }
+                }
+                const clicked = interactive and item_btn.clicked();
+                const btn_id = item_btn.data().id;
+                const btn_rect = item_btn.data().borderRectScale().r;
+                item_btn.deinit();
+                components.tooltip(@src(), btn_id, btn_rect, home_t.news_read_article);
+                if (clicked) {
+                    result.open_reader = true;
+                    result.selected_entry_id = entry.id;
+                }
+            }
+        }
+    }
+
+    result.scrollable = has_entries and si.virtual_size.h > si.viewport.h + 1.0;
+    return result;
 }

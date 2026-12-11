@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const home_tiles = config.home_tiles;
 const theme = @import("../theme.zig");
+const components = @import("../components.zig");
 const tiles_state = @import("state.zig");
 const R = dvui.Rect;
 
@@ -89,7 +90,7 @@ pub fn processTileDragInput(
     editable: bool,
 ) void {
     ui.drag.suppress_click_tile_id = null;
-    if (!editable or ui.active_picker != .none or ui.ql_editor.open) {
+    if (!editable or ui.active_picker != .none or ui.ql_editor.open or components.isScrollbarDragging()) {
         ui.drag.reset();
         return;
     }
@@ -107,6 +108,7 @@ pub fn processTileDragInput(
                 if (event.evt.mouse.floating_win != dvui.subwindowCurrentId()) continue;
                 const p_phys = event.evt.mouse.p;
                 if (!grid_phys.contains(p_phys)) continue;
+                if (components.isScrollbarHit(p_phys)) continue;
                 const p_nat = scale.pointFromPhysical(p_phys);
 
                 // Check tiles from top-most to bottom-most

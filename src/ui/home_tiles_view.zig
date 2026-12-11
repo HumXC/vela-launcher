@@ -35,6 +35,7 @@ const drawLaunchTile = render.drawLaunchTile;
 const drawQuickLaunchTile = render.drawQuickLaunchTile;
 const drawTasksTile = render.drawTasksTile;
 const drawNotificationsTile = render.drawNotificationsTile;
+const drawNewsTile = render.drawNewsTile;
 const drawFeatureTile = render.drawFeatureTile;
 const tileRectFor = drag.tileRectFor;
 const drawGridGuides = drag.drawGridGuides;
@@ -45,6 +46,7 @@ const drawTileContextMenu = menus.drawTileContextMenu;
 const drawBlankAreaContextMenu = menus.drawBlankAreaContextMenu;
 const drawPaginationBar = menus.drawPaginationBar;
 const drawQuickLaunchEditorModal = menus.drawQuickLaunchEditorModal;
+const drawNewsTileEditorModal = menus.drawNewsTileEditorModal;
 const drawStandalonePagePicker = menus.drawStandalonePagePicker;
 const drawOverlays = menus.drawOverlays;
 
@@ -280,6 +282,16 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                         wheel_over_container = true;
                     }
                 },
+                .news => {
+                    const res = drawNewsTile(tile, tile_rect, ctx.news, &ui.news_feed, tile.resolvedNewsChannels(), allow_click);
+                    if (res.scrollable and tile_phys.contains(mouse_phys)) {
+                        wheel_over_container = true;
+                    }
+                    if (res.open_reader and allow_click) {
+                        ui.selectNewsEntry(res.selected_entry_id);
+                        ui.openPagePicker(.page_news, tile.id, tile_in_root);
+                    }
+                },
                 else => {
                     if (drawFeatureTile(tile, tile_rect) and allow_click) {
                         triggerFeatureNavigation(ctx.model, ctx.pending, tile.kind);
@@ -366,9 +378,10 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     }
 
     if (ui.hasPagePickerVisible()) {
-        drawStandalonePagePicker(ui, ctx, root.data(), bounds, ui.picker_transition.progress);
+        drawStandalonePagePicker(ui, ctx, root.data(), grid_rect, ui.picker_transition.progress);
     }
 
     drawQuickLaunchEditorModal(ui, ctx);
+    drawNewsTileEditorModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

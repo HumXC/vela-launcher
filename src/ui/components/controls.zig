@@ -1156,6 +1156,11 @@ pub fn scrollAreaWithGutter(src: std.builtin.SourceLocation, init_opts: dvui.Scr
             var fraction = if (max_v > 0) std.math.clamp(si.viewport.y / max_v, 0, 1) else 0;
             var thumb_y = track_y + travel * fraction;
             const hit_rect: dvui.Rect.Physical = .{ .x = bar_x - 4 * rs.s, .y = track_y, .w = bar_w + 8 * rs.s, .h = track_h };
+            if (hit_rect.contains(dvui.currentWindow().mouse_pt)) {
+                last_scrollbar_hit_rect = hit_rect;
+                last_scrollbar_hit_subwin = subwin;
+                last_scrollbar_hit_ns = now;
+            }
 
             if (show_v or state.dragging_v) {
                 for (dvui.events()) |*event| {
@@ -1163,6 +1168,7 @@ pub fn scrollAreaWithGutter(src: std.builtin.SourceLocation, init_opts: dvui.Scr
                     const mouse = event.evt.mouse;
                     if (state.dragging_v and mouse.action == .release and mouse.button == .left) {
                         state.dragging_v = false;
+                        if (scrollbar_drag_id != null and scrollbar_drag_id.? == state_id) scrollbar_drag_id = null;
                         state.last_active_v_ns = now;
                         event.handle(@src(), area.data());
                         continue;
@@ -1170,6 +1176,7 @@ pub fn scrollAreaWithGutter(src: std.builtin.SourceLocation, init_opts: dvui.Scr
                     if (mouse.floating_win != subwin and !state.dragging_v) continue;
                     if (!event.handled and mouse.action == .press and mouse.button == .left and hit_rect.contains(mouse.p)) {
                         state.dragging_v = true;
+                        scrollbar_drag_id = state_id;
                         if (mouse.p.y >= thumb_y and mouse.p.y <= thumb_y + thumb_h) {
                             state.drag_offset_y = mouse.p.y - thumb_y;
                         } else {
@@ -1187,6 +1194,9 @@ pub fn scrollAreaWithGutter(src: std.builtin.SourceLocation, init_opts: dvui.Scr
                         state.last_active_v_ns = now;
                     }
                 }
+            }
+            if (!state.dragging_v and scrollbar_drag_id != null and scrollbar_drag_id.? == state_id) {
+                scrollbar_drag_id = null;
             }
 
             fraction = if (max_v > 0) std.math.clamp(si.viewport.y / max_v, 0, 1) else 0;
@@ -1208,6 +1218,23 @@ pub fn scrollAreaWithGutter(src: std.builtin.SourceLocation, init_opts: dvui.Scr
 
 pub fn scrollBody(src: std.builtin.SourceLocation) *dvui.ScrollAreaWidget {
     return scrollArea(src, .{ .horizontal = .none }, .{ .expand = .both, .background = false, .padding = R.all(0), .margin = R.all(0), .border = R.all(0) });
+}
+
+var scrollbar_drag_id: ?dvui.Id = null;
+var last_scrollbar_hit_rect: dvui.Rect.Physical = .{};
+var last_scrollbar_hit_subwin: dvui.Id = .zero;
+var last_scrollbar_hit_ns: i128 = 0;
+
+pub fn isScrollbarDragging() bool {
+    return scrollbar_drag_id != null;
+}
+
+pub fn isScrollbarHit(p: dvui.Point.Physical) bool {
+    if (last_scrollbar_hit_rect.empty()) return false;
+    if (last_scrollbar_hit_subwin != dvui.subwindowCurrentId()) return false;
+    const now = dvui.frameTimeNS();
+    if (now - last_scrollbar_hit_ns > 250 * std.time.ns_per_ms) return false;
+    return last_scrollbar_hit_rect.contains(p);
 }
 
 /// Content-bearing Bento panels share one surface, inset, and spacing rhythm.

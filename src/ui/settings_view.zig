@@ -1007,7 +1007,6 @@ test "settings autosave independently validates fields and flushes delayed chang
     try std.testing.expectEqual(@as(u32, 4096), store.snapshot().settings.default_memory_mb);
 }
 
-
 test "settings autosave flush retries after a transient save failure" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

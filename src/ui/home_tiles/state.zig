@@ -11,6 +11,7 @@ const accounts_manager = @import("../../application/accounts_manager.zig");
 const server_manager = @import("../../application/server_manager.zig");
 const worlds_manager = @import("../../application/worlds_manager.zig");
 const avatar_manager = @import("../avatar_manager.zig");
+const news_manager = @import("../news_manager.zig");
 const accounts_view = @import("../accounts_view.zig");
 const tasks_view = @import("../tasks_view.zig");
 const i18n = @import("../i18n.zig");
@@ -57,6 +58,7 @@ pub const ActivePicker = union(enum) {
     page_account: usize,
     page_game: usize,
     page_world: usize,
+    page_news,
     ql_account,
     ql_game,
     ql_world,
@@ -130,6 +132,37 @@ pub const QuickLaunchEditor = struct {
 
     pub fn worldFolder(self: *const QuickLaunchEditor) ?[]const u8 {
         return if (self.world_len > 0) self.world_buf[0..self.world_len] else null;
+    }
+};
+
+pub const NewsTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    channels: home_tiles.NewsChannels = .{},
+
+    pub fn openNew(self: *NewsTileEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+            .channels = .{},
+        };
+    }
+
+    pub fn openExisting(self: *NewsTileEditor, page: usize, tile: home_tiles.Tile) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .channels = tile.resolvedNewsChannels(),
+        };
     }
 };
 
@@ -229,11 +262,19 @@ pub const Ui = struct {
     active_picker: ActivePicker = .none,
     picker_transition: PickerTransition = .{},
     ql_editor: QuickLaunchEditor = .{},
+    news_editor: NewsTileEditor = .{},
     drag: TileDrag = .{},
     pending_launch: ?OwnedLaunchTarget = null,
     waiting_account_switch: bool = false,
     instances_expanded: bool = true,
     servers_expanded: bool = true,
+    news_feed: news_manager.Feed = .official_news,
+    news_selected_id: [128]u8 = @splat(0),
+    news_selected_id_len: usize = 0,
+
+    pub fn selectNewsEntry(self: *Ui, id: ?[]const u8) void {
+        self.news_selected_id_len = copyOpt(&self.news_selected_id, id);
+    }
 
     pub fn openPagePicker(self: *Ui, picker: ActivePicker, tile_id: u32, origin_rect: dvui.Rect) void {
         self.active_picker = picker;
@@ -242,7 +283,7 @@ pub const Ui = struct {
 
     pub fn closePagePicker(self: *Ui) void {
         switch (self.active_picker) {
-            .page_account, .page_game, .page_world => self.active_picker = .none,
+            .page_account, .page_game, .page_world, .page_news => self.active_picker = .none,
             else => {},
         }
         self.picker_transition.close();
@@ -287,6 +328,7 @@ pub const Context = struct {
     paths: ?*const instances.Paths = null,
     tasks: ?*task_registry.Registry = null,
     task_action_out: ?*?tasks_view.DrawerAction = null,
+    news: ?*news_manager.Manager = null,
     allow_mutations: bool,
     launch_disabled: bool,
     selection_enabled: bool,
@@ -361,6 +403,7 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .quick_launch => .{ .label = home_t.tile_quick_launch, .icon = dvui.entypo.flash },
         .tasks => .{ .label = i18n.t().tasks.title, .icon = dvui.entypo.cycle },
         .notifications => .{ .label = home_t.tile_notifications, .icon = dvui.entypo.bell },
+        .news => .{ .label = home_t.tile_news, .icon = if (@hasDecl(dvui.entypo, "news")) dvui.entypo.news else dvui.entypo.text_document },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
@@ -503,6 +546,51 @@ pub fn saveQuickLaunchTile(store: *config.Store, editor: *const QuickLaunchEdito
             ql,
             doc.settings.home.gridSize(),
         ) catch return;
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveNewsTile(store: *config.Store, editor: *const NewsTileEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const channels = if (editor.channels.anyEnabled()) editor.channels else home_tiles.NewsChannels{};
+
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].news_channels = channels;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(
+            arena,
+            pages,
+            editor.target_page,
+            .news,
+            editor.target_col,
+            editor.target_row,
+            null,
+            doc.settings.home.gridSize(),
+        ) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.news_channels = channels;
+                    break;
+                }
+            }
+        }
         persistPages(store, next_pages);
     }
 }

@@ -7,6 +7,8 @@ const picker_overlays = @import("../picker_overlays.zig");
 const accounts_view = @import("../accounts_view.zig");
 const game_selection_view = @import("../game_selection_view.zig");
 const worlds_view = @import("../worlds_view.zig");
+const news_reader_view = @import("../news_reader_view.zig");
+const news_manager = @import("../news_manager.zig");
 const components = @import("../components.zig");
 const theme = @import("../theme.zig");
 const i18n = @import("../i18n.zig");
@@ -27,6 +29,7 @@ const featureMeta = tiles_state.featureMeta;
 const persistPages = tiles_state.persistPages;
 const updatePageBinding = tiles_state.updatePageBinding;
 const saveQuickLaunchTile = tiles_state.saveQuickLaunchTile;
+const saveNewsTile = tiles_state.saveNewsTile;
 
 const combo_tile_kinds = [_]home_tiles.Kind{
     .select_account,
@@ -47,6 +50,7 @@ const game_group_tile_kinds = [_]home_tiles.Kind{
 const other_feature_tile_kinds = [_]home_tiles.Kind{
     .tasks,
     .notifications,
+    .news,
     .logs,
     .settings,
     .appearance,
@@ -219,6 +223,11 @@ pub fn drawBlankAreaContextMenu(
         if (child_idx >= other_feature_tile_kinds.len) return;
         break :blk other_feature_tile_kinds[child_idx];
     } else return;
+
+    if (kind == .news) {
+        ui.news_editor.openNew(ui.current_page, pref_col, pref_row);
+        return;
+    }
 
     const grid = ctx.store.snapshot().settings.home.gridSize();
     const next_pages = home_tiles.addTileAtGrid(arena, pages, ui.current_page, kind, pref_col, pref_row, null, grid) catch return;
@@ -463,11 +472,62 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
     }
 }
 
+pub fn drawNewsTileEditorModal(ui: *Ui, ctx: Context) void {
+    if (!ui.news_editor.open) return;
+    const home_t = i18n.t().home;
+    const prev_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
+    var open = ui.news_editor.open;
+    const window = components.modalWithClose(@src(), home_t.news_channels_settings, 440, &open);
+    defer window.deinit();
+
+    const footer_action = components.modalFormActions(@src(), .{
+        .save_enabled = ctx.allow_mutations and ui.news_editor.channels.anyEnabled(),
+    });
+
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+
+    dvui.labelNoFmt(@src(), home_t.news_channels_hint, .{}, .{
+        .font = theme.captionFont(),
+        .color_text = .{ .color = theme.colors.muted },
+        .expand = .horizontal,
+        .padding = R.all(0),
+        .margin = .{ .h = theme.spacing.field_gap },
+        .background = false,
+    });
+
+    const count = ui.news_editor.channels.enabledCount();
+    _ = components.toggle(@src(), &ui.news_editor.channels.official_news, home_t.news_feed_official, .{
+        .enabled = ctx.allow_mutations and (!ui.news_editor.channels.official_news or count > 1),
+    });
+    _ = components.toggle(@src(), &ui.news_editor.channels.java_patch_notes, home_t.news_feed_patch_notes, .{
+        .enabled = ctx.allow_mutations and (!ui.news_editor.channels.java_patch_notes or count > 1),
+    });
+    _ = components.toggle(@src(), &ui.news_editor.channels.zh_minecraft_wiki, home_t.news_feed_zh_wiki, .{
+        .enabled = ctx.allow_mutations and (!ui.news_editor.channels.zh_minecraft_wiki or count > 1),
+    });
+
+    switch (footer_action) {
+        .save => {
+            saveNewsTile(ctx.store, &ui.news_editor);
+            ui.news_editor.open = false;
+            const next_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
+            if (next_pages_len > prev_pages_len) {
+                ui.goToPage(next_pages_len - 1, next_pages_len);
+            }
+        },
+        .cancel => ui.news_editor.open = false,
+        .none => {
+            if (!open) ui.news_editor.open = false;
+        },
+    }
+}
+
 pub fn drawStandalonePagePicker(
     ui: *Ui,
     ctx: Context,
     root_data: *dvui.WidgetData,
-    bounds: R,
+    grid_rect: R,
     t: f32,
 ) void {
     const picker = ui.picker_transition.picker;
@@ -475,14 +535,11 @@ pub fn drawStandalonePagePicker(
 
     const doc = ctx.store.snapshot();
     const pages = home_tiles.resolve(doc.home_pages);
-    const margin: f32 = if (bounds.w < 760 or bounds.h < 480) 16 else 28;
-    const target_w = @max(1.0, @min(1040.0, bounds.w - 2 * margin));
-    const target_h = @max(1.0, @min(740.0, bounds.h - 2 * margin));
     const target_rect: R = .{
-        .x = @round((bounds.w - target_w) / 2.0),
-        .y = @round((bounds.h - target_h) / 2.0),
-        .w = @round(target_w),
-        .h = @round(target_h),
+        .x = @round(grid_rect.x),
+        .y = @round(grid_rect.y),
+        .w = @max(1.0, @round(grid_rect.w)),
+        .h = @max(1.0, @round(grid_rect.h)),
     };
 
     const origin = ui.picker_transition.origin_rect;
@@ -493,28 +550,31 @@ pub fn drawStandalonePagePicker(
         .h = @max(1.0, origin.h + (target_rect.h - origin.h) * t),
     };
 
-    const inset: f32 = if (bounds.h < theme.style.layout.compact_height)
+    const inset: f32 = if (target_rect.h < theme.style.layout.compact_height)
         theme.style.layout.compact_modal_padding
     else
         theme.spacing.modal_padding;
-    const radius = theme.cardRadius() + (theme.modalRadius() - theme.cardRadius()) * t;
+    const radius = theme.cardRadius();
 
     const title_text: []const u8 = switch (picker) {
         .page_account => i18n.t().accounts.title,
         .page_game => i18n.t().game_selection.title,
         .page_world => i18n.t().worlds.choose_world,
+        .page_news => i18n.t().home.tile_news,
         else => return,
     };
     const panel_tag: []const u8 = switch (picker) {
         .page_account => "account-picker-overlay",
         .page_game => "game-picker-overlay",
         .page_world => "world-picker-overlay",
+        .page_news => "news-reader-overlay",
         else => return,
     };
     const id_extra: usize = switch (picker) {
         .page_account => 101,
         .page_game => 102,
         .page_world => 103,
+        .page_news => 104,
         else => return,
     };
     const allow_dismiss = switch (picker) {
@@ -599,6 +659,65 @@ pub fn drawStandalonePagePicker(
             .background = false,
         });
         defer header.deinit();
+
+        {
+            const right_actions = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .gravity_x = 1,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = .{ .x = 12 },
+                .background = false,
+            });
+            defer right_actions.deinit();
+
+            if (picker == .page_news and ui.picker_transition.opening) {
+                const home_t = i18n.t().home;
+                const channels = resolveNewsTileChannels(pages, ui.current_page, ui.picker_transition.origin_tile_id);
+                if (!ui.news_feed.isEnabled(channels)) {
+                    ui.news_feed = news_manager.Feed.firstEnabled(channels);
+                    ui.selectNewsEntry(null);
+                }
+                if (channels.official_news and drawReaderFeedPill(@src(), 1, home_t.news_feed_official, ui.news_feed == .official_news)) {
+                    ui.news_feed = .official_news;
+                    ui.selectNewsEntry(null);
+                    if (ctx.news) |mgr| mgr.ensureLoaded(ui.news_feed);
+                }
+                if (channels.java_patch_notes and drawReaderFeedPill(@src(), 2, home_t.news_feed_patch_notes, ui.news_feed == .java_patch_notes)) {
+                    ui.news_feed = .java_patch_notes;
+                    ui.selectNewsEntry(null);
+                    if (ctx.news) |mgr| mgr.ensureLoaded(ui.news_feed);
+                }
+                if (channels.zh_minecraft_wiki and drawReaderFeedPill(@src(), 3, home_t.news_feed_zh_wiki, ui.news_feed == .zh_minecraft_wiki)) {
+                    ui.news_feed = .zh_minecraft_wiki;
+                    ui.selectNewsEntry(null);
+                    if (ctx.news) |mgr| mgr.ensureLoaded(ui.news_feed);
+                }
+                const refresh_icon = if (@hasDecl(dvui.entypo, "cw")) dvui.entypo.cw else dvui.entypo.cycle;
+                if (drawReaderIconButton(@src(), 10, home_t.news_refresh, "news-reader-refresh", refresh_icon)) {
+                    if (ctx.news) |mgr| mgr.refresh(ui.news_feed);
+                }
+                const sep = dvui.box(@src(), .{}, .{
+                    .min_size_content = .{ .w = 1, .h = 16 },
+                    .max_size_content = .size(.{ .w = 1, .h = 16 }),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .x = 6, .w = 6 },
+                    .background = true,
+                    .color_fill = .{ .color = theme.colors.outline },
+                    .role = .none,
+                });
+                sep.deinit();
+                if (drawReaderIconButton(@src(), 11, i18n.t().common.close, "fullscreen-modal-close", dvui.entypo.cross)) {
+                    ui.closePagePicker();
+                }
+            } else if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
+                .standalone = true,
+                .tag = "fullscreen-modal-close",
+            }) and ui.picker_transition.opening) {
+                ui.closePagePicker();
+            }
+        }
+
         dvui.labelNoFmt(@src(), title_text, .{ .ellipsize = true, .align_y = 0.5 }, .{
             .font = theme.titleFont(),
             .color_text = .{ .color = theme.colors.foreground },
@@ -609,12 +728,6 @@ pub fn drawStandalonePagePicker(
             .margin = R.all(0),
             .background = false,
         });
-        if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
-            .standalone = true,
-            .tag = "fullscreen-modal-close",
-        }) and ui.picker_transition.opening) {
-            ui.closePagePicker();
-        }
     }
 
     const interactive = ui.picker_transition.opening and t >= 0.70;
@@ -691,15 +804,101 @@ pub fn drawStandalonePagePicker(
                 components.emptyState(@src(), i18n.t().home.world_autostart_unsupported);
             }
         },
+        .page_news => {
+            news_reader_view.drawBody(
+                ctx.news,
+                &ui.news_feed,
+                &ui.news_selected_id,
+                &ui.news_selected_id_len,
+                interactive,
+            );
+        },
         else => {},
     }
+}
+
+fn resolveNewsTileChannels(pages: []const home_tiles.Page, page_idx: usize, tile_id: u32) home_tiles.NewsChannels {
+    if (page_idx < pages.len) {
+        for (pages[page_idx].tiles) |tile| {
+            if (tile.id == tile_id) return tile.resolvedNewsChannels();
+        }
+    }
+    for (pages) |page| {
+        for (page.tiles) |tile| {
+            if (tile.id == tile_id) return tile.resolvedNewsChannels();
+        }
+    }
+    return .{};
+}
+
+fn drawReaderIconButton(src: std.builtin.SourceLocation, id_extra: usize, tip: []const u8, tag: []const u8, icon: []const u8) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(src, .{ .draw_focus = false }, .{
+        .id_extra = id_extra,
+        .tag = tag,
+        .label = .{ .text = tip },
+        .gravity_y = 0.5,
+        .min_size_content = dvui.Size.all(28),
+        .max_size_content = .size(dvui.Size.all(28)),
+        .padding = R.all(0),
+        .margin = .{ .x = 2 },
+        .border = R.all(0),
+        .corners = .all(14),
+        .background = true,
+        .color_fill = .{ .color = theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.colors.selected_surface },
+        .color_fill_press = .{ .color = theme.colors.pressed_surface },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    components.fixedIcon(@src(), tip, icon, 14, .{
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .color_text = .{ .color = if (btn.hovered() or btn.pressed()) theme.colors.foreground else theme.colors.muted },
+    });
+    const clicked = btn.clicked();
+    const id = btn.data().id;
+    const rect = btn.data().borderRectScale().r;
+    btn.deinit();
+    components.tooltip(src, id, rect, tip);
+    return clicked;
+}
+
+fn drawReaderFeedPill(src: std.builtin.SourceLocation, id_extra: usize, label: []const u8, active: bool) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(src, .{ .draw_focus = false }, .{
+        .id_extra = id_extra,
+        .label = .{ .text = label },
+        .gravity_y = 0.5,
+        .padding = .{ .x = 10, .w = 10, .y = 5, .h = 5 },
+        .margin = .{ .w = 6 },
+        .border = R.all(1),
+        .corners = .all(theme.controlRadius()),
+        .background = true,
+        .color_fill = .{ .color = if (active) theme.colors.selected_surface else theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = theme.colors.selected_surface },
+        .color_fill_press = .{ .color = theme.colors.pressed_surface },
+        .color_border = .{ .color = if (active) theme.colors.accent else theme.colors.outline },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    dvui.labelNoFmt(@src(), label, .{ .align_x = 0.5, .align_y = 0.5 }, .{
+        .font = theme.captionFont(),
+        .color_text = .{ .color = if (active or btn.hovered()) theme.colors.foreground else theme.colors.muted },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    const clicked = btn.clicked();
+    btn.deinit();
+    return clicked;
 }
 
 pub fn drawOverlays(ui: *Ui, ctx: Context) void {
     const doc = ctx.store.snapshot();
     var open = true;
     switch (ui.active_picker) {
-        .none, .page_account, .page_game, .page_world => return,
+        .none, .page_account, .page_game, .page_world, .page_news => return,
         .ql_account => {
             if (picker_overlays.drawAccountPicker(
                 &open,
@@ -793,10 +992,10 @@ pub fn drawTileContextMenu(
 
     var items_buf: [4]components.ContextMenuItem = undefined;
     var count: usize = 0;
-    const edit_idx: ?usize = if (tile.kind == .quick_launch) blk: {
+    const edit_idx: ?usize = if (tile.kind == .quick_launch or tile.kind == .news) blk: {
         const idx = count;
         items_buf[count] = .{
-            .label = home_t.edit_quick_launch,
+            .label = if (tile.kind == .news) home_t.news_channels_settings else home_t.edit_quick_launch,
             .icon = dvui.entypo.edit,
             .enabled = ctx.allow_mutations,
         };
@@ -836,7 +1035,11 @@ pub fn drawTileContextMenu(
     const arena = dvui.currentWindow().arena();
 
     if (edit_idx != null and picked == edit_idx.?) {
-        ui.ql_editor.openExisting(ui.current_page, tile);
+        if (tile.kind == .news) {
+            ui.news_editor.openExisting(ui.current_page, tile);
+        } else {
+            ui.ql_editor.openExisting(ui.current_page, tile);
+        }
     } else if (picked == prev_idx and can_prev) {
         if (home_tiles.moveTileToPageGrid(arena, pages, tile.id, ui.current_page - 1, ctx.store.snapshot().settings.home.gridSize())) |next_pages| {
             persistPages(ctx.store, next_pages);

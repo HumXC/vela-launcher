@@ -29,6 +29,7 @@ const logs_view = @import("ui/logs_view.zig");
 const worlds = @import("core/worlds.zig");
 const instance_leases = @import("core/instance_leases.zig");
 const avatar_manager = @import("ui/avatar_manager.zig");
+const news_manager = @import("ui/news_manager.zig");
 const accounts_manager = @import("application/accounts_manager.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const instances_manager = @import("application/instances_manager.zig");
@@ -102,6 +103,7 @@ const AppState = struct {
     observed_attempt: u64 = 0,
     leases: instance_leases.Coordinator = undefined,
     avatars: avatar_manager.Manager = undefined,
+    news: news_manager.Manager = undefined,
     accounts: accounts_manager.Manager = undefined,
     accounts_ui: accounts_view.Ui = undefined,
     instance_manager: instances_manager.Manager = undefined,
@@ -177,6 +179,7 @@ const AppState = struct {
             .worlds = &self.world_manager,
             .worlds_ui = &self.worlds_ui,
             .avatars = &self.avatars,
+            .news = &self.news,
             .accounts = &self.accounts,
             .accounts_ui = &self.accounts_ui,
             .instances = &self.instance_manager,
@@ -207,6 +210,7 @@ const AppState = struct {
         if (self.packs.presentationBusy()) count += 1;
         if (self.favorites_ui.presentationBusy()) count += 1;
         if (self.avatars.isBusy()) count += 1;
+        if (self.news.isBusy()) count += 1;
         if (self.picker.isBusy()) count += 1;
         return count;
     }
@@ -216,6 +220,7 @@ const AppState = struct {
         if (self.packs.presentationBusy()) count += 1;
         if (self.favorites_ui.presentationBusy()) count += 1;
         if (self.avatars.isBusy()) count += 1;
+        if (self.news.isBusy()) count += 1;
         if (self.picker.isBusy()) count += 1;
         return count;
     }
@@ -432,6 +437,8 @@ const AppState = struct {
         errdefer if (self.cf_credentials) |*controller| controller.deinit();
         self.avatars = try avatar_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache, .{}, true);
         errdefer self.avatars.deinit();
+        self.news = try news_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache);
+        errdefer self.news.deinit();
         self.servers = server_manager.Manager.init(main_init.gpa, main_init.io);
         errdefer self.servers.deinit();
         try self.servers.setIconCacheRoot(self.paths.cache);
@@ -561,6 +568,7 @@ const AppState = struct {
         self.java_download.deinit();
         self.java_download_ui.deinit();
         self.avatars.deinit();
+        self.news.deinit();
         self.servers.deinit();
         self.servers_ui.deinit();
         self.accounts_ui.deinit();
@@ -612,6 +620,8 @@ const AppState = struct {
         self.avatars.tick();
         if (self.policy.shutdown == .canceling) {
             self.finishSettingsForExit();
+            self.news.cancelAll();
+            _ = self.news.tick();
             self.runtime().finishShutdown();
             self.packs.tickPresentation(self.creationServices(), false);
             self.favorites_ui.tickPresentation(.{ .cache_root = self.paths.cache }, false);

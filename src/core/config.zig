@@ -211,6 +211,7 @@ fn parse(a: Allocator, bytes: []const u8) !std.json.Parsed(Document) {
     if (header.value.schema_version != 1) return error.UnsupportedSchemaVersion;
     const parsed = try std.json.parseFromSlice(Document, a, bytes, .{
         .allocate = .alloc_always,
+        .ignore_unknown_fields = true,
         .max_value_len = max_json,
     });
     errdefer parsed.deinit();

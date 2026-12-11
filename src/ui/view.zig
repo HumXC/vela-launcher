@@ -25,6 +25,7 @@ const java_download_controller = @import("../application/java_download_controlle
 const java_download_view = @import("java_download_view.zig");
 const avatar_manager = @import("avatar_manager.zig");
 const avatar_image = @import("avatar_image.zig");
+const news_manager = @import("news_manager.zig");
 const server_manager = @import("../application/server_manager.zig");
 const servers_view = @import("servers_view.zig");
 const logs_view = @import("logs_view.zig");
@@ -197,6 +198,7 @@ pub const Services = struct {
     worlds: *worlds_manager.Manager,
     worlds_ui: *worlds_view.Ui,
     avatars: ?*avatar_manager.Manager = null,
+    news: ?*news_manager.Manager = null,
     accounts: ?*accounts_manager.Manager = null,
     accounts_ui: ?*accounts_view.Ui = null,
     task_viewport_height: ?f32 = null,
@@ -285,6 +287,9 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         const delay_ms = avatars.retryDelayMilliseconds();
         if (delay_ms != std.math.maxInt(u32)) dvui.timer(dvui.parentGet().data().id.update("player-avatar-poll"), @intCast(@min(@as(u64, delay_ms) * 1000, std.math.maxInt(i32))));
     }
+    if (services.news) |news| {
+        if (news.tick()) dvui.timer(dvui.parentGet().data().id.update("news-feed-poll"), 80_000);
+    }
     try services.servers.updateSelected(services.configuration.snapshot(), services.allow_mutations);
     const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game or home_ui.isGamePickerOpen() or (model.panel == .home and home_tiles_view.hasServerTiles(services.configuration.snapshot()));
     try services.servers.updatePicker(services.configuration.snapshot().servers, server_cards_open and services.allow_mutations);
@@ -322,6 +327,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             .paths = services.paths,
             .tasks = services.tasks,
             .task_action_out = &task_action,
+            .news = services.news,
             .allow_mutations = services.allow_mutations,
             .launch_disabled = launch_disabled,
             .selection_enabled = !gates.instances,

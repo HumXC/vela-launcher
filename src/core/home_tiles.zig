@@ -24,6 +24,24 @@ pub const CellMode = enum { square, stretch };
 pub const SpacingPreset = enum { compact, normal, relaxed };
 pub const PaginationVisibility = enum { always, multi_page, hidden };
 
+pub const NewsChannels = struct {
+    official_news: bool = true,
+    java_patch_notes: bool = true,
+    zh_minecraft_wiki: bool = true,
+
+    pub fn anyEnabled(self: NewsChannels) bool {
+        return self.official_news or self.java_patch_notes or self.zh_minecraft_wiki;
+    }
+
+    pub fn enabledCount(self: NewsChannels) usize {
+        var n: usize = 0;
+        if (self.official_news) n += 1;
+        if (self.java_patch_notes) n += 1;
+        if (self.zh_minecraft_wiki) n += 1;
+        return n;
+    }
+};
+
 pub const Settings = struct {
     grid_cols: u8 = grid_cols,
     grid_rows: u8 = grid_rows,
@@ -58,6 +76,7 @@ pub const Kind = enum {
     // Live content-container tiles
     tasks,
     notifications,
+    news,
     // Feature entry tiles
     instances,
     mods,
@@ -80,7 +99,7 @@ pub fn isPageCombo(kind: Kind) bool {
 }
 
 pub fn isContentContainer(kind: Kind) bool {
-    return kind == .tasks or kind == .notifications;
+    return kind == .tasks or kind == .notifications or kind == .news;
 }
 
 pub fn isFeature(kind: Kind) bool {
@@ -130,6 +149,12 @@ pub const Tile = struct {
     col_span: u8 = 2,
     row_span: u8 = 1,
     quick_launch: ?QuickLaunch = null,
+    news_channels: ?NewsChannels = null,
+
+    pub fn resolvedNewsChannels(self: Tile) NewsChannels {
+        const ch = self.news_channels orelse NewsChannels{};
+        return if (ch.anyEnabled()) ch else NewsChannels{};
+    }
 };
 
 pub const Page = struct {
@@ -196,7 +221,7 @@ pub fn setHomePage(a: Allocator, current: []const Page, page_index: usize) ![]Pa
 
 pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     return switch (kind) {
-        .select_game, .tasks, .notifications => .{ .col_span = 4, .row_span = 4 },
+        .select_game, .tasks, .notifications, .news => .{ .col_span = 4, .row_span = 4 },
         .select_account, .launch_game => .{ .col_span = 4, .row_span = 2 },
         .quick_launch => .{ .col_span = 3, .row_span = 2 },
         else => .{ .col_span = 2, .row_span = 2 },
