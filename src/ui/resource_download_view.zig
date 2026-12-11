@@ -34,6 +34,10 @@ fn failureMessage(err: anyerror) []const u8 {
         error.ReceiptUpgradeRequired => i18n.t().resources.err_receipt_upgrade_required,
         error.ContentControlsLocked, error.InstanceBusy, error.ContentWorkerBusy => i18n.t().resources.err_busy,
         error.NoVersion, error.MissingDependencyVersion => i18n.t().resources.err_no_version,
+        error.DependencyLimit => i18n.t().resources.err_dep_limit,
+        error.ProjectVersionConflict => i18n.t().resources.err_dep_conflict,
+        error.DependencyCycle => i18n.t().resources.err_dep_cycle,
+        error.IncompatibleVersion => i18n.t().resources.err_dep_incompatible,
         else => shared.common(err) orelse shared.formatFallback(dvui.currentWindow().arena(), err),
     };
 }
@@ -219,8 +223,8 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
         defer actions.deinit();
         backButton(ui);
         if (!compact) resourceLinks(ui, detail.project);
-        const installed = state.installed(snapshot, detail.project.provider, detail.project.id);
-        const label = if (installed != null) i18n.t().resources.install_or_update else i18n.t().resources.install;
+        const installed_status = state.installedStatus(snapshot, entries, detail.project.provider, detail.project.id, detail.project.name, detail.versions);
+        const label = if (installed_status != null) i18n.t().resources.install_or_update else i18n.t().resources.install;
         if (ui.failure != null and components.button(@src(), i18n.t().resources.retry, .{ .standalone = true, .enabled = ready, .tag = "resource-detail-retry" })) ui.queue(.retry);
         if (components.button(@src(), if (ui.job == .prepare) i18n.t().resources.checking else label, .{ .standalone = true, .enabled = ready and detail.version() != null and ui.currentProposal(snapshot), .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 144, .tag = "resource-install" })) ui.queue(.confirm);
     }
@@ -235,15 +239,14 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
         const bitmap = if (ui.icons) |*cache| cache.get(detail.project.icon_url) else null;
         @import("resource_icons.zig").draw(@src(), bitmap, 64, .{ .w = 64, .h = 64 });
         if (ui.icons) |*cache| if (cache.busy()) dvui.refresh(null, @src(), null);
-        const receipt = state.installed(snapshot, detail.project.provider, detail.project.id);
+        const installed_status = state.installedStatus(snapshot, entries, detail.project.provider, detail.project.id, detail.project.name, detail.versions);
         const fav_reserve: f32 = if (favs != null) theme.sizing.icon_button + 12 else 0;
-        const badge_reserve: f32 = if (receipt != null and width > 620) 256 else 0;
+        const badge_reserve: f32 = if (installed_status != null and width > 620) 256 else 0;
         fixedText(@src(), detail.project.name, theme.fontSized(24), .{ .x = 88, .w = @max(0, width - 88 - fav_reserve - badge_reserve), .h = 36 }, theme.colors.foreground);
         fixedText(@src(), detail.project.summary, theme.bodyFont(), .{ .x = 88, .y = 40, .w = @max(0, width - 88 - fav_reserve), .h = 24 }, theme.colors.muted);
-        if (receipt) |file| {
-            const version = state.installedVersion(snapshot, file, entries);
-            const text = fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (version) |name| fmt(" {s}", .{name}) else "", if (file.enabled) "" else i18n.t().resources.disabled_suffix });
-            if (width > 620) fixedText(@src(), text, theme.fontSized(14), .{ .x = width - fav_reserve - 240, .w = 240, .h = 24 }, if (file.enabled) theme.colors.accent else theme.colors.warning);
+        if (installed_status) |status| {
+            const text = fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (status.version) |name| fmt(" {s}", .{name}) else "", if (status.enabled) "" else i18n.t().resources.disabled_suffix });
+            if (width > 620) fixedText(@src(), text, theme.fontSized(14), .{ .x = width - fav_reserve - 240, .w = 240, .h = 24 }, if (status.enabled) theme.colors.accent else theme.colors.warning);
         }
         if (favs) |store| {
             const is_fav = store.isFavorite(detail.project.provider, favoriteKind(ui.kind), detail.project.id);
@@ -304,11 +307,7 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
             game_supported = true;
             break;
         };
-        var loader_supported = false;
-        for (version.loaders) |loader| if (std.mem.eql(u8, loader, @tagName(instance.loader))) {
-            loader_supported = true;
-            break;
-        };
+        const loader_supported = providers.compatible(version, .{ .minecraft_version = instance.minecraft_version, .loader = instance.loader });
         platformRow(@src(), "Minecraft", instance.minecraft_version, game_supported);
         if (instance.loader != .vanilla) platformRow(@src(), loaderTitle(instance.loader), instance.loader_version orelse i18n.t().resources.version_unknown, loader_supported);
     }
@@ -364,6 +363,11 @@ fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Deta
     const versions = values[0..count];
     const choice = detail.choice(index);
     const selected_id = if (choice) |value| value.version_id else null;
+    const issue_kind: ?providers.IssueKind = for (detail.issues) |issue| {
+        if (issue.dependency_index != index or issue.from_index >= detail.candidates.len) continue;
+        const from = detail.candidates[issue.from_index];
+        if (from.provider == root.provider and std.mem.eql(u8, from.id, root.id)) break issue.kind;
+    } else null;
     const row_width = dvui.parentGet().data().contentRect().w;
     const optional = dep.kind == .optional;
     const narrow = row_width < 680;
@@ -380,6 +384,8 @@ fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Deta
         const width = description.data().contentRect().w;
         const left = @min(260, width * 0.48);
         const name = dependencyDisplayName(ui, dep, versions, root.provider);
+        const dep_project_id: ?[]const u8 = if (versions.len > 0) versions[0].project_id else dep.project_id;
+        const installed_status = state.installedStatus(snapshot, entries, root.provider, dep_project_id, if (versions.len > 0 or dep.project_id != null) name else null, versions);
         fixedText(@src(), name, theme.headingFont(), .{ .w = width, .h = 28 }, theme.colors.foreground);
         fixedText(@src(), switch (dep.kind) {
             .required => i18n.t().resources.dep_required,
@@ -387,13 +393,23 @@ fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Deta
             .incompatible => i18n.t().resources.dep_incompatible,
             .embedded => i18n.t().resources.dep_embedded,
         }, theme.fontSized(14), .{ .y = 28, .w = left, .h = 24 }, theme.colors.muted);
-        if (versions.len > 0) {
-            const receipt = state.installed(snapshot, root.provider, versions[0].project_id);
-            const label = if (receipt) |file| block: {
-                const version = state.installedVersion(snapshot, file, entries);
-                break :block fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (version) |value| fmt(" {s}", .{value}) else "", if (file.enabled) "" else i18n.t().resources.disabled_suffix });
-            } else if (dep.kind == .required or (if (choice) |value| value.include else false)) i18n.t().resources.dep_missing_auto else i18n.t().resources.dep_not_included;
-            fixedText(@src(), label, theme.fontSized(14), .{ .x = left + 16, .y = 28, .w = @max(0, width - left - 16), .h = 24 }, if (receipt != null and !receipt.?.enabled) theme.colors.warning else theme.colors.accent);
+        const status_rect: dvui.Rect = .{ .x = left + 16, .y = 28, .w = @max(0, width - left - 16), .h = 24 };
+        if (dep.kind == .incompatible) {
+            if (issue_kind == .incompatible or installed_status != null) {
+                fixedText(@src(), i18n.t().resources.dep_conflict_installed, theme.fontSized(14), status_rect, theme.colors.danger);
+            }
+        } else if (dep.kind == .embedded) {
+            if (issue_kind == .embedded_external) {
+                fixedText(@src(), i18n.t().resources.dep_embedded_external, theme.fontSized(14), status_rect, theme.colors.warning);
+            }
+        } else if (issue_kind == .ambiguous_version) {
+            fixedText(@src(), i18n.t().resources.dep_ambiguous, theme.fontSized(14), status_rect, theme.colors.warning);
+        } else if (installed_status) |status| {
+            const label = fmt("{s}{s}{s}", .{ i18n.t().resources.installed_label, if (status.version) |value| fmt(" {s}", .{value}) else "", if (status.enabled) "" else i18n.t().resources.disabled_suffix });
+            fixedText(@src(), label, theme.fontSized(14), status_rect, if (status.enabled) theme.colors.accent else theme.colors.warning);
+        } else if (versions.len > 0) {
+            const label = if (dep.kind == .required or (if (choice) |value| value.include else false)) i18n.t().resources.dep_missing_auto else i18n.t().resources.dep_not_included;
+            fixedText(@src(), label, theme.fontSized(14), status_rect, theme.colors.accent);
         }
     }
     if (!can_choose) return;
@@ -423,7 +439,8 @@ fn drawDependency(ui: *state.Ui, snapshot: content.Snapshot, detail: *state.Deta
         if (previous != selected and ready) ui.queue(.{ .choice = .{ .dependency_index = index, .version_id = versions[selected].id, .include = if (dep.kind == .required) true else if (choice) |value| value.include else false } });
     } else {
         const loading = ui.failure == null and (ui.job != .idle or !ui.proposal_current);
-        pendingVersion(@src(), @max(0, control_width - 56), if (loading) i18n.t().resources.loading_versions else i18n.t().resources.dep_no_compat_version);
+        const placeholder = if (loading) i18n.t().resources.loading_versions else if (ui.failure != null) i18n.t().resources.dep_load_failed else i18n.t().resources.dep_no_compat_version;
+        pendingVersion(@src(), @max(0, control_width - 56), placeholder);
     }
     if (components.iconButton(@src(), i18n.t().resources.view_dep_detail, dvui.entypo.chevron_small_right, .{ .enabled = ready and versions.len > 0, .selected = true, .rect = .{ .x = control_width - 48, .w = 48, .h = 48 }, .tag = fmt("resource-dep-detail-{d}", .{index}) })) ui.queue(.{ .dependency = index });
 }

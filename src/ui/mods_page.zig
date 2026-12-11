@@ -29,7 +29,7 @@ fn supportsModdedResources(instance: ?config.Instance) bool {
 pub fn sidebar(model: *model_module.Model, pending: *?model_module.Msg, doc: *const config.Document, controller: *controller_module.Controller, ui: *presentation.Ui, allowed: bool) void {
     const side = components.sidebarPanel(@src());
     defer side.deinit();
-    const enabled = allowed and controller.mutation == .idle and !ui.acquisition.locked() and !ui.info_open and !ui.updates.open;
+    const enabled = allowed and controller.mutation == .idle and !ui.acquisition.locked() and !ui.info_open and !ui.updates.open and !ui.confirm_delete_open;
     const current = selected(model, doc);
     const allow_modded = supportsModdedResources(current);
     if (!allow_modded and ui.kind != .resourcepack) ui.kind = .resourcepack;
@@ -81,6 +81,7 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
         ui.clearIntent();
         try ui.selectPath(null);
         ui.info_open = false;
+        ui.confirm_delete_open = false;
         ui.updates.open = false;
         ui.updates.clearSelection();
     }
@@ -206,7 +207,7 @@ pub fn dialogsWithUpdater(model: *const model_module.Model, doc: *const config.D
 /// Called after the entire widget tree (including floating windows) closes.
 pub fn finish(model: *model_module.Model, store: *config.Store, controller: *controller_module.Controller, ui: *presentation.Ui, backend: *content.Manager, allowed: bool) void {
     ui.acquisition.finish(backend, allowed, model.panel == .mods);
-    if (!allowed or model.panel != .mods or controller.mutation != .idle or ui.acquisition.locked() or ui.info_open or ui.updates.open or ui.resource_menu_route != ui.acquisition.route) ui.resource_menu.close();
+    if (!allowed or model.panel != .mods or controller.mutation != .idle or ui.acquisition.locked() or ui.info_open or ui.updates.open or ui.confirm_delete_open or ui.resource_menu_route != ui.acquisition.route) ui.resource_menu.close();
     ui.resource_menu_route = ui.acquisition.route;
     if (model.panel != .mods) {
         ui.acquisition.cancelPageLoads(backend);
@@ -230,11 +231,21 @@ pub fn finish(model: *model_module.Model, store: *config.Store, controller: *con
                 ui.failure = error.ContentControlsLocked;
                 return;
             }
-            controller.toggle(backend, value.path, value.enabled) catch |err| {
+            controller.toggle(backend, value.paths, value.enabled) catch |err| {
                 ui.failure = err;
                 return;
             };
             ui.filter_after_toggle = if (ui.filter == .all) .all else if (value.enabled) .enabled else .disabled;
+        },
+        .delete => |paths| {
+            if (!allowed or model.panel != .mods) {
+                ui.failure = error.ContentControlsLocked;
+                return;
+            }
+            controller.delete(backend, paths) catch |err| {
+                ui.failure = err;
+                return;
+            };
         },
     }
 }

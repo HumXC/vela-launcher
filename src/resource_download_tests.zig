@@ -422,3 +422,59 @@ test "resource navigation retains catalog and each parent detail scroll with sel
     try std.testing.expectEqual(state.Route.catalog, f.ui.route);
     try std.testing.expectEqual(@as(f32, 388), f.ui.catalog_scroll.viewport.y);
 }
+
+test "resource optional dependency fetch failure does not block required dependency resolution" {
+    var f: Fixture = undefined;
+    try f.initScenario(.{ .optional = true, .fail_optional_dependency = true });
+    defer f.deinit();
+    try f.detail();
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expect(f.ui.currentProposal(f.backend.snapshot()));
+    try std.testing.expect(f.backend.snapshot().proposal.?.ready);
+    try std.testing.expectEqual(@as(usize, 2), f.backend.snapshot().proposal.?.files.len);
+    try std.testing.expect(!f.ui.frame().?.choice(1).?.include);
+}
+
+test "resource auto-selects first version whose pinned required dependencies are compatible" {
+    var f: Fixture = undefined;
+    try f.initScenario(.{ .incompatible_pinned_dependency = true });
+    defer f.deinit();
+    try f.detail();
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqualStrings("iris-2", f.ui.frame().?.version().?.id);
+    try std.testing.expect(f.ui.currentProposal(f.backend.snapshot()));
+    try std.testing.expect(f.backend.snapshot().proposal.?.ready);
+    try std.testing.expectEqualStrings("sodium-1", f.ui.frame().?.choice(0).?.version_id.?);
+    try std.testing.expectEqual(@as(usize, 2), f.backend.snapshot().proposal.?.files.len);
+
+    // Manually selecting iris-1 keeps its pinned dependency strict and blocks installation.
+    try f.action(.{ .version = 0 });
+    try std.testing.expectEqualStrings("iris-1", f.ui.frame().?.version().?.id);
+    try std.testing.expect(!f.backend.snapshot().proposal.?.ready);
+    try std.testing.expectEqual(@import("core/content_providers.zig").IssueKind.required_unknown, f.ui.frame().?.issues[0].kind);
+}
+
+test "installedStatus detects unmanaged local jars by mod_id, name, or filename" {
+    const local = @import("core/local_content.zig");
+    const providers = @import("core/content_providers.zig");
+    const mod_ids = [_][]const u8{"fabric_api"};
+    const entries = [_]local.Entry{
+        .{ .path = "mods/fabric-api-0.119.2.jar", .physical_path = "/game/mods/fabric-api-0.119.2.jar", .name = "Fabric API", .version = "0.119.2", .mod_ids = &mod_ids, .enabled = true },
+        .{ .path = "mods/sodium.jar.disabled", .physical_path = "/game/mods/sodium.jar.disabled", .name = "Sodium", .version = "0.6.13", .enabled = false },
+    };
+    const by_mod_id = state.installedStatus(.{}, &entries, .modrinth, "fabric-api", null, &.{}).?;
+    try std.testing.expect(by_mod_id.enabled);
+    try std.testing.expectEqualStrings("0.119.2", by_mod_id.version.?);
+
+    const by_name = state.installedStatus(.{}, &entries, .curseforge, "394468", "Sodium", &.{}).?;
+    try std.testing.expect(!by_name.enabled);
+    try std.testing.expectEqualStrings("0.6.13", by_name.version.?);
+
+    const files = [_]providers.File{.{ .filename = "sodium.jar", .hashes = .{}, .download = .{ .remote = "https://cdn.modrinth.com/fixture/sodium.jar" } }};
+    const candidates = [_]providers.Version{.{ .provider = .modrinth, .id = "sodium-1", .project_id = "opaqueId", .name = "Sodium 0.6.13", .minecraft_versions = &.{"1.21.4"}, .loaders = &.{"fabric"}, .files = &files, .dependencies = &.{} }};
+    const by_file = state.installedStatus(.{}, &entries, .modrinth, "opaqueId", "Other Name", &candidates).?;
+    try std.testing.expect(!by_file.enabled);
+    try std.testing.expectEqualStrings("0.6.13", by_file.version.?);
+
+    try std.testing.expect(state.installedStatus(.{}, &entries, .modrinth, "lithium", "Lithium", &.{}) == null);
+}

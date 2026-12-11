@@ -82,7 +82,6 @@ pub fn fetchCfVersions(job: *Job, project_id: []const u8, file_id: ?[]const u8, 
     };
     defer result.deinit();
     try job.check();
-    if (result.value.versions.len > 128) return error.DependencyLimit;
     var out: std.ArrayList(providers.Version) = .empty;
     const a = job.result.arena.allocator();
     for (result.value.versions) |version| {
@@ -90,7 +89,7 @@ pub fn fetchCfVersions(job: *Job, project_id: []const u8, file_id: ?[]const u8, 
         if (file_id) |id| if (!std.mem.eql(u8, version.id, id)) return error.VersionMismatch;
         if (compatibleKind(version, job.instance, kind)) {
             try out.append(a, try clone(providers.Version, a, version));
-        } else if (file_id != null) return error.IncompatibleVersion;
+        }
     }
     return try out.toOwnedSlice(a);
 }
@@ -144,7 +143,23 @@ pub fn compatibleKind(version: providers.Version, instance: config.Instance, kin
 fn fetchVersions(job: *Job, adapter: *transport.Adapter, instance: config.Instance, id: []const u8, single: bool, kind: Kind) ![]const providers.Version {
     const a = job.result.arena.allocator();
     if (!providers.validToken(id)) return error.InvalidId;
-    const path = if (single) try std.fmt.allocPrint(a, "/version/{s}", .{id}) else try std.fmt.allocPrint(a, "/project/{s}/version", .{id});
+    const path = if (single) try std.fmt.allocPrint(a, "/version/{s}", .{id}) else blk: {
+        const games_json = try std.json.Stringify.valueAlloc(a, .{instance.minecraft_version}, .{});
+        defer a.free(games_json);
+        const encoded_games = try queryEncode(a, games_json);
+        defer a.free(encoded_games);
+        if (kind == .mod or kind == .modpack) {
+            const loaders_json = if (instance.loader == .quilt)
+                try std.json.Stringify.valueAlloc(a, .{ "quilt", "fabric" }, .{})
+            else
+                try std.json.Stringify.valueAlloc(a, .{if (instance.loader == .vanilla) "minecraft" else @tagName(instance.loader)}, .{});
+            defer a.free(loaders_json);
+            const encoded_loaders = try queryEncode(a, loaders_json);
+            defer a.free(encoded_loaders);
+            break :blk try std.fmt.allocPrint(a, "/project/{s}/version?loaders={s}&game_versions={s}&include_changelog=false", .{ id, encoded_loaders, encoded_games });
+        }
+        break :blk try std.fmt.allocPrint(a, "/project/{s}/version?game_versions={s}&include_changelog=false", .{ id, encoded_games });
+    };
     defer a.free(path);
     const bytes = try fetchJson(job, adapter, path);
     defer a.free(bytes);
@@ -189,6 +204,43 @@ pub fn searchContent(job: *Job, adapter: *transport.Adapter, query: []const u8, 
     defer parsed.deinit();
     job.result.catalog = try clone(providers.Catalog, a, parsed.value);
 }
+const max_dep_candidates_per_query: usize = 20;
+const max_total_dep_candidates: usize = 512;
+
+fn appendCandidates(a: A, versions: *std.ArrayList(providers.Version), found: []const providers.Version) !void {
+    var added: usize = 0;
+    for (found) |candidate| {
+        if (added >= max_dep_candidates_per_query) break;
+        var duplicate = false;
+        for (versions.items) |other| if (candidate.provider == other.provider and std.mem.eql(u8, candidate.id, other.id)) {
+            duplicate = true;
+            break;
+        };
+        if (duplicate) continue;
+        if (versions.items.len >= max_total_dep_candidates) return error.DependencyLimit;
+        try versions.append(a, candidate);
+        added += 1;
+    }
+}
+
+fn fetchDependencyCandidates(
+    job: *Job,
+    adapter: *transport.Adapter,
+    provider: providers.Provider,
+    project_id: ?[]const u8,
+    version_id: ?[]const u8,
+    optional: bool,
+) ![]const providers.Version {
+    const result = if (provider == .modrinth and project_id == null)
+        fetchVersions(job, adapter, job.instance, version_id.?, true, .mod)
+    else
+        fetchProviderVersions(job, adapter, provider, project_id orelse return error.MissingDependencyProject, version_id, .mod);
+    return result catch |err| switch (err) {
+        error.Canceled, error.OutOfMemory => return err,
+        else => if (optional) &.{} else return err,
+    };
+}
+
 fn gatherDependencies(job: *Job, adapter: *transport.Adapter, root: providers.Version, choices: []const providers.DependencyChoice) ![]const providers.Version {
     const a = job.result.arena.allocator();
     var versions: std.ArrayList(providers.Version) = .empty;
@@ -200,7 +252,7 @@ fn gatherDependencies(job: *Job, adapter: *transport.Adapter, root: providers.Ve
     var cursor: usize = 0;
     var requests: usize = 0;
     while (cursor < work.items.len) : (cursor += 1) {
-        if (work.items.len > 128) return error.DependencyLimit;
+        if (work.items.len > 256) return error.DependencyLimit;
         const key = work.items[cursor];
         const version = for (versions.items) |value| {
             if (value.provider == key.provider and std.mem.eql(u8, value.id, key.id)) break value;
@@ -211,24 +263,22 @@ fn gatherDependencies(job: *Job, adapter: *transport.Adapter, root: providers.Ve
         for (version.dependencies, 0..) |dep, index| {
             if (dep.kind != .required and dep.kind != .optional) continue;
             if (version.provider != .modrinth and version.provider != .curseforge) return error.ProviderDisabled;
-            const query_key = if (dep.version_id) |id| try std.fmt.allocPrint(a, "{s}:v:{s}", .{ @tagName(version.provider), id }) else if (dep.project_id) |id| try std.fmt.allocPrint(a, "{s}:p:{s}", .{ @tagName(version.provider), id }) else continue;
-            // Load optional candidates for review; expand only selected dependencies.
+            const optional = dep.kind == .optional;
+            const query_key = if (dep.version_id) |vid|
+                try std.fmt.allocPrint(a, "{s}:v:{s}", .{ @tagName(version.provider), vid })
+            else if (dep.project_id) |pid|
+                try std.fmt.allocPrint(a, "{s}:p:{s}", .{ @tagName(version.provider), pid })
+            else
+                continue;
             if (!queried.contains(query_key)) {
                 if (requests >= 64) return error.DependencyLimit;
                 try queried.put(a, query_key, {});
                 try job.check();
-                const found = if (version.provider == .modrinth and dep.project_id == null) try fetchVersions(job, adapter, job.instance, dep.version_id.?, true, .mod) else try fetchProviderVersions(job, adapter, version.provider, dep.project_id orelse return error.MissingDependencyProject, dep.version_id, .mod);
+                const found = try fetchDependencyCandidates(job, adapter, version.provider, dep.project_id, dep.version_id, optional);
                 requests += 1;
-                if (versions.items.len + found.len > 128) return error.DependencyLimit;
-                for (found) |candidate| {
-                    var duplicate = false;
-                    for (versions.items) |other| if (candidate.provider == other.provider and std.mem.eql(u8, candidate.id, other.id)) {
-                        duplicate = true;
-                        break;
-                    };
-                    if (!duplicate) try versions.append(a, candidate);
-                }
+                try appendCandidates(a, &versions, found);
             }
+
             var include = dep.kind == .required;
             var chosen: ?[]const u8 = dep.version_id;
             for (choices) |choice| if (choice.from.provider == version.provider and std.mem.eql(u8, choice.from.id, version.id) and choice.dependency_index == index) {
@@ -236,16 +286,15 @@ fn gatherDependencies(job: *Job, adapter: *transport.Adapter, root: providers.Ve
                 chosen = choice.version_id orelse dep.version_id;
             };
             if (!include) continue;
-            var match: ?providers.VersionKey = null;
-            var count: usize = 0;
+            var first_match: ?providers.VersionKey = null;
             for (versions.items) |candidate| {
                 if (candidate.provider != version.provider) continue;
                 if (dep.project_id) |id| if (!std.mem.eql(u8, candidate.project_id, id)) continue;
                 if (chosen) |id| if (!std.mem.eql(u8, candidate.id, id)) continue;
-                match = .{ .provider = candidate.provider, .id = candidate.id };
-                count += 1;
+                first_match = .{ .provider = candidate.provider, .id = candidate.id };
+                break;
             }
-            if (count == 1) try work.append(a, match.?);
+            if (first_match) |match| try work.append(a, match);
         }
     }
     return try versions.toOwnedSlice(a);
@@ -261,18 +310,7 @@ fn dependencyFiles(job: *Job, versions: []const providers.Version, root: provide
     }
     var plan = try providers.planDependencies(a, planning_versions, &.{root}, .{ .minecraft_version = job.instance.minecraft_version, .loader = job.instance.loader }, choices);
     defer plan.deinit();
-    var issues: std.ArrayList(providers.DependencyIssue) = .empty;
-    try issues.appendSlice(a, plan.value.issues);
-    for (plan.value.indices) |index| for (versions[index].dependencies, 0..) |dep, di| {
-        if (dep.kind != .required) continue;
-        var explicit = false;
-        for (choices) |choice| if (choice.from.provider == versions[index].provider and std.mem.eql(u8, choice.from.id, versions[index].id) and choice.dependency_index == di and choice.include and choice.version_id != null) {
-            explicit = true;
-            break;
-        };
-        if (!explicit) try issues.append(a, .{ .from_index = index, .dependency_index = di, .kind = .ambiguous_version });
-    };
-    job.result.dependency_issues = try issues.toOwnedSlice(a);
+    job.result.dependency_issues = try a.dupe(providers.DependencyIssue, plan.value.issues);
     job.result.candidates = try clone([]const providers.Version, a, versions);
     var files: std.ArrayList(manifest.InstallFile) = .empty;
     for (plan.value.indices) |index| {

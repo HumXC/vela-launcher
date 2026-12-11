@@ -128,7 +128,6 @@ const Resolver = struct {
     }
 };
 
-
 fn fixtureVersion(id: []const u8, project_id: []const u8, deps: []const Dependency) Version {
     return .{ .provider = .modrinth, .id = id, .project_id = project_id, .name = id, .minecraft_versions = &.{"1.20.1"}, .loaders = &.{"fabric"}, .files = &.{}, .dependencies = deps };
 }
@@ -162,5 +161,20 @@ test "dependency cycles unknown required ambiguity optional and incompatible" {
     var blocked = try planDependencies(testing.allocator, &incompatible, &.{ root, .{ .provider = .modrinth, .id = "b" } }, test_filter, &.{});
     defer blocked.deinit();
     try testing.expectEqual(IssueKind.incompatible, blocked.value.issues[0].kind);
+    const pinned_mismatch = [_]Version{
+        fixtureVersion("a", "A", &.{.{ .kind = .required, .project_id = "B", .version_id = "b-required" }}),
+        fixtureVersion("b-other", "B", &.{}),
+    };
+    var mismatch_plan = try planDependencies(testing.allocator, &pinned_mismatch, &.{root}, test_filter, &.{});
+    defer mismatch_plan.deinit();
+    try testing.expect(!mismatch_plan.value.ready);
+    try testing.expectEqual(IssueKind.required_unknown, mismatch_plan.value.issues[0].kind);
+    const quilt_compatible = [_]Version{
+        fixtureVersion("a", "A", &.{.{ .kind = .required, .project_id = "B", .version_id = "b-1" }}),
+        fixtureVersion("b-1", "B", &.{}),
+    };
+    var quilt_plan = try planDependencies(testing.allocator, &quilt_compatible, &.{root}, .{ .minecraft_version = "1.20.1", .loader = .quilt }, &.{});
+    defer quilt_plan.deinit();
+    try testing.expect(quilt_plan.value.ready);
     try @import("test_allocations").checkAllAllocationFailures(testing.allocator, exerciseDependencies, .{});
 }

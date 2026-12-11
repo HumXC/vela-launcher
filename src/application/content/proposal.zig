@@ -340,26 +340,123 @@ pub fn makeProposal(job: *Job, input_files: []const manifest.InstallFile, input_
         .choices = try clone([]const providers.DependencyChoice, a, choices),
     };
 }
-pub fn toggleLocal(job: *Job, path: []const u8, enabled: bool) !void {
+pub const LocalContentPath = struct { folder: []const u8, name: []const u8 };
+pub fn splitLocalContentPath(path: []const u8) ?LocalContentPath {
+    inline for (.{ "mods", "resourcepacks", "shaderpacks" }) |folder| {
+        const prefix = folder ++ "/";
+        if (std.mem.startsWith(u8, path, prefix)) {
+            const name = path[prefix.len..];
+            if (name.len > 0 and fs.safeComponent(name)) return .{ .folder = folder, .name = name };
+            return null;
+        }
+    }
+    return null;
+}
+fn logicalLocalPath(path: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, path, "mods/")) return @import("../../core/mod_path.zig").logical(path);
+    return if (std.mem.endsWith(u8, path, ".disabled")) path[0 .. path.len - ".disabled".len] else path;
+}
+pub fn toggleLocal(job: *Job, paths: []const []const u8, enabled: bool) !void {
     const a = job.result.arena.allocator();
     var document = if (job.result.installed) |cached| cached else try readManifest(job, a);
     const records = try a.dupe(manifest.ManagedFile, document.files);
-    const logical = @import("../../core/mod_path.zig").logical(path);
-    for (records) |*record| if (std.mem.eql(u8, record.path, logical)) {
-        record.enabled = enabled;
-    };
-    document.files = records;
     const game = try job.gameDirectory() orelse return error.FileNotFound;
     defer game.close(job.io);
     const backup = try std.heap.page_allocator.dupe(u8, "");
     errdefer std.heap.page_allocator.free(backup);
-    try job.check();
-    const renamed = try @import("../../core/mod_enabled.zig").setEnabled(a, job.io, game, path, enabled);
+    var applied: usize = 0;
+    for (paths) |path| {
+        try job.check();
+        const renamed = try @import("../../core/mod_enabled.zig").setEnabled(a, job.io, game, path, enabled);
+        applied += @intFromBool(renamed.changed);
+        const logical = @import("../../core/mod_path.zig").logical(path);
+        for (records) |*record| if (std.mem.eql(u8, record.path, logical)) {
+            record.enabled = enabled;
+        };
+    }
+    document.files = records;
     // The filename is authoritative. No ownership receipt changes during a toggle.
     // Publish a committed rename even if cancellation arrives after it.
     job.result.installed = document;
     if (job.result.transactions == null) job.result.transactions = &.{};
-    job.result.report = .{ .allocator = std.heap.page_allocator, .backup_directory = backup, .transaction_id = "", .applied_files = @intFromBool(renamed.changed), .fully_applied = true, .complete = true, .committed = true };
+    job.result.report = .{ .allocator = std.heap.page_allocator, .backup_directory = backup, .transaction_id = "", .applied_files = applied, .fully_applied = true, .complete = true, .committed = true };
+}
+pub fn deleteLocal(job: *Job, paths: []const []const u8) !void {
+    const a = job.result.arena.allocator();
+    const game = try job.gameDirectory() orelse return error.FileNotFound;
+    defer game.close(job.io);
+    const backup = try std.heap.page_allocator.dupe(u8, "");
+    errdefer std.heap.page_allocator.free(backup);
+    var applied: usize = 0;
+    for (paths) |path| {
+        try job.check();
+        const split = splitLocalContentPath(path) orelse return error.UnsafePath;
+        const dir = fs.child(game, job.io, split.folder, false, false) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        defer dir.close(job.io);
+        const stat = try fs.inspectEntry(dir, job.io, split.name) orelse continue;
+        if (stat.kind == .file) {
+            try dir.deleteFile(job.io, split.name);
+        } else if (stat.kind == .directory and !std.mem.eql(u8, split.folder, "mods")) {
+            try dir.deleteTree(job.io, split.name);
+        } else {
+            return error.UnsafeFileType;
+        }
+        try fs.syncDir(dir, job.io);
+        applied += 1;
+    }
+    var document = try readManifest(job, a);
+    var records: std.ArrayList(manifest.ManagedFile) = .empty;
+    var manifest_changed = false;
+    for (document.files) |file| {
+        var removed = false;
+        for (paths) |path| {
+            if (std.mem.eql(u8, file.path, logicalLocalPath(path))) {
+                removed = true;
+                break;
+            }
+        }
+        if (removed) {
+            manifest_changed = true;
+        } else {
+            try records.append(a, file);
+        }
+    }
+    if (manifest_changed) {
+        var membership = document.pack_membership;
+        if (membership) |prior| {
+            var remaining: std.ArrayList([]const u8) = .empty;
+            for (prior.paths) |member_path| {
+                var removed = false;
+                for (paths) |path| {
+                    if (std.mem.eql(u8, member_path, logicalLocalPath(path))) {
+                        removed = true;
+                        break;
+                    }
+                }
+                if (!removed) try remaining.append(a, member_path);
+            }
+            membership = if (remaining.items.len == 0) null else .{ .identity = prior.identity, .paths = try remaining.toOwnedSlice(a) };
+        }
+        document.files = try records.toOwnedSlice(a);
+        document.pack_membership = membership;
+        const next_bytes = try manifest.serialize(a, document);
+        const root = try fs.openAbsolute(job.io, job.paths.root);
+        defer root.close(job.io);
+        const vela = try fs.child(root, job.io, ".vela", false, false);
+        defer vela.close(job.io);
+        const entries = try fs.child(vela, job.io, "instances", false, false);
+        defer entries.close(job.io);
+        const metadata = try fs.child(entries, job.io, job.instance.id, false, false);
+        defer metadata.close(job.io);
+        try @import("../../core/atomic_store.zig").writeAtomic(job.io, metadata, "content.json", next_bytes, .{ .mode = .replace, .private = true });
+        document.files = try @import("../../core/content_state.zig").observe(a, job.io, game, document.files);
+    }
+    job.result.installed = document;
+    job.result.transactions = &.{};
+    job.result.report = .{ .allocator = std.heap.page_allocator, .backup_directory = backup, .transaction_id = "", .applied_files = applied, .fully_applied = true, .complete = true, .committed = true };
 }
 fn removalManifest(a: A, previous: manifest.Manifest, removed_path: []const u8, records: []const manifest.ManagedFile) !manifest.Manifest {
     var membership = previous.pack_membership;

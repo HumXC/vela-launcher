@@ -21,7 +21,8 @@ const Snapshot = inventory.Snapshot;
 pub const Intent = union(enum) {
     refresh,
     list_view: bool,
-    toggle: struct { path: []const u8, enabled: bool },
+    toggle: struct { paths: []const []const u8, enabled: bool },
+    delete: []const []const u8,
     back,
 };
 pub const Filter = enum { all, enabled, disabled };
@@ -86,7 +87,8 @@ pub const Ui = struct {
     acquisition: resource_download.Ui,
     resource_menu: resource_menu.State = .{},
     resource_menu_route: resource_download.Route = .local,
-    selected_path: ?[]const u8 = null,
+    selected_paths: std.ArrayList([]u8) = .empty,
+    selection_anchor: ?[]u8 = null,
     filter_after_toggle: ?Filter = null,
     kind: local.Kind = .mod,
     pending: ?Intent = null,
@@ -96,6 +98,7 @@ pub const Ui = struct {
     list: bool = false,
     info_path: ?[]const u8 = null,
     info_open: bool = false,
+    confirm_delete_open: bool = false,
     updates: content_updates_modal.State,
     updates_available_count: usize = 0,
     updates_checking: bool = false,
@@ -114,26 +117,117 @@ pub const Ui = struct {
         self.updates.deinit();
         self.acquisition.deinit();
         self.derived.deinit(self.allocator);
-        if (self.selected_path) |path| self.allocator.free(path);
+        self.clearSelection();
+        self.selected_paths.deinit(self.allocator);
         if (self.info_path) |path| self.allocator.free(path);
         if (self.locate_path) |path| self.allocator.free(path);
         self.* = undefined;
     }
+    pub fn isSelected(self: *const Ui, path: []const u8) bool {
+        const key = selectionKey(path);
+        for (self.selected_paths.items) |selected| {
+            if (std.mem.eql(u8, selected, key)) return true;
+        }
+        return false;
+    }
+    pub fn clearSelection(self: *Ui) void {
+        for (self.selected_paths.items) |path| self.allocator.free(path);
+        self.selected_paths.clearRetainingCapacity();
+        if (self.selection_anchor) |anchor| self.allocator.free(anchor);
+        self.selection_anchor = null;
+        if (self.locate_path) |old| self.allocator.free(old);
+        self.locate_path = null;
+        self.locate_settle = 0;
+    }
+    fn setAnchor(self: *Ui, key: []const u8) !void {
+        const next = try self.allocator.dupe(u8, key);
+        if (self.selection_anchor) |old| self.allocator.free(old);
+        self.selection_anchor = next;
+    }
+    fn addSelectedKey(self: *Ui, key: []const u8) !void {
+        for (self.selected_paths.items) |existing| {
+            if (std.mem.eql(u8, existing, key)) return;
+        }
+        const owned = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned);
+        try self.selected_paths.append(self.allocator, owned);
+    }
     pub fn selectPath(self: *Ui, path: ?[]const u8) !void {
-        const next = if (path) |value| try self.allocator.dupe(u8, selectionKey(value)) else null;
-        if (self.selected_path) |old| self.allocator.free(old);
-        self.selected_path = next;
         if (path == null) {
-            if (self.locate_path) |old| self.allocator.free(old);
-            self.locate_path = null;
-            self.locate_settle = 0;
+            self.clearSelection();
+            return;
+        }
+        const key = selectionKey(path.?);
+        const owned = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned);
+        const anchor = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(anchor);
+        for (self.selected_paths.items) |old| self.allocator.free(old);
+        self.selected_paths.clearRetainingCapacity();
+        try self.selected_paths.append(self.allocator, owned);
+        if (self.selection_anchor) |old| self.allocator.free(old);
+        self.selection_anchor = anchor;
+    }
+    pub fn toggleSelectPath(self: *Ui, path: []const u8) !void {
+        const key = selectionKey(path);
+        for (self.selected_paths.items, 0..) |existing, i| {
+            if (std.mem.eql(u8, existing, key)) {
+                try self.setAnchor(key);
+                self.allocator.free(self.selected_paths.orderedRemove(i));
+                return;
+            }
+        }
+        try self.addSelectedKey(key);
+        try self.setAnchor(key);
+    }
+    pub fn selectRangeTo(self: *Ui, snapshot: Snapshot, visible_rows: []const usize, target_path: []const u8, additive: bool) !void {
+        const target_key = selectionKey(target_path);
+        const target_pos = for (visible_rows, 0..) |row_idx, pos| {
+            if (std.mem.eql(u8, selectionKey(snapshot.rows[row_idx].entry.path), target_key)) break pos;
+        } else return if (additive) self.addSelectedKey(target_key) else self.selectPath(target_path);
+        const anchor_pos: ?usize = if (self.selection_anchor) |anchor| for (visible_rows, 0..) |row_idx, pos| {
+            if (std.mem.eql(u8, selectionKey(snapshot.rows[row_idx].entry.path), anchor)) break pos;
+        } else null else null;
+        const start_pos = anchor_pos orelse {
+            if (additive) {
+                try self.addSelectedKey(target_key);
+                try self.setAnchor(target_key);
+                return;
+            }
+            return self.selectPath(target_path);
+        };
+        const lo = @min(start_pos, target_pos);
+        const hi = @max(start_pos, target_pos);
+        if (!additive) {
+            for (self.selected_paths.items) |old| self.allocator.free(old);
+            self.selected_paths.clearRetainingCapacity();
+        }
+        for (visible_rows[lo .. hi + 1]) |row_idx| {
+            try self.addSelectedKey(selectionKey(snapshot.rows[row_idx].entry.path));
+        }
+    }
+    pub fn pruneSelection(self: *Ui, rows: []const Row) void {
+        var i: usize = 0;
+        while (i < self.selected_paths.items.len) {
+            if (findPath(rows, self.selected_paths.items[i]) != null) {
+                i += 1;
+            } else {
+                self.allocator.free(self.selected_paths.orderedRemove(i));
+            }
+        }
+        if (self.selection_anchor) |anchor| {
+            if (findPath(rows, anchor) == null) {
+                self.allocator.free(anchor);
+                self.selection_anchor = null;
+            }
         }
     }
     /// Queue a copy, preserving the first unconsumed action.
     pub fn queue(self: *Ui, intent: Intent) !void {
         if (self.pending != null) return error.IntentPending;
         self.pending = switch (intent) {
-            .toggle => |value| .{ .toggle = .{ .path = try self.allocator.dupe(u8, value.path), .enabled = value.enabled } },
+            .toggle => |value| .{ .toggle = .{ .paths = try dupePaths(self.allocator, value.paths), .enabled = value.enabled } },
+            .delete => |paths| .{ .delete = try dupePaths(self.allocator, paths) },
             .refresh => .refresh,
             .list_view => |list| .{ .list_view = list },
             .back => .back,
@@ -147,7 +241,8 @@ pub const Ui = struct {
     }
     pub fn deinitIntent(self: *Ui, intent: Intent) void {
         switch (intent) {
-            .toggle => |value| self.allocator.free(value.path),
+            .toggle => |value| freePaths(self.allocator, value.paths),
+            .delete => |paths| freePaths(self.allocator, paths),
             else => {},
         }
     }
@@ -157,7 +252,7 @@ pub const Ui = struct {
     fn openInfo(self: *Ui, path: []const u8) !void {
         const next = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(next);
-        try self.selectPath(path);
+        if (!self.isSelected(path)) try self.selectPath(path);
         if (self.info_path) |old| self.allocator.free(old);
         self.info_path = next;
         self.info_open = true;
@@ -177,6 +272,52 @@ pub const Ui = struct {
     }
 };
 
+fn dupePaths(a: A, paths: []const []const u8) ![]const []const u8 {
+    const out = try a.alloc([]const u8, paths.len);
+    var filled: usize = 0;
+    errdefer {
+        for (out[0..filled]) |item| a.free(item);
+        a.free(out);
+    }
+    for (paths, 0..) |path, i| {
+        out[i] = try a.dupe(u8, path);
+        filled += 1;
+    }
+    return out;
+}
+fn freePaths(a: A, paths: []const []const u8) void {
+    for (paths) |item| a.free(item);
+    a.free(paths);
+}
+const SelectionSummary = struct {
+    total: usize = 0,
+    mod_count: usize = 0,
+    enabled_mod_count: usize = 0,
+    disabled_mod_count: usize = 0,
+    first_row: ?Row = null,
+};
+fn summarizeSelection(ui: *const Ui, rows: []const Row) SelectionSummary {
+    var summary: SelectionSummary = .{};
+    for (rows) |row| {
+        if (!ui.isSelected(row.entry.path)) continue;
+        if (summary.first_row == null) summary.first_row = row;
+        summary.total += 1;
+        if (row.entry.kind == .mod) {
+            summary.mod_count += 1;
+            if (row.entry.enabled) summary.enabled_mod_count += 1 else summary.disabled_mod_count += 1;
+        }
+    }
+    return summary;
+}
+fn collectSelectedPaths(ui: *const Ui, a: A, rows: []const Row, mod_only: bool) ![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    for (rows) |row| {
+        if (!ui.isSelected(row.entry.path)) continue;
+        if (mod_only and row.entry.kind != .mod) continue;
+        try list.append(a, row.entry.path);
+    }
+    return try list.toOwnedSlice(a);
+}
 fn selectionKey(path: []const u8) []const u8 {
     return if (std.mem.endsWith(u8, path, ".jar.disabled")) path[0 .. path.len - ".disabled".len] else path;
 }
@@ -265,10 +406,13 @@ pub fn draw(ui: *Ui, snapshot: Snapshot) void {
             components.hint(@src(), value);
         }
     }
-    if (!snapshot.busy) if (ui.filter_after_toggle) |filter| {
-        if (snapshot.failure == null) ui.filter = filter;
-        ui.filter_after_toggle = null;
-    };
+    if (!snapshot.busy) {
+        ui.pruneSelection(snapshot.rows);
+        if (ui.filter_after_toggle) |filter| {
+            if (snapshot.failure == null) ui.filter = filter;
+            ui.filter_after_toggle = null;
+        }
+    }
     drawSearch(ui);
     drawToolbar(ui);
     // Reserve the footer before the scrolling rows consume remaining height.
@@ -285,15 +429,25 @@ pub fn draw(ui: *Ui, snapshot: Snapshot) void {
     };
     if (rows.len == 0 and !snapshot.busy and snapshot.failure == null and !snapshot.truncated) components.emptyState(@src(), if (snapshot.rows.len == 0) i18n.t().mods.empty_local else i18n.t().mods.empty_filtered);
     if (ui.list) {
-        for (rows) |index| drawCard(ui, snapshot.rows[index], dvui.parentGet().data().contentRect().w, true);
+        for (rows) |index| drawCard(ui, snapshot, rows, snapshot.rows[index], dvui.parentGet().data().contentRect().w, true);
     } else {
         var grid = card_grid.init(@src(), rows.len, .{ .min_width = 280, .max_columns = 3, .row_height = 128, .tag = "mods-card-grid" });
         defer grid.deinit();
         for (rows, 0..) |index, i| {
             const row = snapshot.rows[index];
             const cell = grid.cell(@src(), i, selectionKey(row.entry.path));
-            drawCard(ui, row, grid.cardWidth(i), false);
+            drawCard(ui, snapshot, rows, row, grid.cardWidth(i), false);
             cell.deinit();
+        }
+    }
+    if (!ui.info_open and !ui.updates.open and !ui.confirm_delete_open and ui.selected_paths.items.len > 0) {
+        for (dvui.events()) |*event| {
+            if (event.handled) continue;
+            if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                event.handle(@src(), root.data());
+                ui.clearSelection();
+                break;
+            }
         }
     }
 }
@@ -363,23 +517,57 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
     const footer = dvui.box(@src(), .{}, .{ .expand = .horizontal, .gravity_y = 1, .padding = .{ .y = if (compact) 8 else style.spacing.footer_gap }, .margin = .all(0), .background = false });
     defer footer.deinit();
     const gap = theme.spacing.action_gap;
-    const narrow = dvui.parentGet().data().contentRect().w < 480;
+    const narrow = dvui.parentGet().data().contentRect().w < 640;
     const actions = dvui.box(@src(), .{ .dir = if (narrow) .vertical else .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .all(0), .background = false });
     defer actions.deinit();
     const available = actions.data().contentRect().w;
     const left = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = .all(0), .margin = .{ .h = if (narrow) gap else 0, .w = if (narrow) 0 else gap }, .background = false });
-    const selected = findPath(snapshot.rows, ui.selected_path);
-    const modal_open = ui.info_open or ui.updates.open;
+    const summary = summarizeSelection(ui, snapshot.rows);
+    const modal_open = ui.info_open or ui.updates.open or ui.confirm_delete_open;
     const allowed = snapshot.can_mutate and !snapshot.busy and !snapshot.recovery_required and ui.pending == null and !modal_open;
-    const managed = if (selected) |row| row.entry.kind == .mod else false;
-    const label = if (selected) |row| if (row.entry.enabled) i18n.t().mods.action_disable else i18n.t().mods.action_enable else i18n.t().mods.action_disable;
-    const hint: ?[]const u8 = if (selected == null) i18n.t().mods.hint_select_first else if (!managed) i18n.t().mods.hint_mod_only else if (snapshot.recovery_required) i18n.t().mods.hint_recovery_required else if (!snapshot.can_mutate) i18n.t().mods.hint_cannot_mutate else null;
-    const width = if (narrow) @max(0, (available - 2 * gap) / 3) else @min(theme.footerButtonWidth(available), 132);
-    if (components.button(@src(), label, .{ .enabled = allowed and managed, .primary = allowed and managed, .placement = .footer, .standalone = true, .min_width = width, .tooltip = hint, .tag = "mods-toggle" })) {
-        const row = selected.?;
-        ui.queue(.{ .toggle = .{ .path = row.entry.path, .enabled = !row.entry.enabled } }) catch |err| {
+    const has_selection = summary.total > 0;
+    const can_toggle = summary.mod_count > 0;
+    const target_enabled = summary.enabled_mod_count == 0;
+    const toggle_base = if (can_toggle and target_enabled) i18n.t().mods.action_enable else i18n.t().mods.action_disable;
+    const toggle_label = if (can_toggle)
+        i18n.fmt(i18n.t().mods.action_count_fmt, .{ .label = toggle_base, .count = summary.mod_count })
+    else
+        toggle_base;
+    const toggle_hint: ?[]const u8 = if (!has_selection)
+        i18n.t().mods.hint_select_first
+    else if (!can_toggle)
+        i18n.t().mods.hint_mod_only
+    else if (snapshot.recovery_required)
+        i18n.t().mods.hint_recovery_required
+    else if (!snapshot.can_mutate)
+        i18n.t().mods.hint_cannot_mutate
+    else
+        null;
+    const delete_label = if (has_selection)
+        i18n.fmt(i18n.t().mods.action_count_fmt, .{ .label = i18n.t().common.delete, .count = summary.total })
+    else
+        i18n.t().common.delete;
+    const delete_hint: ?[]const u8 = if (!has_selection)
+        i18n.t().mods.hint_select_first
+    else if (snapshot.recovery_required)
+        i18n.t().mods.hint_recovery_required
+    else if (!snapshot.can_mutate)
+        i18n.t().mods.hint_cannot_mutate
+    else
+        null;
+    const width = if (narrow) @max(0, (available - 3 * gap) / 4) else @min(theme.footerButtonWidth(available), 124);
+    if (components.button(@src(), toggle_label, .{ .enabled = allowed and can_toggle, .primary = allowed and can_toggle, .placement = .footer, .standalone = true, .min_width = width, .tooltip = toggle_hint, .tag = "mods-toggle" })) {
+        const paths = collectSelectedPaths(ui, dvui.currentWindow().arena(), snapshot.rows, true) catch |err| {
+            ui.failure = err;
+            return;
+        };
+        if (paths.len > 0) ui.queue(.{ .toggle = .{ .paths = paths, .enabled = target_enabled } }) catch |err| {
             ui.failure = err;
         };
+    }
+    _ = dvui.spacer(@src(), .{ .min_size_content = .width(gap) });
+    if (components.button(@src(), delete_label, .{ .enabled = allowed and has_selection, .destructive = true, .placement = .footer, .standalone = true, .min_width = width, .tooltip = delete_hint, .tag = "mods-delete" })) {
+        ui.confirm_delete_open = true;
     }
     _ = dvui.spacer(@src(), .{ .min_size_content = .width(gap) });
     if (components.button(@src(), i18n.t().mods.refresh, .{ .enabled = !snapshot.busy and ui.pending == null and !modal_open, .placement = .footer, .standalone = true, .min_width = width, .tag = "mods-refresh" })) ui.queue(.refresh) catch |err| {
@@ -410,9 +598,9 @@ fn drawFooter(ui: *Ui, snapshot: Snapshot) void {
         .shader => i18n.t().mods.get_shader,
     }, .{ .enabled = snapshot.can_mutate and !snapshot.busy and !modal_open, .primary = true, .placement = .footer, .standalone = true, .gravity_x = if (narrow) 0 else 1, .min_width = if (narrow) available else width, .tag = "mods-download" })) ui.acquisition.open();
 }
-fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
+fn drawCard(ui: *Ui, snapshot: Snapshot, visible_rows: []const usize, row: Row, width: f32, list: bool) void {
     const entry = row.entry;
-    const selected = samePath(ui.selected_path, entry.path);
+    const selected = ui.isSelected(entry.path);
     const height: f32 = if (list) 56 else 128;
     const inset_x: f32 = @min(23, @max(0, (width - 26) / 2));
     const inset_y: f32 = if (list) 0 else 20;
@@ -466,12 +654,33 @@ fn drawCard(ui: *Ui, row: Row, width: f32, list: bool) void {
             caption(@src(), date, theme.fontSized(14), .{ .y = 64, .w = @max(0, content_width - 32), .h = 20 });
         }
     }
+    // Capture modifier keys from the triggering mouse release before ButtonWidget consumes it.
+    var click_mod = dvui.currentWindow().modifiers;
+    for (dvui.events()) |*event| {
+        if (event.handled) continue;
+        if (event.evt == .mouse and event.evt.mouse.action == .release and event.evt.mouse.button == .left) {
+            if (dvui.eventMatch(event, .{ .id = card.data().id, .r = card.data().borderRectScale().r })) {
+                click_mod = event.evt.mouse.mod;
+                break;
+            }
+        }
+    }
     // Children receive events first so clicking info never also selects/toggles the card.
     card.processEvents();
     if (card.focused()) theme.surface.outline(card.data(), 1, .{ .color = card.data().options.themeGet().focus });
-    if (card.clicked()) ui.selectPath(entry.path) catch |err| {
-        ui.failure = err;
-    };
+    if (card.clicked()) {
+        const ctrl = click_mod.control() or click_mod.command();
+        const shift = click_mod.shift();
+        const result = if (shift)
+            ui.selectRangeTo(snapshot, visible_rows, entry.path, ctrl)
+        else if (ctrl)
+            ui.toggleSelectPath(entry.path)
+        else
+            ui.selectPath(entry.path);
+        result catch |err| {
+            ui.failure = err;
+        };
+    }
     if (samePath(ui.locate_path, entry.path)) {
         if (ui.locate_settle > 0) {
             ui.locate_settle -= 1;
@@ -506,7 +715,7 @@ fn infoButton(ui: *Ui, rect: R, path: []const u8) bool {
     if (button.focused()) {
         theme.surface.outline(button.data(), 1, .{ .color = button.data().options.themeGet().focus });
         // Keep the pure icon visible when keyboard focus moves from the card.
-        if (!samePath(ui.selected_path, path)) ui.selectPath(path) catch |err| {
+        if (!ui.isSelected(path)) ui.selectPath(path) catch |err| {
             ui.failure = err;
         };
     }
@@ -526,7 +735,44 @@ fn localIcon(ui: *Ui, bytes: ?[]const u8, size: f32, rect: ?R, enabled: bool) vo
         dvui.icon(@src(), i18n.t().mods.mod_icon, dvui.entypo.archive, .{}, .{ .rect = rect, .min_size_content = .all(size), .max_size_content = .size(.all(size)), .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
     } else @import("resource_icons.zig").draw(@src(), bitmap, size, rect);
 }
+fn drawDeleteDialog(ui: *Ui, snapshot: Snapshot) void {
+    const summary = summarizeSelection(ui, snapshot.rows);
+    if (summary.total == 0) {
+        ui.confirm_delete_open = false;
+        return;
+    }
+    const modal = components.modalWithClose(@src(), i18n.t().mods.delete_modal_title, 220, &ui.confirm_delete_open);
+    defer modal.deinit();
+    if (!ui.confirm_delete_open) return;
+    const allowed = snapshot.can_mutate and !snapshot.busy and !snapshot.recovery_required and ui.pending == null;
+    const actions = components.modalActions(@src(), 2);
+    const cancel = actions.action(@src(), 0, i18n.t().common.cancel, .{ .tag = "mods-delete-cancel" });
+    const confirm = actions.action(@src(), 1, i18n.t().common.delete, .{ .enabled = allowed, .primary = true, .destructive = true, .tag = "mods-delete-confirm" });
+    actions.deinit();
+    const message = if (summary.total == 1)
+        i18n.fmt(i18n.t().mods.delete_confirm_single_fmt, .{ .name = summary.first_row.?.entry.name })
+    else
+        i18n.fmt(i18n.t().mods.delete_confirm_multi_fmt, .{ .count = summary.total, .kind = kindTitle(ui.kind) });
+    components.text(@src(), message, theme.colors.foreground);
+    if (cancel) {
+        ui.confirm_delete_open = false;
+    } else if (confirm) {
+        const paths = collectSelectedPaths(ui, dvui.currentWindow().arena(), snapshot.rows, false) catch |err| {
+            ui.failure = err;
+            return;
+        };
+        if (paths.len > 0) ui.queue(.{ .delete = paths }) catch |err| {
+            ui.failure = err;
+            return;
+        };
+        ui.confirm_delete_open = false;
+    }
+}
 pub fn drawDialogs(ui: *Ui, snapshot: Snapshot) void {
+    if (ui.confirm_delete_open) {
+        drawDeleteDialog(ui, snapshot);
+        return;
+    }
     if (!ui.info_open) return;
     const row = findPath(snapshot.rows, ui.info_path) orelse {
         ui.info_open = false;
@@ -602,14 +848,68 @@ test "mods view owns selected and transferred intent paths" {
     defer ui.deinit();
     var path = [_]u8{ 'a', '.', 'j', 'a', 'r' };
     try ui.selectPath(&path);
-    try ui.queue(.{ .toggle = .{ .path = &path, .enabled = false } });
+    try ui.queue(.{ .toggle = .{ .paths = &.{&path}, .enabled = false } });
     path[0] = 'b';
-    try std.testing.expectEqualStrings("a.jar", ui.selected_path.?);
+    try std.testing.expect(ui.isSelected("a.jar"));
+    try std.testing.expectEqual(@as(usize, 1), ui.selected_paths.items.len);
     try std.testing.expectError(error.IntentPending, ui.queue(.refresh));
     const intent = ui.takeIntent().?;
     defer ui.deinitIntent(intent);
     try std.testing.expect(ui.pending == null);
-    try std.testing.expectEqualStrings("a.jar", intent.toggle.path);
+    try std.testing.expectEqual(@as(usize, 1), intent.toggle.paths.len);
+    try std.testing.expectEqualStrings("a.jar", intent.toggle.paths[0]);
+    try ui.queue(.{ .delete = &.{&path} });
+    path[0] = 'c';
+    const del = ui.takeIntent().?;
+    defer ui.deinitIntent(del);
+    try std.testing.expectEqual(@as(usize, 1), del.delete.len);
+    try std.testing.expectEqualStrings("b.jar", del.delete[0]);
+}
+test "mods view multi-selection supports ctrl toggle shift range and pruning" {
+    var ui = try Ui.init(std.testing.allocator);
+    defer ui.deinit();
+    const a: local.Entry = .{ .path = "mods/a.jar", .physical_path = "mods/a.jar", .name = "Alpha", .enabled = true };
+    const b: local.Entry = .{ .path = "mods/b.jar.disabled", .physical_path = "mods/b.jar.disabled", .name = "Beta", .enabled = false };
+    const c: local.Entry = .{ .path = "mods/c.jar", .physical_path = "mods/c.jar", .name = "Gamma", .enabled = true };
+    const d: local.Entry = .{ .path = "mods/d.jar", .physical_path = "mods/d.jar", .name = "Delta", .enabled = true };
+    const rows = [_]Row{ .{ .entry = &a }, .{ .entry = &b }, .{ .entry = &c }, .{ .entry = &d } };
+    const snapshot: Snapshot = .{ .rows = &rows, .inventory = .{ .source = 1, .revision = 1 } };
+    const visible = try ui.derived.get(&ui, snapshot);
+    // Name ascending: Alpha (0), Beta (1), Delta (3), Gamma (2)
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 3, 2 }, visible);
+
+    // Plain click sets single selection and anchor.
+    try ui.selectPath(a.path);
+    try std.testing.expectEqual(@as(usize, 1), ui.selected_paths.items.len);
+    try std.testing.expect(ui.isSelected(a.path));
+
+    // Ctrl-click adds Gamma and moves anchor to Gamma.
+    try ui.toggleSelectPath(c.path);
+    try std.testing.expectEqual(@as(usize, 2), ui.selected_paths.items.len);
+    try std.testing.expect(ui.isSelected(a.path) and ui.isSelected(c.path));
+
+    // Shift-click on Beta selects contiguous visible range [Beta, Delta, Gamma].
+    try ui.selectRangeTo(snapshot, visible, b.path, false);
+    try std.testing.expectEqual(@as(usize, 3), ui.selected_paths.items.len);
+    try std.testing.expect(!ui.isSelected(a.path));
+    try std.testing.expect(ui.isSelected(b.path) and ui.isSelected(d.path) and ui.isSelected(c.path));
+    const summary = summarizeSelection(&ui, snapshot.rows);
+    try std.testing.expectEqual(@as(usize, 3), summary.total);
+    try std.testing.expectEqual(@as(usize, 3), summary.mod_count);
+    try std.testing.expectEqual(@as(usize, 2), summary.enabled_mod_count);
+    try std.testing.expectEqual(@as(usize, 1), summary.disabled_mod_count);
+
+    // Ctrl-click removes Delta.
+    try ui.toggleSelectPath(d.path);
+    try std.testing.expectEqual(@as(usize, 2), ui.selected_paths.items.len);
+    try std.testing.expect(!ui.isSelected(d.path));
+
+    // Pruning drops entries that are no longer present in snapshot.
+    const remaining = [_]Row{.{ .entry = &b }};
+    ui.pruneSelection(&remaining);
+    try std.testing.expectEqual(@as(usize, 1), ui.selected_paths.items.len);
+    try std.testing.expect(ui.isSelected(b.path));
+    try std.testing.expect(!ui.isSelected(c.path));
 }
 test "mods view resolves dependency IDs rather than display names" {
     const first: local.Entry = .{ .path = "a.jar", .physical_path = "a.jar", .name = "sodium", .mod_ids = &.{"other"} };

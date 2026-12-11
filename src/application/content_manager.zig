@@ -96,7 +96,8 @@ pub const Request = union(enum) {
     resolve_pack_references: ResolveRequest,
     commit: Proposal,
     remove: []const u8,
-    enabled_toggle: struct { path: []const u8, enabled: bool },
+    enabled_toggle: struct { paths: []const []const u8, enabled: bool },
+    delete_local: []const []const u8,
     recover: []const u8,
 };
 
@@ -433,7 +434,7 @@ pub const Manager = struct {
         const job = self.active orelse return;
         switch (job.request) {
             // Already submitted local edits and recovery finish their transaction.
-            .enabled_toggle, .recover => {},
+            .enabled_toggle, .delete_local, .recover => {},
             .commit => |proposal| if (!proposal.removal) self.cancel(),
             else => self.cancel(),
         }
@@ -566,9 +567,21 @@ pub const Manager = struct {
         if (!proposal.ready) return error.IncompleteContent;
         try self.start(.{ .commit = proposal.* });
     }
-    pub fn toggleEnabled(self: *Manager, path: []const u8, enabled: bool) !void {
-        if (!manifest.safeRelativePath(path) or !std.mem.startsWith(u8, path, "mods/") or self.snapshot().recovery_required) return error.ContentControlsLocked;
-        try self.start(.{ .enabled_toggle = .{ .path = path, .enabled = enabled } });
+    pub fn toggleEnabled(self: *Manager, paths: []const []const u8, enabled: bool) !void {
+        if (paths.len == 0 or self.snapshot().recovery_required) return error.ContentControlsLocked;
+        for (paths) |path| {
+            if (!manifest.safeRelativePath(path) or !std.mem.startsWith(u8, path, "mods/")) return error.ContentControlsLocked;
+        }
+        try self.start(.{ .enabled_toggle = .{ .paths = paths, .enabled = enabled } });
+    }
+    pub fn deleteLocal(self: *Manager, paths: []const []const u8) !void {
+        if (paths.len == 0 or self.snapshot().recovery_required) return error.ContentControlsLocked;
+        for (paths) |path| {
+            if (!manifest.safeRelativePath(path) or manifest.protectedPath(path)) return error.UnsafePath;
+            const split = proposal_mod.splitLocalContentPath(path) orelse return error.UnsafePath;
+            if (!fs.safeComponent(split.name)) return error.UnsafePath;
+        }
+        try self.start(.{ .delete_local = paths });
     }
     pub fn prepareRemove(self: *Manager, path: []const u8) !void {
         if (!manifest.safeRelativePath(path) or manifest.protectedPath(path)) return error.UnsafePath;
@@ -693,7 +706,7 @@ pub const Manager = struct {
                         .versions => "versions_job",
                         .prepare, .update, .import_pack, .inspected_pack, .resolve, .resolve_pack_references, .remove => "proposal_job",
                         .commit, .recover => "report_job",
-                        .refresh, .enabled_toggle => "local_job",
+                        .refresh, .enabled_toggle, .delete_local => "local_job",
                     };
                     inline for (.{ "catalog_job", "versions_job", "proposal_job", "local_job", "report_job" }) |name| if (std.mem.eql(u8, field, name)) {
                         if (comptime std.mem.eql(u8, name, "proposal_job")) self.retirePreview(job.stage()) else if (@field(self, name)) |old| old.destroy();
@@ -702,7 +715,7 @@ pub const Manager = struct {
                     };
                     if (committed) {
                         self.retirePreview(null);
-                        self.pending_refresh = !self.shutting_down and self.selected != null and job.request != .enabled_toggle;
+                        self.pending_refresh = !self.shutting_down and self.selected != null and job.request != .enabled_toggle and job.request != .delete_local;
                     }
                 }
             }
@@ -741,6 +754,7 @@ fn title(request: Request) []const u8 {
         .commit => "Install content",
         .remove => "Review removal",
         .enabled_toggle => |request_state| if (request_state.enabled) "Enable mod" else "Disable mod",
+        .delete_local => "Delete content",
         .recover => "Recover content",
         .refresh => "Installed content",
     };
@@ -771,7 +785,8 @@ fn runBackend(job: *Job) !void {
     adapter.telemetry = job.task;
     switch (job.request) {
         .refresh => try proposal_mod.localSnapshot(job),
-        .enabled_toggle => |value| try proposal_mod.toggleLocal(job, value.path, value.enabled),
+        .enabled_toggle => |value| try proposal_mod.toggleLocal(job, value.paths, value.enabled),
+        .delete_local => |paths| try proposal_mod.deleteLocal(job, paths),
         .search => |request| try remote.searchContent(job, &adapter, request.query, request.kind, request.offset),
         .versions => |request| job.result.versions = .{ .versions = try remote.fetchProviderVersions(job, &adapter, request.project.provider, request.project.id, null, request.kind) },
         .prepare => |request| {

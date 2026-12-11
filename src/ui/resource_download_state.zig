@@ -72,6 +72,8 @@ pub const Detail = struct {
     prefer_cached_version: bool = false,
     selected: usize = 0,
     parent_dependency_index: ?usize = null,
+    auto_probe_origin: ?usize = null,
+    auto_probe_remaining: u8 = 0,
     version_changed: bool = false,
     scroll: dvui.ScrollInfo = .{},
     candidates: []const providers.Version = &.{},
@@ -114,7 +116,7 @@ pub const Detail = struct {
     fn prepareChoices(self: *Detail) !bool {
         const root = self.version() orelse return error.NoVersion;
         var changed = false;
-        var reachable: [129]providers.Version = undefined;
+        var reachable: [256]providers.Version = undefined;
         reachable[0] = root;
         var count: usize = 1;
         var cursor: usize = 0;
@@ -388,7 +390,15 @@ pub const Ui = struct {
                     if (slot.* and first_cached == null) first_cached = i;
                 }
                 detail.version_cached = cached;
-                detail.selected = if (detail.prefer_cached_version and first_cached != null) first_cached.? else 0;
+                const used_cached = detail.prefer_cached_version and first_cached != null;
+                detail.selected = if (used_cached) first_cached.? else 0;
+                if (!used_cached and detail.parent_dependency_index == null and detail.versions.len > 1) {
+                    detail.auto_probe_origin = detail.selected;
+                    detail.auto_probe_remaining = @intCast(@min(detail.versions.len - 1, 8));
+                } else {
+                    detail.auto_probe_origin = null;
+                    detail.auto_probe_remaining = 0;
+                }
                 if (detail.versions.len > 0) self.followup = .prepare;
             },
             .prepare, .resolve => {
@@ -398,7 +408,34 @@ pub const Ui = struct {
                 detail.issues = &.{};
                 detail.candidates = try owned([]const providers.Version, detail.results.allocator(), snapshot.candidates);
                 detail.issues = try owned([]const providers.DependencyIssue, detail.results.allocator(), snapshot.dependency_issues);
-                if (try detail.prepareChoices()) self.followup = .resolve else self.proposal_current = true;
+                if (completed == .prepare and detail.auto_probe_origin != null) {
+                    const blocked = hasBlockingDependencyIssue(detail.issues);
+                    if (blocked and detail.auto_probe_remaining > 0 and detail.selected + 1 < detail.versions.len) {
+                        detail.selected += 1;
+                        detail.auto_probe_remaining -= 1;
+                        detail.choices.clearRetainingCapacity();
+                        self.followup = .prepare;
+                    } else if (blocked) {
+                        const origin = detail.auto_probe_origin.?;
+                        detail.auto_probe_origin = null;
+                        detail.auto_probe_remaining = 0;
+                        if (detail.selected != origin) {
+                            detail.selected = origin;
+                            detail.choices.clearRetainingCapacity();
+                            self.followup = .prepare;
+                        } else if (try detail.prepareChoices()) {
+                            self.followup = .resolve;
+                        } else {
+                            self.proposal_current = true;
+                        }
+                    } else {
+                        detail.auto_probe_origin = null;
+                        detail.auto_probe_remaining = 0;
+                        if (try detail.prepareChoices()) self.followup = .resolve else self.proposal_current = true;
+                    }
+                } else {
+                    if (try detail.prepareChoices()) self.followup = .resolve else self.proposal_current = true;
+                }
             },
             .install, .recover => {
                 if (snapshot.recovery_required) {
@@ -685,6 +722,8 @@ pub const Ui = struct {
                 const detail = self.frame() orelse return error.NoVersion;
                 if (index >= detail.versions.len) return error.InvalidChoice;
                 detail.selected = index;
+                detail.auto_probe_origin = null;
+                detail.auto_probe_remaining = 0;
                 detail.version_changed = true;
                 detail.choices.clearRetainingCapacity();
                 try self.prepare(backend);
@@ -773,6 +812,12 @@ pub const Ui = struct {
         }
     }
 };
+fn hasBlockingDependencyIssue(issues: []const providers.DependencyIssue) bool {
+    for (issues) |issue| {
+        if (issue.kind == .required_unknown or issue.kind == .incompatible) return true;
+    }
+    return false;
+}
 pub fn matchesDependency(candidate: providers.Version, root: providers.Version, dependency: providers.Dependency) bool {
     if (candidate.provider != root.provider) return false;
     if (dependency.project_id) |id| if (!std.mem.eql(u8, id, candidate.project_id)) return false;
@@ -785,6 +830,83 @@ pub fn dependencyName(version: providers.Version) []const u8 {
 }
 pub fn installed(snapshot: content.Snapshot, provider: providers.Provider, project_id: []const u8) ?manifest.ManagedFile {
     for (snapshot.installed) |file| if (file.provider == provider and file.identity_provenance == .official_file and std.mem.eql(u8, file.project_id, project_id)) return file;
+    return null;
+}
+
+pub const InstalledStatus = struct {
+    enabled: bool,
+    version: ?[]const u8 = null,
+};
+
+fn isAllDigits(text: []const u8) bool {
+    if (text.len == 0) return false;
+    for (text) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
+}
+
+fn normalizedTokenEql(a: []const u8, b: []const u8) bool {
+    var i: usize = 0;
+    var j: usize = 0;
+    var compared: usize = 0;
+    while (true) {
+        while (i < a.len and (a[i] == '-' or a[i] == '_' or a[i] == ' ')) : (i += 1) {}
+        while (j < b.len and (b[j] == '-' or b[j] == '_' or b[j] == ' ')) : (j += 1) {}
+        if (i == a.len or j == b.len) return i == a.len and j == b.len and compared > 0;
+        if (std.ascii.toLower(a[i]) != std.ascii.toLower(b[j])) return false;
+        i += 1;
+        j += 1;
+        compared += 1;
+    }
+}
+
+fn entryVersion(entry: *const local.Entry) ?[]const u8 {
+    const raw = entry.version orelse return null;
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    return if (trimmed.len > 0) trimmed else null;
+}
+
+pub fn installedStatus(
+    snapshot: content.Snapshot,
+    entries: []const local.Entry,
+    provider: providers.Provider,
+    project_id: ?[]const u8,
+    project_name: ?[]const u8,
+    candidates: []const providers.Version,
+) ?InstalledStatus {
+    if (project_id) |id| {
+        if (installed(snapshot, provider, id)) |file| {
+            return .{ .enabled = file.enabled, .version = installedVersion(snapshot, file, entries) };
+        }
+    }
+    for (entries) |*entry| {
+        const base = std.fs.path.basename(logicalPath(entry));
+        for (candidates) |candidate| {
+            for (candidate.files) |file| {
+                if (std.ascii.eqlIgnoreCase(base, file.filename)) {
+                    return .{ .enabled = entry.enabled, .version = entryVersion(entry) };
+                }
+            }
+        }
+        if (project_id) |id| {
+            if (!isAllDigits(id)) {
+                for (entry.mod_ids) |mod_id| {
+                    if (normalizedTokenEql(mod_id, id)) {
+                        return .{ .enabled = entry.enabled, .version = entryVersion(entry) };
+                    }
+                }
+            }
+        }
+        if (project_name) |name| {
+            if (normalizedTokenEql(entry.name, name)) {
+                return .{ .enabled = entry.enabled, .version = entryVersion(entry) };
+            }
+            for (entry.mod_ids) |mod_id| {
+                if (normalizedTokenEql(mod_id, name)) {
+                    return .{ .enabled = entry.enabled, .version = entryVersion(entry) };
+                }
+            }
+        }
+    }
     return null;
 }
 

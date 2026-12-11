@@ -39,8 +39,9 @@ pub fn execute(raw: ?*anyopaque, a: std.mem.Allocator, io: std.Io, request: http
             return .{ .status = 200, .body = body, .allocator = a, .allocation = body };
         }
         const prefix = "https://api.modrinth.com/v2/project/";
-        if (std.mem.startsWith(u8, request.url, prefix ++ "preview-") and std.mem.endsWith(u8, request.url, "/version")) {
-            const body = try version(a, request.url[prefix.len .. request.url.len - "/version".len]);
+        const base_url = if (std.mem.indexOfScalar(u8, request.url, '?')) |q| request.url[0..q] else request.url;
+        if (std.mem.startsWith(u8, base_url, prefix ++ "preview-") and std.mem.endsWith(u8, base_url, "/version")) {
+            const body = try version(a, base_url[prefix.len .. base_url.len - "/version".len]);
             return .{ .status = 200, .body = body, .allocator = a, .allocation = body };
         }
         if (std.mem.startsWith(u8, request.url, "https://cdn.modrinth.com/fixture/preview-")) {

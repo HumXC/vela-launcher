@@ -47,9 +47,10 @@ pub const Controller = struct {
     view_key: ?ViewKey = null,
     needs_scan: bool = false,
     failure: ?anyerror = null,
-    mutation: enum { idle, toggling } = .idle,
-    pending_toggle: ?struct { index: usize, enabled: bool, path: []const u8, physical_path: []const u8 } = null,
+    mutation: enum { idle, toggling, deleting } = .idle,
+    pending_toggles: std.ArrayList(PendingToggle) = .empty,
 
+    const PendingToggle = struct { index: usize, enabled: bool, path: []const u8, physical_path: []const u8 };
     const ViewKey = struct { inventory: u64, installed: u64, backend: usize, same: bool };
 
     pub fn init(a: A, io: Io, paths: *const paths_module.Paths) Controller {
@@ -58,6 +59,7 @@ pub const Controller = struct {
     pub fn deinit(self: *Controller) void {
         self.worker.deinit();
         self.clearPublished();
+        self.pending_toggles.deinit(self.allocator);
         if (self.instance_id) |value| self.allocator.free(value);
         if (self.instance_name) |value| self.allocator.free(value);
         if (self.directory) |value| self.allocator.free(value);
@@ -128,7 +130,7 @@ pub const Controller = struct {
             var job = completed;
             defer job.deinit(worker_allocator);
             if (job.generation == self.generation) {
-                self.failure = job.failure;
+                if (job.failure) |err| self.failure = err;
                 if (job.result) |result| {
                     self.clearPublished();
                     self.published = result;
@@ -139,20 +141,26 @@ pub const Controller = struct {
         self.startPending();
         if (self.mutation == .idle or backend.isBusy()) return;
         const snapshot = backend.snapshot();
-        if (snapshot.failure) |err| {
-            self.failure = err;
-            self.mutation = .idle;
+        const completed = self.mutation;
+        self.mutation = .idle;
+        defer self.pending_toggles.clearRetainingCapacity();
+        if (completed == .deleting) {
+            self.refresh();
+            self.failure = snapshot.failure;
             return;
         }
-        defer {
-            self.mutation = .idle;
-            self.pending_toggle = null;
+        if (snapshot.failure) |err| {
+            self.refresh();
+            self.failure = err;
+            return;
         }
-        if (self.published) |*published| if (self.pending_toggle) |pending| {
-            const entry = &@constCast(published.entries)[pending.index];
-            entry.enabled = pending.enabled;
-            entry.path = pending.path;
-            entry.physical_path = pending.physical_path;
+        if (self.published) |*published| if (self.pending_toggles.items.len > 0) {
+            for (self.pending_toggles.items) |pending| {
+                const entry = &@constCast(published.entries)[pending.index];
+                entry.enabled = pending.enabled;
+                entry.path = pending.path;
+                entry.physical_path = pending.physical_path;
+            }
             self.inventory_revision +%= 1;
         };
     }
@@ -202,30 +210,63 @@ pub const Controller = struct {
             .truncated = if (self.published) |published| published.truncated else false,
         };
     }
-    pub fn toggle(self: *Controller, backend: *content.Manager, path: []const u8, enabled: bool) !void {
+    pub fn toggle(self: *Controller, backend: *content.Manager, paths: []const []const u8, enabled: bool) !void {
         if (self.busy() or backend.isBusy()) return error.ContentWorkerBusy;
+        if (paths.len == 0) return error.StaleContentSelection;
         const snapshot = backend.snapshot();
         const selected = snapshot.instance orelse return error.NoSelectedInstance;
         if (self.instance_id == null or !std.mem.eql(u8, self.instance_id.?, selected.id)) return error.StaleContentSelection;
         if (self.kind != .mod) return error.UnsupportedEnabledState;
-        var matched: ?*const local.Entry = null;
-        if (self.published) |published| for (published.entries) |*entry| if (std.mem.eql(u8, entry.path, path)) {
-            matched = entry;
-            break;
-        };
-        const entry = matched orelse return error.StaleContentSelection;
-        const published = &self.published.?;
+        const published = if (self.published) |*value| value else return error.StaleContentSelection;
         const a = published.arena.allocator();
-        const logical = logicalPath(entry);
-        const next_path = if (enabled) try a.dupe(u8, logical) else try std.fmt.allocPrint(a, "{s}.disabled", .{logical});
-        const physical = if (entry.enabled) entry.physical_path else entry.physical_path[0 .. entry.physical_path.len - ".disabled".len];
-        const next_physical = if (enabled) try a.dupe(u8, physical) else try std.fmt.allocPrint(a, "{s}.disabled", .{physical});
-        const index = for (published.entries, 0..) |*candidate, i| {
-            if (candidate == entry) break i;
-        } else return error.StaleContentSelection;
-        try backend.toggleEnabled(entry.path, enabled);
-        self.pending_toggle = .{ .index = index, .enabled = enabled, .path = next_path, .physical_path = next_physical };
+        var request_paths: std.ArrayList([]const u8) = .empty;
+        defer request_paths.deinit(self.allocator);
+        self.pending_toggles.clearRetainingCapacity();
+        errdefer self.pending_toggles.clearRetainingCapacity();
+        for (paths) |path| {
+            const index = for (published.entries, 0..) |candidate, i| {
+                if (std.mem.eql(u8, candidate.path, path)) break i;
+            } else return error.StaleContentSelection;
+            var duplicate = false;
+            for (self.pending_toggles.items) |existing| if (existing.index == index) {
+                duplicate = true;
+                break;
+            };
+            if (duplicate) continue;
+            const entry = &published.entries[index];
+            const logical = logicalPath(entry);
+            const next_path = if (enabled) try a.dupe(u8, logical) else try std.fmt.allocPrint(a, "{s}.disabled", .{logical});
+            const physical = if (entry.enabled) entry.physical_path else entry.physical_path[0 .. entry.physical_path.len - ".disabled".len];
+            const next_physical = if (enabled) try a.dupe(u8, physical) else try std.fmt.allocPrint(a, "{s}.disabled", .{physical});
+            try request_paths.append(self.allocator, entry.path);
+            try self.pending_toggles.append(self.allocator, .{ .index = index, .enabled = enabled, .path = next_path, .physical_path = next_physical });
+        }
+        try backend.toggleEnabled(request_paths.items, enabled);
         self.failure = null;
         self.mutation = .toggling;
+    }
+    pub fn delete(self: *Controller, backend: *content.Manager, paths: []const []const u8) !void {
+        if (self.busy() or backend.isBusy()) return error.ContentWorkerBusy;
+        if (paths.len == 0) return error.StaleContentSelection;
+        const snapshot = backend.snapshot();
+        const selected = snapshot.instance orelse return error.NoSelectedInstance;
+        if (self.instance_id == null or !std.mem.eql(u8, self.instance_id.?, selected.id)) return error.StaleContentSelection;
+        const published = self.published orelse return error.StaleContentSelection;
+        var request_paths: std.ArrayList([]const u8) = .empty;
+        defer request_paths.deinit(self.allocator);
+        for (paths) |path| {
+            const entry = for (published.entries) |*candidate| {
+                if (std.mem.eql(u8, candidate.path, path)) break candidate;
+            } else return error.StaleContentSelection;
+            var duplicate = false;
+            for (request_paths.items) |existing| if (std.mem.eql(u8, existing, entry.path)) {
+                duplicate = true;
+                break;
+            };
+            if (!duplicate) try request_paths.append(self.allocator, entry.path);
+        }
+        try backend.deleteLocal(request_paths.items);
+        self.failure = null;
+        self.mutation = .deleting;
     }
 };

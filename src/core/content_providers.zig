@@ -292,7 +292,8 @@ pub fn officialCurseForgePage(url: []const u8) bool {
 }
 pub fn compatible(v: Version, filter: Compatibility) bool {
     const loader = if (filter.loader == .vanilla) "minecraft" else @tagName(filter.loader);
-    return contains(v.minecraft_versions, filter.minecraft_version) and contains(v.loaders, loader);
+    const loader_ok = contains(v.loaders, loader) or (filter.loader == .quilt and contains(v.loaders, "fabric"));
+    return contains(v.minecraft_versions, filter.minecraft_version) and loader_ok;
 }
 pub fn contains(items: []const []const u8, text: []const u8) bool {
     for (items) |item| if (std.mem.eql(u8, item, text)) return true;
