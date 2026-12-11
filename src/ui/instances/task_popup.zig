@@ -167,192 +167,163 @@ fn taskStage(stage: @import("../../core/tasks.zig").Stage) []const u8 {
     };
 }
 
-fn taskFont() dvui.Font {
-    return theme.bodyFont();
-}
-
-fn taskLabel(src: std.builtin.SourceLocation, tag: []const u8, value: []const u8, heading: bool) void {
-    dvui.labelNoFmt(src, value, .{ .ellipsize = true }, .{
-        .tag = tag,
-        .label = .{ .text = value },
-        .font = if (heading) theme.headingFont() else taskFont(),
-        .color_text = .{ .color = theme.colors.muted },
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
-        .margin = .{ .h = theme.spacing.row_gap },
-        .background = false,
-        .tab_index = 0,
-    });
-}
-
-fn taskText(src: std.builtin.SourceLocation, tag: []const u8, value: []const u8) void {
-    const layout = dvui.textLayout(src, .{}, .{
-        .tag = tag,
-        .label = .{ .text = value },
-        .role = .label,
-        .tab_index = 0,
-        .font = taskFont(),
-        .color_text = .{ .color = theme.colors.muted },
-        .expand = .horizontal,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
-        .margin = .{ .h = 3 },
-        .background = false,
-    });
-    layout.addText(value, .{});
-    layout.deinit();
-}
-
 fn taskError(err: anyerror) []const u8 {
     return i18n.fmt(i18n.t().instances.task_error_fmt, .{ .reason = if (std.mem.eql(u8, failureMessage(err), @errorName(err))) i18n.t().instances.task_not_completed else failureMessage(err), .code = @errorName(err) });
 }
 
 fn drawTaskPopup(ui: *Ui, _: bool) void {
+    const task_modal = components.task_modal;
     const deleting = ui.task.operation == .deleting;
-    const compact_transfer = !deleting and dvui.windowRect().h < theme.style.layout.compact_height;
     const delete_error = ui.task.failure != null or ui.task.durability_uncertain or ui.task.recovery_directory != null or ui.task_can_retry;
-    const height = if (deleting) (if (delete_error) theme.style.dialogs.instance_delete_task_error_height else theme.style.dialogs.instance_delete_task_height) else if (ui.task.failure != null) theme.style.dialogs.task_failed_height else theme.style.dialogs.task_height;
-    const modal = components.modalPanel(@src(), i18n.t().instances.task_modal_title, height, null);
-    const content_size = modal.data().contentRect().size();
+    const height = if (deleting)
+        (if (delete_error) theme.style.dialogs.instance_delete_task_error_height else theme.style.dialogs.instance_delete_task_height)
+    else
+        task_modal.default_height;
+
+    const unfinished = ui.task.phase == .working or ui.task.phase == .awaiting_publication;
+    const can_background = ui.task.phase == .working and ui.pending == null;
+    const allowed = ui.pending == null and (!unfinished or ui.task_can_cancel);
+    const finished_install = ui.task.operation == .creating and ui.task.phase == .complete;
+
+    var esc_triggered = false;
+    const allow_esc = can_background or (!unfinished and allowed);
+    const modal = task_modal.open(@src(), i18n.t().instances.task_modal_title, height, "instance-task-modal", if (allow_esc) &esc_triggered else null);
     defer modal.deinit();
-    dvui.tag("instance-task-modal", .{ .id = modal.data().id, .rect = modal.data().borderRectScale().r, .visible = modal.data().visible() });
-    for (dvui.events()) |*event| {
-        if (!dvui.eventMatch(event, .{ .id = modal.data().id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = modal.data().rectScale().r })) continue;
-        if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
-            // The running task stays in front until its explicit cancellation.
-            event.handle(@src(), modal.data());
-        }
+    if (esc_triggered) {
+        if (can_background) ui.queue(.background_task, null) else ui.queue(.close_task, null);
     }
-    {
-        const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{
-            .tag = "instance-task-footer",
-            .expand = .horizontal,
-            .gravity_y = 1,
-            .min_size_content = .{ .h = metrics.control_height },
-            .max_size_content = .{ .w = content_size.w, .h = metrics.control_height },
-            .padding = R.all(0),
-            .margin = .{ .y = if (compact_transfer) theme.spacing.detail_gap else theme.style.dialogs.footer_gap },
-            .background = false,
-        });
+
+    if (can_background) {
+        const footer = task_modal.beginFooter(@src(), 2);
         defer footer.deinit();
-        const unfinished = ui.task.phase == .working or ui.task.phase == .awaiting_publication;
-        const can_background = ui.task.phase == .working and ui.pending == null;
-        const avail_w = footer.data().contentRect().w;
-        const button_width = if (can_background)
-            @min(theme.style.dialogs.task_action_width, @max(0, (avail_w - theme.spacing.action_gap) / 2))
-        else
-            @min(theme.style.dialogs.task_action_width, avail_w);
-        const allowed = ui.pending == null and (!unfinished or ui.task_can_cancel);
-        const finished_install = ui.task.operation == .creating and ui.task.phase == .complete;
-        if (can_background and deleteModalButton(@src(), i18n.t().instances.run_in_background, "instance-task-background", true, false, button_width, false)) ui.queue(.background_task, null);
-        if (deleteModalButton(@src(), if (unfinished) i18n.t().common.cancel else if (finished_install) i18n.t().instances.done else i18n.t().common.close, if (unfinished) "instance-task-cancel" else "instance-task-close", allowed, true, button_width, dvui.firstFrame(modal.data().id))) ui.queue(if (unfinished) .cancel else .close_task, null);
+        if (footer.action(@src(), 0, i18n.t().common.cancel, .{ .enabled = allowed, .tag = "instance-task-cancel" })) ui.queue(.cancel, null);
+        if (footer.action(@src(), 1, i18n.t().instances.run_in_background, .{ .enabled = true, .primary = true, .tag = "instance-task-background" })) ui.queue(.background_task, null);
+    } else {
+        const footer = task_modal.beginFooter(@src(), 1);
+        defer footer.deinit();
+        const label = if (unfinished) i18n.t().common.cancel else if (finished_install) i18n.t().instances.done else i18n.t().common.close;
+        const tag = if (unfinished) "instance-task-cancel" else "instance-task-close";
+        if (footer.action(@src(), 0, label, .{ .enabled = allowed, .primary = !unfinished, .tag = tag })) ui.queue(if (unfinished) .cancel else .close_task, null);
     }
-    const body = components.scrollArea(@src(), .{ .horizontal = .none, .vertical = if (deleting) .auto else .none }, .{
-        .tag = "instance-task-body",
-        .expand = .both,
-        .max_size_content = .width(0),
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .border = R.all(0),
-        .background = false,
+
+    const failed = ui.task.phase == .failed;
+    task_modal.drawHeader(@src(), .{
+        .title = taskOperation(ui.task.operation),
+        .title_color = if (failed) theme.colors.danger else null,
+        .title_tag = "instance-task-operation",
+        .subtitle = ui.task.instance_name orelse i18n.t().instances.unknown_instance,
     });
-    defer body.deinit();
-    const title = fmt("{s} · {s}", .{ taskOperation(ui.task.operation), ui.task.instance_name orelse i18n.t().instances.unknown_instance });
-    if (compact_transfer) taskLabel(@src(), "instance-task-operation", title, true) else components.modalTitle(@src(), title, "instance-task-operation");
+
     if (deleting) {
-        // Deletion has no useful transfer telemetry; keep its result and recovery actions.
-        taskText(@src(), "instance-task-status", taskStatus(ui));
-        if (ui.task.failure) |err| if (err != error.Canceled) taskText(@src(), "instance-task-failure", taskError(err));
+        const summary = task_modal.beginSummary(@src(), .{
+            .stage = taskStatus(ui),
+            .stage_color = if (failed) theme.colors.danger else if (ui.task.phase == .complete) theme.colors.accent else theme.colors.foreground,
+            .stage_tag = "instance-task-status",
+            .gap_after = 0,
+            .tag = "instance-task-summary",
+        });
+        defer summary.deinit();
+        if (ui.task.failure) |err| if (err != error.Canceled) task_modal.summaryNote(@src(), "instance-task-failure", taskError(err), theme.colors.danger);
         if (ui.task_can_retry and components.button(@src(), i18n.t().instances.retry_save_config, .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
-        if (ui.task.durability_uncertain) taskText(@src(), "instance-task-durability", durabilityMessage(ui.task.operation));
-        if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", i18n.fmt(i18n.t().instances.recovery_dir_fmt, .{ .path = path }));
+        if (ui.task.durability_uncertain) task_modal.summaryNote(@src(), "instance-task-durability", durabilityMessage(ui.task.operation), theme.colors.warning);
+        if (ui.task.recovery_directory) |path| task_modal.summaryNote(@src(), "instance-task-recovery", i18n.fmt(i18n.t().instances.recovery_dir_fmt, .{ .path = path }), theme.colors.muted);
         return;
     }
+
     const details = &ui.task.details;
-    {
-        const summary = if (compact_transfer)
-            dvui.box(@src(), .{}, .{ .tag = "instance-task-summary", .expand = .horizontal, .margin = .{ .h = theme.spacing.detail_gap } })
-        else
-            components.modalSection(@src(), .{ .min_height = 132, .tag = "instance-task-summary" });
-        defer summary.deinit();
-        const status = taskStatus(ui);
-        const heading = if (std.mem.endsWith(u8, status, "。"))
-            status[0 .. status.len - "。".len]
-        else if (std.mem.endsWith(u8, status, "."))
-            status[0 .. status.len - 1]
-        else
-            status;
-        taskLabel(@src(), "instance-task-status", fmt("{s} · {s}", .{ heading, taskStage(ui.task.details.stage) }), true);
-        if (task_view.percent(details.completed, details.total)) |p| {
-            var pct_buf: [16]u8 = undefined;
-            const pct = std.fmt.bufPrint(&pct_buf, "{d:.1}", .{p}) catch "0.0";
-            taskLabel(@src(), "instance-task-progress", i18n.fmt(i18n.t().instances.overall_progress_fmt, .{ .completed = details.completed, .total = details.total.?, .percent = pct }), false);
-        } else taskLabel(@src(), "instance-task-progress", i18n.fmt(i18n.t().instances.overall_progress_unknown_fmt, .{ .completed = details.completed }), false);
-        {
-            const transfer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = R.all(0), .background = false });
-            defer transfer.deinit();
-            var received_buffer: [64]u8 = undefined;
-            var total_buffer: [64]u8 = undefined;
-            var speed_buffer: [64]u8 = undefined;
-            const received = task_view.formatBytes(&received_buffer, details.received) catch "—";
-            const bytes = if (details.total_bytes) |total| i18n.fmt(i18n.t().instances.transfer_of_fmt, .{ .received = received, .total = task_view.formatBytes(&total_buffer, total) catch "—" }) else i18n.fmt(i18n.t().instances.transfer_fmt, .{ .received = received });
-            taskLabel(@src(), "instance-task-bytes", bytes, false);
-            const transfer_active = ui.task.phase == .working and (details.stage == .downloading or details.stage == .metadata);
-            const speed = i18n.fmt(i18n.t().instances.speed_fmt, .{ .speed = task_view.formatSpeed(&speed_buffer, details.bytes_per_second, transfer_active) catch "—" });
-            dvui.labelNoFmt(@src(), speed, .{ .ellipsize = true }, .{
-                .tag = "instance-task-speed",
-                .label = .{ .text = speed },
-                .font = taskFont(),
-                .color_text = .{ .color = theme.colors.muted },
-                .expand = .none,
-                .padding = R.all(0),
-                .margin = .{ .x = 8, .h = 3 },
-                .background = false,
-                .tab_index = 0,
-            });
-        }
-        if (ui.task.failure) |err| if (err != error.Canceled) taskText(@src(), "instance-task-failure", taskError(err));
-        if (ui.task_can_retry and components.button(@src(), i18n.t().instances.retry_save_config, .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
-        if (ui.task.durability_uncertain) taskText(@src(), "instance-task-durability", durabilityMessage(ui.task.operation));
-        if (ui.task.recovery_directory) |path| taskText(@src(), "instance-task-recovery", i18n.fmt(i18n.t().instances.recovery_dir_fmt, .{ .path = path }));
-    }
-    const file_panel = if (compact_transfer)
-        dvui.box(@src(), .{}, .{ .tag = "instance-task-files-panel", .expand = .both })
+    const status = taskStatus(ui);
+    const heading = if (std.mem.endsWith(u8, status, "。"))
+        status[0 .. status.len - "。".len]
+    else if (std.mem.endsWith(u8, status, "."))
+        status[0 .. status.len - 1]
     else
-        components.modalSection(@src(), .{ .expand = true, .gap_after = 0, .tag = "instance-task-files-panel" });
-    defer file_panel.deinit();
-    const files = components.scrollArea(@src(), .{ .horizontal = .none }, .{
-        .tag = "instance-task-files",
-        .expand = .both,
-        .max_size_content = .{ .w = 0, .h = 0 },
-        .padding = R.all(0),
-        .margin = R.all(0),
-        .border = R.all(0),
-        .background = false,
-    });
-    defer files.deinit();
-    for (details.files[0..@min(details.file_count, details.files.len)], 0..) |*file, index| {
-        const row = dvui.box(@src(), .{}, .{ .id_extra = index, .tag = fmt("instance-task-file-{d}", .{index}), .expand = .horizontal, .max_size_content = .width(0), .padding = R.all(0), .margin = .{ .h = 8 }, .background = false });
-        defer row.deinit();
-        taskLabel(@src(), fmt("instance-task-file-name-{d}", .{index}), task_view.basename(if (file.path().len > 0) file.path() else file.name()), false);
-        dvui.progress(@src(), .{ .percent = task_view.fraction(file.received, file.total), .color = theme.colors.accent }, .{
-            .tag = fmt("instance-task-file-progress-{d}", .{index}),
-            .label = .{ .text = if (details.stage == .verifying) i18n.t().instances.file_verify_progress else i18n.t().instances.file_download_progress },
-            .expand = .horizontal,
-            .min_size_content = .height(theme.style.feedback.progress_height),
-            .max_size_content = .{ .w = 0, .h = theme.style.feedback.progress_height },
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .border = R.all(0),
-            .corners = .all(2),
-            .color_fill = .{ .color = theme.colors.inset },
-            .tab_index = 0,
+        status;
+
+    const overall_pct: f32 = if (ui.task.phase == .complete)
+        1.0
+    else if (details.total) |total|
+        task_view.fraction(details.completed, total)
+    else if (details.total_bytes) |total|
+        task_view.fraction(details.received, total)
+    else
+        0.0;
+
+    const right_metric = if (task_view.percent(details.completed, details.total)) |p| blk: {
+        var pct_buf: [16]u8 = undefined;
+        const pct = std.fmt.bufPrint(&pct_buf, "{d:.1}", .{p}) catch "0.0";
+        break :blk i18n.fmt(i18n.t().instances.overall_progress_fmt, .{ .completed = details.completed, .total = details.total.?, .percent = pct });
+    } else i18n.fmt(i18n.t().instances.overall_progress_unknown_fmt, .{ .completed = details.completed });
+
+    var received_buffer: [64]u8 = undefined;
+    var total_buffer: [64]u8 = undefined;
+    var speed_buffer: [64]u8 = undefined;
+    const received = task_view.formatBytes(&received_buffer, details.received) catch "—";
+    const bytes = if (details.total_bytes) |total|
+        i18n.fmt(i18n.t().instances.transfer_of_fmt, .{ .received = received, .total = task_view.formatBytes(&total_buffer, total) catch "—" })
+    else
+        i18n.fmt(i18n.t().instances.transfer_fmt, .{ .received = received });
+    const transfer_active = ui.task.phase == .working and (details.stage == .downloading or details.stage == .metadata);
+    const speed = if (transfer_active)
+        i18n.fmt(i18n.t().instances.speed_fmt, .{ .speed = task_view.formatSpeed(&speed_buffer, details.bytes_per_second, true) catch "—" })
+    else
+        null;
+
+    {
+        const summary = task_modal.beginSummary(@src(), .{
+            .stage = fmt("{s} · {s}", .{ heading, taskStage(details.stage) }),
+            .stage_color = if (failed) theme.colors.danger else if (ui.task.phase == .complete) theme.colors.accent else theme.colors.foreground,
+            .stage_tag = "instance-task-status",
+            .right_metric = right_metric,
+            .right_metric_tag = "instance-task-progress",
+            .progress = overall_pct,
+            .progress_color = if (failed) theme.colors.danger else if (ui.task.phase == .canceled) theme.colors.muted else theme.colors.accent,
+            .detail_left = bytes,
+            .detail_left_tag = "instance-task-bytes",
+            .detail_right = speed,
+            .detail_right_tag = "instance-task-speed",
+            .tag = "instance-task-summary",
         });
-        if (file.failure) |err| if (err != error.Canceled and (ui.task.failure == null or ui.task.failure.? != err)) taskText(@src(), fmt("instance-task-file-failure-{d}", .{index}), taskError(err));
+        defer summary.deinit();
+        if (ui.task.failure) |err| if (err != error.Canceled) task_modal.summaryNote(@src(), "instance-task-failure", taskError(err), theme.colors.danger);
+        if (ui.task_can_retry and components.button(@src(), i18n.t().instances.retry_save_config, .{ .tag = "instance-task-retry", .enabled = ui.pending == null })) ui.queue(.retry_publication, null);
+        if (ui.task.durability_uncertain) task_modal.summaryNote(@src(), "instance-task-durability", durabilityMessage(ui.task.operation), theme.colors.warning);
+        if (ui.task.recovery_directory) |path| task_modal.summaryNote(@src(), "instance-task-recovery", i18n.fmt(i18n.t().instances.recovery_dir_fmt, .{ .path = path }), theme.colors.muted);
     }
-    if (details.file_count == 0) taskText(@src(), "instance-task-no-files", i18n.t().instances.no_file_details);
-    if (details.omitted_files > 0) taskText(@src(), "instance-task-omitted", i18n.fmt(i18n.t().instances.omitted_files_fmt, .{ .count = details.omitted_files }));
+
+    const list = task_modal.beginFileList(@src(), "instance-task-files-panel", "instance-task-files");
+    defer list.deinit();
+    for (details.files[0..@min(details.file_count, details.files.len)], 0..) |*file, index| {
+        const pct = task_view.fraction(file.received, file.total);
+        const file_failed = if (file.failure) |err| err != error.Canceled else false;
+        const file_status: []const u8 = if (file_failed)
+            i18n.t().instances.status_failed
+        else if (pct >= 1.0)
+            i18n.t().instances.done
+        else if (file.total != null)
+            fmt("{d}%", .{@as(u32, @intFromFloat(@round(pct * 100.0)))})
+        else if (file.received > 0)
+            task_view.formatBytes(&received_buffer, file.received) catch ""
+        else
+            "";
+        const file_sub: ?[]const u8 = if (file.failure) |err|
+            (if (err != error.Canceled and (ui.task.failure == null or ui.task.failure.? != err)) taskError(err) else null)
+        else
+            null;
+        task_modal.fileRow(@src(), .{
+            .index = index,
+            .name = task_view.basename(if (file.path().len > 0) file.path() else file.name()),
+            .subtitle = file_sub,
+            .status = file_status,
+            .percent = pct,
+            .color = if (file_failed) theme.colors.danger else theme.colors.accent,
+            .row_tag = fmt("instance-task-file-{d}", .{index}),
+            .name_tag = fmt("instance-task-file-name-{d}", .{index}),
+            .progress_tag = fmt("instance-task-file-progress-{d}", .{index}),
+            .progress_label = if (details.stage == .verifying) i18n.t().instances.file_verify_progress else i18n.t().instances.file_download_progress,
+        });
+    }
+    if (details.file_count == 0) components.hint(@src(), i18n.t().instances.no_file_details);
+    if (details.omitted_files > 0) components.hint(@src(), i18n.fmt(i18n.t().instances.omitted_files_fmt, .{ .count = details.omitted_files }));
 }
 
 /// Draw after page roots close; transitions remain deferred to finish.

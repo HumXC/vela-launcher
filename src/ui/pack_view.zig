@@ -479,60 +479,112 @@ pub fn failureStage(stage: @import("../core/tasks.zig").Stage) []const u8 {
 }
 pub fn dialogs(ui: *Ui, state: Presentation, allowed: bool) void {
     if (!ui.task_visible or state.task == .none) return;
-    const task_style = @import("download_task_style.zig");
+    const task_modal = components.task_modal;
     const metrics = @import("instance_task_view.zig");
-    const window = components.modalPanel(@src(), i18n.t().pack.task_modal_title, task_style.modal_height, null);
+    var esc_triggered = false;
+    const can_esc_bg = state.task == .working and !state.publication_pending and !state.canceling and allowed;
+    const can_esc_close = state.task != .working and allowed;
+    const window = task_modal.open(@src(), i18n.t().pack.task_modal_title, task_modal.default_height, null, if (can_esc_bg or can_esc_close) &esc_triggered else null);
     defer window.deinit();
-    const layout = task_style.Layout.current();
-    const width = layout.width;
+    if (esc_triggered) {
+        if (state.task == .working) ui.queue(.background) else ui.queue(.dismiss);
+    }
+
+    if (state.task == .working) {
+        if (state.publication_pending) {
+            const footer = task_modal.beginFooter(@src(), 1);
+            defer footer.deinit();
+            if (footer.action(@src(), 0, i18n.t().pack.retry_save_config, .{ .enabled = allowed, .primary = true })) ui.queue(.retry_publication);
+        } else if (state.canceling) {
+            const footer = task_modal.beginFooter(@src(), 1);
+            defer footer.deinit();
+            _ = footer.action(@src(), 0, i18n.t().pack.canceling, .{ .enabled = false, .tag = "pack-task-cancel" });
+        } else {
+            const footer = task_modal.beginFooter(@src(), 2);
+            defer footer.deinit();
+            if (footer.action(@src(), 0, i18n.t().pack.cancel_task, .{ .enabled = allowed, .tag = "pack-task-cancel" })) ui.queue(.cancel);
+            if (footer.action(@src(), 1, i18n.t().pack.run_in_background, .{ .enabled = allowed, .primary = true, .tag = "pack-task-background" })) ui.queue(.background);
+        }
+    } else if (state.task == .complete) {
+        const footer = task_modal.beginFooter(@src(), 2);
+        defer footer.deinit();
+        if (footer.action(@src(), 0, i18n.t().common.close, .{ .enabled = allowed })) ui.queue(.dismiss);
+        if (footer.action(@src(), 1, i18n.t().pack.view_instance, .{ .enabled = allowed, .primary = true })) ui.queue(.view_instance);
+    } else {
+        const footer = task_modal.beginFooter(@src(), 1);
+        defer footer.deinit();
+        if (footer.action(@src(), 0, i18n.t().common.close, .{ .enabled = allowed, .primary = true })) ui.queue(.dismiss);
+    }
+
     const failure = if (ui.failure != null) ui.failure else state.failure;
     const failed = state.task == .failed;
-    task_style.text(@src(), i18n.t().pack.task_modal_title, theme.fontSized(24), .{ .w = width, .h = 36 }, if (failed) theme.colors.danger else theme.colors.foreground);
-    const summary = if (state.pack) |pack| fmt("{s} · {s}", .{ pack.name, pack.version }) else if (ui.project) |project| project.name else i18n.t().pack.default_instance_name;
-    task_style.text(@src(), summary, theme.bodyFont(), .{ .y = if (layout.compact) 44 else 52, .w = width, .h = 24 }, theme.colors.muted);
-    task_style.text(@src(), if (failed) (if (layout.compact and failure != null and state.details.file_count == 0) failureMessage(failure.?) else failureStage(state.details.stage)) else (state.stage orelse i18n.t().pack.stage_preparing), theme.bodyFont(), .{ .y = if (layout.compact) 76 else 88, .w = width, .h = 24 }, if (failed) theme.colors.danger else if (state.task == .complete) theme.colors.accent else theme.colors.muted);
-    _ = dvui.separator(@src(), .{ .rect = .{ .y = if (layout.compact) 108 else 128, .w = width, .h = 1 }, .padding = .all(0), .margin = .all(0), .color_border = .{ .color = theme.colors.outline } });
+    const summary_sub = if (state.pack) |pack| fmt("{s} · {s}", .{ pack.name, pack.version }) else if (ui.project) |project| project.name else i18n.t().pack.default_instance_name;
+    task_modal.drawHeader(@src(), .{
+        .title = i18n.t().pack.task_modal_title,
+        .title_color = if (failed) theme.colors.danger else null,
+        .subtitle = summary_sub,
+    });
+
     var amount_buffer: [64]u8 = undefined;
     var total_buffer: [64]u8 = undefined;
     var speed_buffer: [64]u8 = undefined;
+    const overall_pct: f32 = if (state.task == .complete)
+        1.0
+    else if (state.details.total_bytes) |total|
+        metrics.fraction(state.details.received, total)
+    else if (state.details.total) |total|
+        metrics.fraction(state.details.completed, total)
+    else
+        0.0;
+    const stage_text = if (failed) failureStage(state.details.stage) else (state.stage orelse i18n.t().pack.stage_preparing);
+    const bytes_summary = fmt("{s} / {s}", .{
+        metrics.formatBytes(&amount_buffer, state.details.received) catch "—",
+        if (state.details.total_bytes) |total| metrics.formatBytes(&total_buffer, total) catch "—" else i18n.t().pack.size_unknown,
+    });
+    const speed_summary = if (state.task == .working)
+        metrics.formatSpeed(&speed_buffer, state.details.bytes_per_second, true) catch null
+    else
+        null;
     {
-        const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .rect = .{ .y = layout.body_y, .w = width, .h = @max(0, layout.hint_y - layout.body_y - 16) }, .padding = .all(0), .margin = .all(0), .background = false });
-        defer scroll.deinit();
-        for (state.details.files[0..@min(state.details.file_count, state.details.files.len)], 0..) |*file, index| {
-            const percent = metrics.fraction(file.received, file.total);
-            const status: []const u8 = switch (file.state) {
-                .queued => i18n.t().pack.file_queued,
-                .downloading => if (file.total != null) i18n.fmt(i18n.t().pack.file_downloading_pct_fmt, .{ .percent = @as(u32, @intFromFloat(@round(percent * 100))) }) else i18n.t().pack.file_downloading,
-                .verifying => i18n.t().pack.file_verifying,
-                .complete => i18n.t().pack.file_complete,
-                .failed => failureStage(state.details.stage),
-                .canceled => i18n.t().pack.file_canceled,
-            };
-            const color = if (file.state == .failed) theme.colors.danger else if (file.state == .canceled or file.state == .queued) theme.colors.muted else theme.colors.accent;
-            const subtitle = if (file.failure) |err| failureMessage(err) else fmt("{s} / {s} · {s}", .{ metrics.formatBytes(&amount_buffer, file.received) catch "—", if (file.total) |total| metrics.formatBytes(&total_buffer, total) catch "—" else i18n.t().pack.size_unknown, metrics.formatSpeed(&speed_buffer, file.bytes_per_second, file.state == .downloading) catch "—" });
-            task_style.fileCard(index, if (file.failure != null) file.path() else file.name(), subtitle, status, percent, color, fmt("pack-task-file-{d}", .{index}));
-        }
-        if (state.details.file_count == 0 and state.task == .working) components.hint(@src(), i18n.t().pack.preparing_file_list);
-        if (state.details.omitted_files > 0) components.hint(@src(), i18n.fmt(i18n.t().pack.omitted_files_fmt, .{ .count = state.details.omitted_files }));
+        const summary = task_modal.beginSummary(@src(), .{
+            .stage = stage_text,
+            .stage_color = if (failed) theme.colors.danger else if (state.task == .complete) theme.colors.accent else theme.colors.foreground,
+            .right_metric = fmt("{d}%", .{@as(u32, @intFromFloat(@round(std.math.clamp(overall_pct, 0.0, 1.0) * 100.0)))}),
+            .progress = overall_pct,
+            .progress_color = if (failed) theme.colors.danger else if (state.task == .canceled) theme.colors.muted else theme.colors.accent,
+            .detail_left = bytes_summary,
+            .detail_right = speed_summary,
+        });
+        defer summary.deinit();
+        if (failure) |err| task_modal.summaryNote(@src(), null, failureMessage(err), theme.colors.danger);
     }
-    if (!layout.compact) {
-        const summary_metrics = i18n.fmt(i18n.t().pack.received_summary_fmt, .{ .received = metrics.formatBytes(&amount_buffer, state.details.received) catch "—", .total = if (state.details.total_bytes) |total| metrics.formatBytes(&total_buffer, total) catch "—" else i18n.t().pack.size_unknown, .speed = metrics.formatSpeed(&speed_buffer, state.details.bytes_per_second, state.task == .working) catch "—" });
-        task_style.text(@src(), if (failure) |err| failureMessage(err) else summary_metrics, theme.bodyFont(), .{ .y = layout.hint_y, .w = width, .h = 48 }, if (failed) theme.colors.danger else theme.colors.muted);
+
+    const list = task_modal.beginFileList(@src(), null, null);
+    defer list.deinit();
+    for (state.details.files[0..@min(state.details.file_count, state.details.files.len)], 0..) |*file, index| {
+        const percent = metrics.fraction(file.received, file.total);
+        const status: []const u8 = switch (file.state) {
+            .queued => i18n.t().pack.file_queued,
+            .downloading => if (file.total != null) i18n.fmt(i18n.t().pack.file_downloading_pct_fmt, .{ .percent = @as(u32, @intFromFloat(@round(percent * 100))) }) else i18n.t().pack.file_downloading,
+            .verifying => i18n.t().pack.file_verifying,
+            .complete => i18n.t().pack.file_complete,
+            .failed => failureStage(state.details.stage),
+            .canceled => i18n.t().pack.file_canceled,
+        };
+        const color = if (file.state == .failed) theme.colors.danger else if (file.state == .canceled or file.state == .queued) theme.colors.muted else theme.colors.accent;
+        const subtitle = if (file.failure) |err| failureMessage(err) else fmt("{s} / {s} · {s}", .{ metrics.formatBytes(&amount_buffer, file.received) catch "—", if (file.total) |total| metrics.formatBytes(&total_buffer, total) catch "—" else i18n.t().pack.size_unknown, metrics.formatSpeed(&speed_buffer, file.bytes_per_second, file.state == .downloading) catch "—" });
+        task_modal.fileRow(@src(), .{
+            .index = index,
+            .name = if (file.failure != null) file.path() else file.name(),
+            .subtitle = subtitle,
+            .status = status,
+            .percent = percent,
+            .color = color,
+            .progress_tag = fmt("pack-task-file-{d}", .{index}),
+        });
     }
-    const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .y = layout.footer_y, .w = width, .h = 48 }, .padding = .all(0), .margin = .all(0), .background = false });
-    defer actions.deinit();
-    if (state.task == .working) {
-        if (state.publication_pending) {
-            if (components.button(@src(), i18n.t().pack.retry_save_config, .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.retry_publication);
-        } else {
-            if (!state.canceling and components.button(@src(), i18n.t().pack.run_in_background, .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "pack-task-background" })) ui.queue(.background);
-            if (components.button(@src(), if (state.canceling) i18n.t().pack.canceling else i18n.t().pack.cancel_task, .{ .enabled = allowed and !state.canceling, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "pack-task-cancel" })) ui.queue(.cancel);
-        }
-    } else if (state.task == .complete) {
-        if (components.button(@src(), i18n.t().pack.view_instance, .{ .enabled = allowed, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.view_instance);
-    } else {
-        if (components.button(@src(), i18n.t().common.close, .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer })) ui.queue(.dismiss);
-    }
+    if (state.details.file_count == 0 and state.task == .working) components.hint(@src(), i18n.t().pack.preparing_file_list);
+    if (state.details.omitted_files > 0) components.hint(@src(), i18n.fmt(i18n.t().pack.omitted_files_fmt, .{ .count = state.details.omitted_files }));
 }
 
 test "pack disabled frames retain cached bitmap without queuing downloads" {

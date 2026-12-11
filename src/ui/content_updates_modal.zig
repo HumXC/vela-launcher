@@ -127,56 +127,80 @@ pub fn drawModal(
         state.seedFromSnapshot(check);
     }
 
-    const modal = components.modalWithClose(@src(), i18n.fmt(i18n.t().updates.modal_title_fmt, .{ .kind = kindTitle(kind) }), 560, &state.open);
+    const modal_height: f32 = if (upgrading or checking) components.task_modal.compact_height else 560;
+    const modal = components.modalWithClose(@src(), i18n.fmt(i18n.t().updates.modal_title_fmt, .{ .kind = kindTitle(kind) }), modal_height, &state.open);
     defer modal.deinit();
 
     if (upgrading) {
+        {
+            const footer = components.task_modal.beginFooter(@src(), 1);
+            defer footer.deinit();
+            if (footer.action(@src(), 0, i18n.t().updates.run_in_background, .{ .primary = true, .tag = "updates-background" })) {
+                state.open = false;
+            }
+        }
         const msg = if (upgrade.current_item.len != 0)
             i18n.fmt(i18n.t().updates.updating_item_fmt, .{ .completed = upgrade.completed, .total = upgrade.total, .item = upgrade.current_item })
         else
             i18n.fmt(i18n.t().updates.updating_progress_fmt, .{ .completed = upgrade.completed, .total = upgrade.total });
-        components.text(@src(), msg, theme.colors.foreground);
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.detail_gap) });
-        components.hint(@src(), i18n.t().updates.updating_bg_hint);
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
-        const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
-        defer footer.deinit();
-        if (components.button(@src(), i18n.t().updates.run_in_background, .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "updates-background" })) {
-            state.open = false;
-        }
+        const pct: f32 = if (upgrade.total > 0)
+            @as(f32, @floatFromInt(@min(upgrade.completed, upgrade.total))) / @as(f32, @floatFromInt(upgrade.total))
+        else
+            0.0;
+        const summary = components.task_modal.beginSummary(@src(), .{
+            .stage = msg,
+            .right_metric = if (upgrade.total > 0) components.fmt("{d} / {d}", .{ upgrade.completed, upgrade.total }) else null,
+            .progress = pct,
+            .gap_after = 0,
+        });
+        defer summary.deinit();
+        components.task_modal.summaryNote(@src(), null, i18n.t().updates.updating_bg_hint, theme.colors.muted);
         return;
     }
 
     if (checking) {
+        {
+            const footer = components.task_modal.beginFooter(@src(), 1);
+            defer footer.deinit();
+            if (footer.action(@src(), 0, i18n.t().common.close, .{ .tag = "updates-checking-close" })) {
+                state.open = false;
+            }
+        }
         const msg = if (check.total > 0)
             i18n.fmt(i18n.t().updates.checking_progress_fmt, .{ .checked = check.checked, .total = check.total })
         else
             i18n.t().updates.preparing_check;
-        components.text(@src(), msg, theme.colors.foreground);
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.detail_gap) });
-        components.hint(@src(), i18n.t().updates.checking_hint);
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
-        const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
-        defer footer.deinit();
-        if (components.button(@src(), i18n.t().common.close, .{ .placement = .footer, .gravity_x = 1, .min_width = 112, .tag = "updates-checking-close" })) {
-            state.open = false;
-        }
+        const pct: f32 = if (check.total > 0)
+            @as(f32, @floatFromInt(@min(check.checked, check.total))) / @as(f32, @floatFromInt(check.total))
+        else
+            0.0;
+        const summary = components.task_modal.beginSummary(@src(), .{
+            .stage = msg,
+            .right_metric = if (check.total > 0) components.fmt("{d} / {d}", .{ check.checked, check.total }) else null,
+            .progress = pct,
+            .gap_after = 0,
+        });
+        defer summary.deinit();
+        components.task_modal.summaryNote(@src(), null, i18n.t().updates.checking_hint, theme.colors.muted);
         return;
     }
 
     if (!check_matches or check.phase != .ready) {
+        {
+            const footer = components.modalActions(@src(), 2);
+            defer footer.deinit();
+            if (footer.action(@src(), 0, i18n.t().common.close, .{ .tag = "updates-idle-close" })) {
+                state.open = false;
+            }
+            if (footer.action(@src(), 1, i18n.t().updates.start_check, .{ .primary = true, .enabled = allow_mutations and !snapshot.busy, .tag = "updates-start-check" })) {
+                ctrl.startCheck(instance, kind, entries) catch |err| {
+                    state.failure = err;
+                };
+            }
+        }
+        const info = components.modalSection(@src(), .{ .gap_after = 0 });
+        defer info.deinit();
         components.hint(@src(), i18n.fmt(i18n.t().updates.idle_hint_fmt, .{ .instance = instance.name, .kind = kindTitle(kind) }));
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
-        const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
-        defer footer.deinit();
-        if (components.button(@src(), i18n.t().common.close, .{ .placement = .footer, .min_width = 112, .tag = "updates-idle-close" })) {
-            state.open = false;
-        }
-        if (components.button(@src(), i18n.t().updates.start_check, .{ .primary = true, .enabled = allow_mutations and !snapshot.busy, .placement = .footer, .gravity_x = 1, .min_width = 124, .tag = "updates-start-check" })) {
-            ctrl.startCheck(instance, kind, entries) catch |err| {
-                state.failure = err;
-            };
-        }
         return;
     }
 
@@ -185,28 +209,31 @@ pub fn drawModal(
     const up_to_date = check.upToDateCount();
 
     if (updatable == 0) {
+        {
+            const footer = components.modalActions(@src(), 2);
+            defer footer.deinit();
+            if (footer.action(@src(), 0, i18n.t().updates.recheck, .{ .enabled = allow_mutations and !snapshot.busy, .tag = "updates-recheck-empty" })) {
+                state.clearSelection();
+                ctrl.startCheck(instance, kind, entries) catch |err| {
+                    state.failure = err;
+                };
+            }
+            if (footer.action(@src(), 1, i18n.t().common.close, .{ .primary = true, .tag = "updates-empty-close" })) {
+                state.open = false;
+            }
+        }
         const summary = if (check.total == 0)
             i18n.fmt(i18n.t().updates.empty_installed_fmt, .{ .kind = kindTitle(kind) })
         else if (up_to_date > 0)
             i18n.fmt(i18n.t().updates.all_up_to_date_fmt, .{ .total = check.total, .kind = kindTitle(kind) })
         else
             i18n.fmt(i18n.t().updates.no_updatable_fmt, .{ .total = check.total, .kind = kindTitle(kind) });
+        const info = components.modalSection(@src(), .{ .gap_after = 0 });
+        defer info.deinit();
         components.text(@src(), summary, theme.colors.foreground);
         if (pack_managed > 0) {
             _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.detail_gap) });
             components.hint(@src(), i18n.fmt(i18n.t().updates.pack_managed_hint_fmt, .{ .count = pack_managed }));
-        }
-        _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.section_gap) });
-        const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0), .background = false });
-        defer footer.deinit();
-        if (components.button(@src(), i18n.t().updates.recheck, .{ .enabled = allow_mutations and !snapshot.busy, .placement = .footer, .min_width = 112, .tag = "updates-recheck-empty" })) {
-            state.clearSelection();
-            ctrl.startCheck(instance, kind, entries) catch |err| {
-                state.failure = err;
-            };
-        }
-        if (components.button(@src(), i18n.t().common.close, .{ .primary = true, .placement = .footer, .gravity_x = 1, .min_width = 112, .tag = "updates-empty-close" })) {
-            state.open = false;
         }
         return;
     }

@@ -10,8 +10,7 @@ const components = @import("components.zig");
 const i18n = @import("i18n.zig");
 const theme = @import("theme.zig");
 const fmt = components.fmt;
-const task_style = @import("download_task_style.zig");
-const text = task_style.text;
+const task_modal = components.task_modal;
 fn fileProgress(ui: *state.Ui, path: []const u8) ?*const tasks.File {
     if (ui.task_details) |*details| for (details.files[0..@min(details.file_count, details.files.len)]) |*file| {
         if (std.mem.eql(u8, file.name(), std.fs.path.basename(path))) return file;
@@ -43,25 +42,57 @@ fn item(ui: *state.Ui, path: []const u8, version: ?providers.Version, primary: b
     const complete = percent >= 1;
     const status = if (ui.task_state == .succeeded) i18n.t().resources.file_installed else if (failed) i18n.t().resources.file_failed else if (complete) i18n.t().resources.file_downloaded else if (ui.task_state == .canceled) i18n.t().resources.file_canceled else if (ui.task_state == .failed) i18n.t().resources.file_not_applied else if (progress != null) (if (progress.?.total != null) i18n.fmt(i18n.t().resources.file_downloading_pct_fmt, .{ .percent = @as(u32, @intFromFloat(@round(percent * 100))) }) else i18n.t().resources.file_downloading) else i18n.t().resources.file_queued;
     const color = if (failed) theme.colors.danger else if (!complete and (ui.task_state == .failed or ui.task_state == .canceled)) theme.colors.muted else theme.colors.accent;
-    task_style.fileCard(index, name, fmt("{s} · {s}", .{ if (version) |value| value.name else std.fs.path.basename(path), if (primary) i18n.t().resources.primary_resource else i18n.t().resources.dep_resource }), status, percent, color, fmt("resource-task-file-{d}", .{index}));
+    task_modal.fileRow(@src(), .{
+        .index = index,
+        .name = name,
+        .subtitle = fmt("{s} · {s}", .{ if (version) |value| value.name else std.fs.path.basename(path), if (primary) i18n.t().resources.primary_resource else i18n.t().resources.dep_resource }),
+        .status = status,
+        .percent = percent,
+        .color = color,
+        .progress_tag = fmt("resource-task-file-{d}", .{index}),
+    });
 }
 pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime failureText: anytype) void {
-    const modal = components.modalPanel(@src(), i18n.t().resources.task_modal_title, task_style.modal_height, null);
+    const ready = allowed and !snapshot.busy;
+    var esc_triggered = false;
+    const allow_esc = (ui.task_state == .running and allowed) or (ui.task_state != .running and !snapshot.recovery_required and ready);
+    const modal = task_modal.open(@src(), i18n.t().resources.task_modal_title, task_modal.default_height, null, if (allow_esc) &esc_triggered else null);
     defer modal.deinit();
-    const layout = task_style.Layout.current();
-    const width = layout.width;
-    const footer_y = layout.footer_y;
-    const compact = layout.compact;
-    const body_y = layout.body_y;
-    const hint_y = layout.hint_y;
+    if (esc_triggered) {
+        if (ui.task_state == .running) ui.queue(.background) else ui.queue(.dismiss);
+    }
+
+    // Reserve footer first so the scrollable file list expands into the remaining height.
+    if (ui.task_state == .running) {
+        const footer = task_modal.beginFooter(@src(), 2);
+        defer footer.deinit();
+        if (footer.action(@src(), 0, i18n.t().resources.cancel_task, .{ .enabled = allowed, .tag = "resource-task-cancel" })) ui.queue(.cancel);
+        if (footer.action(@src(), 1, i18n.t().resources.run_in_background, .{ .enabled = allowed, .primary = true, .tag = "resource-task-background" })) ui.queue(.background);
+    } else if (snapshot.recovery_required) {
+        const footer = task_modal.beginFooter(@src(), 1);
+        defer footer.deinit();
+        if (snapshot.transactions.len > 0 and footer.action(@src(), 0, i18n.t().resources.recover_state, .{ .enabled = ready, .primary = true, .tag = "resource-task-recover" })) ui.queue(.{ .recover = snapshot.transactions[0] });
+    } else {
+        const footer = task_modal.beginFooter(@src(), 2);
+        defer footer.deinit();
+        if (footer.action(@src(), 0, i18n.t().common.close, .{ .enabled = ready, .tag = "resource-task-close" })) ui.queue(.dismiss);
+        if (ui.task_state == .succeeded) {
+            if (footer.action(@src(), 1, i18n.t().resources.view_local, .{ .enabled = ready, .primary = true, .tag = "resource-task-local" })) ui.queue(.view_local);
+        } else if (footer.action(@src(), 1, i18n.t().resources.retry, .{ .enabled = ready, .primary = true, .tag = "resource-task-retry" })) ui.queue(.retry);
+    }
+
     const failed = ui.task_state == .failed;
-    const status_color = if (failed) theme.colors.danger else if (ui.task_state == .succeeded) theme.colors.accent else theme.colors.muted;
-    text(@src(), i18n.t().resources.task_modal_title, theme.fontSized(24), .{ .w = width, .h = 36 }, if (failed) theme.colors.danger else theme.colors.foreground);
-    var summary: []const u8 = if (ui.instance) |instance| instance.name else i18n.t().resources.current_instance_fallback;
+    const status_color = if (failed) theme.colors.danger else if (ui.task_state == .succeeded) theme.colors.accent else theme.colors.foreground;
+    var summary_sub: []const u8 = if (ui.instance) |instance| instance.name else i18n.t().resources.current_instance_fallback;
     if (ui.frame()) |detail| if (detail.version()) |version| {
-        summary = fmt("{s} · {s}", .{ summary, version.name });
+        summary_sub = fmt("{s} · {s}", .{ summary_sub, version.name });
     };
-    text(@src(), summary, theme.bodyFont(), .{ .y = if (compact) 44 else 52, .w = width, .h = 24 }, theme.colors.muted);
+    task_modal.drawHeader(@src(), .{
+        .title = i18n.t().resources.task_modal_title,
+        .title_color = if (failed) theme.colors.danger else null,
+        .subtitle = summary_sub,
+    });
+
     const message = switch (ui.task_state) {
         .running => if (snapshot.progress) |progress| switch (progress.stage) {
             .installing, .finalizing => i18n.t().resources.stage_applying,
@@ -73,41 +104,67 @@ pub fn draw(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, comptime f
         .canceled => i18n.t().resources.stage_canceled,
         .none => "",
     };
-    text(@src(), message, theme.bodyFont(), .{ .y = if (compact) 76 else 88, .w = width, .h = 24 }, status_color);
-    _ = dvui.separator(@src(), .{ .rect = .{ .y = if (compact) 108 else 128, .w = width, .h = 1 }, .padding = .all(0), .margin = .all(0), .color_border = .{ .color = theme.colors.outline } });
-    {
-        const scroll = components.scrollArea(@src(), .{ .horizontal = .none }, .{ .rect = .{ .y = body_y, .w = width, .h = @max(0, hint_y - body_y - 16) }, .padding = .all(0), .margin = .all(0), .background = false });
-        defer scroll.deinit();
-        if (snapshot.proposal) |proposal| {
-            var visible_index: usize = 0;
-            for ([_]bool{ true, false }) |root_group| for (proposal.files) |file| {
-                if (file.selected == false) continue;
-                const primary = if (ui.frame()) |detail| file.record.provider == detail.project.provider and std.mem.eql(u8, file.record.project_id, detail.project.id) else false;
-                if (primary != root_group) continue;
-                item(ui, file.record.path, fileVersion(ui, file.record), primary, visible_index);
-                visible_index += 1;
-            };
-        } else if (ui.task_details) |*details| for (details.files[0..@min(details.file_count, details.files.len)], 0..) |*file, i| item(ui, file.name(), null, i == 0, i);
-    }
-    if (!compact) text(@src(), if (ui.failure) |err| failureText(err) else switch (ui.task_state) {
-        .succeeded => i18n.t().resources.hint_succeeded,
-        .canceled => i18n.t().resources.hint_canceled,
-        else => i18n.t().resources.hint_default,
-    }, theme.bodyFont(), .{ .y = hint_y, .w = width, .h = 48 }, if (failed) theme.colors.danger else theme.colors.muted);
-    {
-        const actions = dvui.box(@src(), .{ .dir = .horizontal }, .{ .rect = .{ .y = footer_y, .w = width, .h = 48 }, .padding = .all(0), .margin = .all(0), .background = false });
-        defer actions.deinit();
-        const ready = allowed and !snapshot.busy;
-        if (ui.task_state == .running) {
-            if (components.button(@src(), i18n.t().resources.run_in_background, .{ .enabled = allowed, .min_width = 144, .placement = .footer, .tag = "resource-task-background" })) ui.queue(.background);
-            if (components.button(@src(), i18n.t().resources.cancel_task, .{ .enabled = allowed, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-cancel" })) ui.queue(.cancel);
-        } else if (snapshot.recovery_required) {
-            if (snapshot.transactions.len > 0 and components.button(@src(), i18n.t().resources.recover_state, .{ .enabled = ready, .primary = true, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-recover" })) ui.queue(.{ .recover = snapshot.transactions[0] });
-        } else {
-            if (ui.task_state == .succeeded) {
-                if (components.button(@src(), i18n.t().resources.view_local, .{ .enabled = ready, .primary = true, .min_width = 144, .placement = .footer, .tag = "resource-task-local" })) ui.queue(.view_local);
-            } else if (components.button(@src(), i18n.t().resources.retry, .{ .enabled = ready, .primary = true, .min_width = 144, .placement = .footer, .tag = "resource-task-retry" })) ui.queue(.retry);
-            if (components.button(@src(), i18n.t().common.close, .{ .enabled = ready, .gravity_x = 1, .min_width = 144, .placement = .footer, .tag = "resource-task-close" })) ui.queue(.dismiss);
+
+    var overall_pct: f32 = if (ui.task_state == .succeeded) 1.0 else 0.0;
+    var detail_left: ?[]const u8 = null;
+    var detail_right: ?[]const u8 = null;
+    var received_buf: [64]u8 = undefined;
+    var total_buf: [64]u8 = undefined;
+    var speed_buf: [64]u8 = undefined;
+    if (ui.task_details) |*details| {
+        if (ui.task_state != .succeeded) {
+            if (details.total_bytes) |total| {
+                overall_pct = progress_view.fraction(details.received, total);
+            } else if (details.total) |total| {
+                overall_pct = progress_view.fraction(details.completed, total);
+            }
+        }
+        const rec = progress_view.formatBytes(&received_buf, details.received) catch "—";
+        detail_left = if (details.total_bytes) |total|
+            fmt("{s} / {s}", .{ rec, progress_view.formatBytes(&total_buf, total) catch "—" })
+        else if (details.received > 0)
+            rec
+        else
+            null;
+        if (ui.task_state == .running and details.bytes_per_second > 0) {
+            detail_right = progress_view.formatSpeed(&speed_buf, details.bytes_per_second, true) catch null;
+        }
+    } else if (ui.task_state != .succeeded) {
+        if (snapshot.progress) |p| {
+            if (p.total) |total| overall_pct = progress_view.fraction(p.completed, total);
         }
     }
+    const right_metric = fmt("{d}%", .{@as(u32, @intFromFloat(@round(std.math.clamp(overall_pct, 0.0, 1.0) * 100.0)))});
+
+    {
+        const summary = task_modal.beginSummary(@src(), .{
+            .stage = message,
+            .stage_color = status_color,
+            .right_metric = right_metric,
+            .progress = overall_pct,
+            .progress_color = if (failed) theme.colors.danger else if (ui.task_state == .canceled) theme.colors.muted else theme.colors.accent,
+            .detail_left = detail_left,
+            .detail_right = detail_right,
+        });
+        defer summary.deinit();
+        const note = if (ui.failure) |err| failureText(err) else switch (ui.task_state) {
+            .succeeded => i18n.t().resources.hint_succeeded,
+            .canceled => i18n.t().resources.hint_canceled,
+            else => i18n.t().resources.hint_default,
+        };
+        task_modal.summaryNote(@src(), null, note, if (failed) theme.colors.danger else theme.colors.muted);
+    }
+
+    const list = task_modal.beginFileList(@src(), null, null);
+    defer list.deinit();
+    if (snapshot.proposal) |proposal| {
+        var visible_index: usize = 0;
+        for ([_]bool{ true, false }) |root_group| for (proposal.files) |file| {
+            if (file.selected == false) continue;
+            const primary = if (ui.frame()) |detail| file.record.provider == detail.project.provider and std.mem.eql(u8, file.record.project_id, detail.project.id) else false;
+            if (primary != root_group) continue;
+            item(ui, file.record.path, fileVersion(ui, file.record), primary, visible_index);
+            visible_index += 1;
+        };
+    } else if (ui.task_details) |*details| for (details.files[0..@min(details.file_count, details.files.len)], 0..) |*file, i| item(ui, file.name(), null, i == 0, i);
 }

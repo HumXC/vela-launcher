@@ -1,6 +1,7 @@
 //! Shared DVUI UI components facade, split by responsibility under `src/ui/components/`.
 pub const controls = @import("components/controls.zig");
 pub const modals = @import("components/modals.zig");
+pub const task_modal = @import("components/task_modal.zig");
 pub const sidebar = @import("components/sidebar.zig");
 pub const cards = @import("components/cards.zig");
 
