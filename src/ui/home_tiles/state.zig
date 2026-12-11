@@ -160,6 +160,7 @@ pub const TileDrag = struct {
 
 pub const Ui = struct {
     current_page: usize = 0,
+    page_initialized: bool = false,
     anim_offset: f32 = 0,
     active_picker: ActivePicker = .none,
     ql_editor: QuickLaunchEditor = .{},
@@ -236,7 +237,8 @@ pub fn findInstance(doc: *const config.Document, id: ?[]const u8) ?config.Instan
 }
 
 pub fn resolvePageTarget(doc: *const config.Document, page: home_tiles.Page, page_index: usize) LaunchTarget {
-    const fallback_global = page_index == 0 and page.account_id == null and page.instance_id == null and page.server_id == null and page.world_folder == null;
+    const is_home = page_index == home_tiles.homePageIndex(home_tiles.resolve(doc.home_pages));
+    const fallback_global = is_home and page.account_id == null and page.instance_id == null and page.server_id == null and page.world_folder == null;
     if (fallback_global) {
         return .{
             .account_id = doc.selected_account,
@@ -246,8 +248,8 @@ pub fn resolvePageTarget(doc: *const config.Document, page: home_tiles.Page, pag
         };
     }
     return .{
-        .account_id = page.account_id orelse if (page_index == 0) doc.selected_account else null,
-        .instance_id = page.instance_id orelse if (page_index == 0 and page.server_id == null) doc.selected_instance else null,
+        .account_id = page.account_id orelse if (is_home) doc.selected_account else null,
+        .instance_id = page.instance_id orelse if (is_home and page.server_id == null) doc.selected_instance else null,
         .server_id = page.server_id,
         .world_folder = page.world_folder,
     };
@@ -335,12 +337,13 @@ pub fn updatePageBinding(
     if (page_index >= pages.len) return;
     const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
     @memcpy(next_pages, pages);
+    const is_home = page_index == home_tiles.homePageIndex(pages);
     var next_doc = doc.*;
 
     switch (field) {
         .account => {
             next_pages[page_index].account_id = value;
-            if (page_index == 0) next_doc.selected_account = value;
+            if (is_home) next_doc.selected_account = value;
         },
         .instance => {
             const prev = next_pages[page_index].instance_id;
@@ -348,7 +351,7 @@ pub fn updatePageBinding(
             next_pages[page_index].instance_id = value;
             next_pages[page_index].server_id = null;
             if (changed) next_pages[page_index].world_folder = null;
-            if (page_index == 0) {
+            if (is_home) {
                 next_doc.selected_instance = value;
                 next_doc.selected_server = null;
                 if (changed) next_doc.selected_world = null;
@@ -360,7 +363,7 @@ pub fn updatePageBinding(
             if (findServer(doc, value)) |srv| {
                 if (srv.instance_id) |inst_id| next_pages[page_index].instance_id = inst_id;
             }
-            if (page_index == 0) {
+            if (is_home) {
                 next_doc.selected_server = value;
                 next_doc.selected_world = null;
                 if (findServer(doc, value)) |srv| {
@@ -370,7 +373,7 @@ pub fn updatePageBinding(
         },
         .world => {
             next_pages[page_index].world_folder = value;
-            if (page_index == 0) next_doc.selected_world = value;
+            if (is_home) next_doc.selected_world = value;
         },
     }
     next_doc.home_pages = next_pages;

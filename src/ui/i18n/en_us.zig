@@ -104,6 +104,7 @@ pub const catalog: i18n.Catalog = .{
         .notifications_count = "{count} notifications",
         .notifications_clear_all = "Clear all notifications",
         .other_group = "Other",
+        .set_as_home_page = "Set as Home Page",
         .new_page = "New Page",
         .new_page_left = "Add on Left",
         .new_page_right = "Add on Right",

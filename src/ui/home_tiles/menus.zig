@@ -41,12 +41,9 @@ const game_group_tile_kinds = [_]home_tiles.Kind{
     .game_options,
 };
 
-const widget_tile_kinds = [_]home_tiles.Kind{
+const other_feature_tile_kinds = [_]home_tiles.Kind{
     .tasks,
     .notifications,
-};
-
-const other_feature_tile_kinds = [_]home_tiles.Kind{
     .logs,
     .settings,
     .appearance,
@@ -103,9 +100,9 @@ pub fn drawBlankAreaContextMenu(
 
     const idx_quick_launch = combo_tile_kinds.len;
     const idx_game_group = idx_quick_launch + 1;
-    const idx_widget_start = idx_game_group + 1;
-    const idx_other_group = idx_widget_start + widget_tile_kinds.len;
-    const idx_new_page = idx_other_group + 1;
+    const idx_other_group = idx_game_group + 1;
+    const idx_set_home = idx_other_group + 1;
+    const idx_new_page = idx_set_home + 1;
 
     var items: [idx_new_page + 1]components.ContextMenuItem = undefined;
     for (combo_tile_kinds, 0..) |kind, i| {
@@ -134,29 +131,25 @@ pub fn drawBlankAreaContextMenu(
         .children = &game_children,
     };
 
-    for (widget_tile_kinds, 0..) |kind, i| {
-        const meta = featureMeta(kind);
-        items[idx_widget_start + i] = .{
-            .label = meta.label,
-            .icon = meta.icon,
-            .enabled = ctx.allow_mutations,
-            .separator_before = i == 0,
-        };
-    }
-
     items[idx_other_group] = .{
         .label = home_t.other_group,
         .icon = dvui.entypo.dots_three_horizontal,
         .enabled = ctx.allow_mutations,
-        .separator_before = true,
         .children = &other_children,
+    };
+
+    const is_home_page = ui.current_page == home_tiles.homePageIndex(pages);
+    items[idx_set_home] = .{
+        .label = home_t.set_as_home_page,
+        .icon = dvui.entypo.home,
+        .enabled = ctx.allow_mutations and !is_home_page,
+        .separator_before = true,
     };
 
     items[idx_new_page] = .{
         .label = home_t.new_page,
         .icon = dvui.entypo.plus,
         .enabled = can_add_page,
-        .separator_before = true,
         .children = &new_page_children,
     };
 
@@ -182,6 +175,13 @@ pub fn drawBlankAreaContextMenu(
     }
 
     const arena = dvui.currentWindow().arena();
+    if (picked == idx_set_home) {
+        const next_pages = home_tiles.setHomePage(arena, pages, ui.current_page) catch return;
+        persistPages(ctx.store, next_pages);
+        dvui.refresh(null, @src(), null);
+        return;
+    }
+
     if (picked == idx_new_page) {
         const child_idx = res.picked_child orelse return;
         const cur = ui.current_page;
@@ -211,9 +211,7 @@ pub fn drawBlankAreaContextMenu(
         const child_idx = res.picked_child orelse return;
         if (child_idx >= game_group_tile_kinds.len) return;
         break :blk game_group_tile_kinds[child_idx];
-    } else if (picked >= idx_widget_start and picked < idx_other_group)
-        widget_tile_kinds[picked - idx_widget_start]
-    else if (picked == idx_other_group) blk: {
+    } else if (picked == idx_other_group) blk: {
         const child_idx = res.picked_child orelse return;
         if (child_idx >= other_feature_tile_kinds.len) return;
         break :blk other_feature_tile_kinds[child_idx];
@@ -481,7 +479,7 @@ pub fn drawOverlays(ui: *Ui, ctx: Context) void {
                 ctx.selection_enabled,
                 true,
             )) |picked_id| {
-                if (p == 0) {
+                if (p == home_tiles.homePageIndex(pages)) {
                     if (ctx.accounts_ui) |aui| aui.queueSelect(picked_id);
                 }
                 updatePageBinding(ctx.store, p, .account, picked_id);

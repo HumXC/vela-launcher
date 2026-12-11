@@ -49,6 +49,10 @@ const drawOverlays = menus.drawOverlays;
 pub fn draw(ui: *Ui, ctx: Context) void {
     const doc = ctx.store.snapshot();
     const pages = home_tiles.resolve(doc.home_pages);
+    if (!ui.page_initialized) {
+        ui.current_page = home_tiles.homePageIndex(pages);
+        ui.page_initialized = true;
+    }
     if (ui.current_page >= pages.len) ui.current_page = pages.len - 1;
 
     // Decay page-flip slide animation smoothly.

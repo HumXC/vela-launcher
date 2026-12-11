@@ -111,6 +111,7 @@ pub const Home = struct {
     notifications_count: []const u8,
     notifications_clear_all: []const u8,
     other_group: []const u8,
+    set_as_home_page: []const u8,
     new_page: []const u8,
     new_page_left: []const u8,
     new_page_right: []const u8,

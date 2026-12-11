@@ -104,6 +104,7 @@ pub const catalog: i18n.Catalog = .{
         .notifications_count = "{count} 条通知",
         .notifications_clear_all = "清空全部通知",
         .other_group = "其他",
+        .set_as_home_page = "设置为主页",
         .new_page = "新建页面",
         .new_page_left = "在左侧添加",
         .new_page_right = "在右侧添加",
