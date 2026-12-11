@@ -13,12 +13,36 @@ pub const sizing = style.sizing;
 var backdrop_image: ?*background.Image = null;
 var backdrop_settings: appearance.Settings = .{};
 var backdrop_screen: dvui.RectScale = .{ .r = .{}, .s = 1 };
+var backdrop_suppressed: u32 = 0;
+var material_suppressed: u32 = 0;
 
 /// Frame-borrowed image; the editor retains its pixels until rendering finishes.
 pub fn setPanelBackdrop(image: ?*background.Image, settings: appearance.Settings, screen: dvui.RectScale) void {
     backdrop_image = image;
     backdrop_settings = settings;
     backdrop_screen = screen;
+    backdrop_suppressed = 0;
+    material_suppressed = 0;
+}
+
+/// Suppresses root-wallpaper backdrop sampling for nested panels/controls drawn
+/// inside an already-composited standalone panel in the root subwindow.
+pub fn pushSuppressBackdrop() void {
+    backdrop_suppressed += 1;
+}
+
+pub fn popSuppressBackdrop() void {
+    if (backdrop_suppressed > 0) backdrop_suppressed -= 1;
+}
+
+/// Skips offscreen `surface.Material` render-target allocation during fast
+/// resize/zoom animations and draws the rounded backdrop directly instead.
+pub fn pushSuppressMaterial() void {
+    material_suppressed += 1;
+}
+
+pub fn popSuppressMaterial() void {
+    if (material_suppressed > 0) material_suppressed -= 1;
 }
 
 /// Queue before modal paint; execution captures every already composited lower layer.
@@ -40,7 +64,7 @@ pub fn backdropSignature() u64 {
     h.update(std.mem.asBytes(&img_addr));
     h.update(std.mem.asBytes(&backdrop_settings.panel_blur));
     h.update(std.mem.asBytes(&backdrop_settings.panel_opacity));
-    const mode_val: u8 = @intFromEnum(backdrop_settings.background_mode);
+    const mode_val: u8 = @backingInt(backdrop_settings.background_mode);
     h.update(&.{mode_val});
     h.update(std.mem.asBytes(&colors.surface));
     return h.final();
@@ -76,9 +100,10 @@ pub fn panel(src: @import("std").builtin.SourceLocation, init_options: dvui.BoxW
 }
 
 fn hasBackdrop(data: *dvui.WidgetData) bool {
-    // Floating windows already composite their own surface over lower layers.
-    // Repainting the root wallpaper inside them would punch through that surface.
-    if (dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return false;
+    // Floating windows and suppressed standalone panels already composite their own
+    // surface over lower layers. Repainting the root wallpaper inside them would
+    // punch through that surface.
+    if (backdrop_suppressed > 0 or dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return false;
     return backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image and data.visible() and (data.options.background orelse false);
 }
 
@@ -90,6 +115,13 @@ pub fn panelFill(data: *dvui.WidgetData, state: dvui.Options) void {
     const corners = surface.insetCorners(data.options.cornersGet(), border.x, border.y);
     const color = state.color_fill orelse data.options.color(.fill);
     if (!hasBackdrop(data)) {
+        surface.fill(region, corners, color);
+        return;
+    }
+    if (material_suppressed > 0) {
+        var settings = backdrop_settings;
+        settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+        background.drawRegion(backdrop_image.?, settings, backdrop_screen, region, corners);
         surface.fill(region, corners, color);
         return;
     }
@@ -107,7 +139,7 @@ pub fn panelFill(data: *dvui.WidgetData, state: dvui.Options) void {
 /// Paints the blurred wallpaper behind a standalone control (input or dropdown)
 /// before the widget paints its own translucent surface fill and border.
 pub fn controlBackdrop(data: *dvui.WidgetData) void {
-    if (dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return;
+    if (backdrop_suppressed > 0 or dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return;
     if (backdrop_image == null or backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100 or backdrop_settings.background_mode != .image or !data.visible()) return;
     const region = data.backgroundRectScale();
     const corners = data.options.cornersGet();
@@ -124,7 +156,7 @@ pub fn controlBackdrop(data: *dvui.WidgetData) void {
 pub fn drawEntry(entry: *dvui.TextEntryWidget, standalone: bool) void {
     const data = entry.data();
     var painted_fill = false;
-    if (standalone and data.visible() and dvui.subwindowCurrentId() == dvui.currentWindow().data().id and backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image) {
+    if (standalone and data.visible() and backdrop_suppressed == 0 and dvui.subwindowCurrentId() == dvui.currentWindow().data().id and backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image) {
         const border = data.options.borderGet();
         const inner_corners = surface.insetCorners(data.options.cornersGet(), border.x, border.y);
         if (surface.Material.start(data.backgroundRectScale(), inner_corners)) |material_value| {
@@ -225,6 +257,14 @@ pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
     if (has_bg and hasBackdrop(data)) {
         const inner_rs = data.backgroundRectScale();
         const inner_corners = surface.insetCorners(outer_corners, border.x, border.y);
+        if (material_suppressed > 0) {
+            var settings = backdrop_settings;
+            settings.image_blur = @max(settings.image_blur, settings.panel_blur);
+            background.drawRegion(backdrop_image.?, settings, backdrop_screen, inner_rs, inner_corners);
+            surface.fill(inner_rs, inner_corners, fill_color);
+            if (border_width > 0) surface.outlineRect(outer_rs, outer_corners, border_width, border_color);
+            return;
+        }
         if (surface.Material.start(inner_rs, inner_corners)) |m| {
             var material = m;
             {

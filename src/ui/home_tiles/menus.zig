@@ -4,6 +4,9 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const home_tiles = config.home_tiles;
 const picker_overlays = @import("../picker_overlays.zig");
+const accounts_view = @import("../accounts_view.zig");
+const game_selection_view = @import("../game_selection_view.zig");
+const worlds_view = @import("../worlds_view.zig");
 const components = @import("../components.zig");
 const theme = @import("../theme.zig");
 const i18n = @import("../i18n.zig");
@@ -460,56 +463,202 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
     }
 }
 
-pub fn drawOverlays(ui: *Ui, ctx: Context) void {
+pub fn drawStandalonePagePicker(
+    ui: *Ui,
+    ctx: Context,
+    root_data: *dvui.WidgetData,
+    bounds: R,
+    t: f32,
+) void {
+    const picker = ui.picker_transition.picker;
+    if (picker == .none or t <= 0.001) return;
+
     const doc = ctx.store.snapshot();
     const pages = home_tiles.resolve(doc.home_pages);
-    var open = true;
-    switch (ui.active_picker) {
-        .none => return,
+    const margin: f32 = if (bounds.w < 760 or bounds.h < 480) 16 else 28;
+    const target_w = @max(1.0, @min(1040.0, bounds.w - 2 * margin));
+    const target_h = @max(1.0, @min(740.0, bounds.h - 2 * margin));
+    const target_rect: R = .{
+        .x = @round((bounds.w - target_w) / 2.0),
+        .y = @round((bounds.h - target_h) / 2.0),
+        .w = @round(target_w),
+        .h = @round(target_h),
+    };
+
+    const origin = ui.picker_transition.origin_rect;
+    const cur_rect: R = if (t >= 0.999 or origin.w <= 0 or origin.h <= 0) target_rect else .{
+        .x = origin.x + (target_rect.x - origin.x) * t,
+        .y = origin.y + (target_rect.y - origin.y) * t,
+        .w = @max(1.0, origin.w + (target_rect.w - origin.w) * t),
+        .h = @max(1.0, origin.h + (target_rect.h - origin.h) * t),
+    };
+
+    const inset: f32 = if (bounds.h < theme.style.layout.compact_height)
+        theme.style.layout.compact_modal_padding
+    else
+        theme.spacing.modal_padding;
+    const radius = theme.cardRadius() + (theme.modalRadius() - theme.cardRadius()) * t;
+
+    const title_text: []const u8 = switch (picker) {
+        .page_account => i18n.t().accounts.title,
+        .page_game => i18n.t().game_selection.title,
+        .page_world => i18n.t().worlds.choose_world,
+        else => return,
+    };
+    const panel_tag: []const u8 = switch (picker) {
+        .page_account => "account-picker-overlay",
+        .page_game => "game-picker-overlay",
+        .page_world => "world-picker-overlay",
+        else => return,
+    };
+    const id_extra: usize = switch (picker) {
+        .page_account => 101,
+        .page_game => 102,
+        .page_world => 103,
+        else => return,
+    };
+    const allow_dismiss = switch (picker) {
+        .page_account => if (ctx.accounts_ui) |u| !accounts_view.hasOpenDialog(u) else true,
+        else => true,
+    };
+
+    const animating_panel = t < 0.999;
+    if (animating_panel) theme.pushSuppressMaterial();
+    defer if (animating_panel) theme.popSuppressMaterial();
+
+    const panel_alpha = std.math.clamp(t * 4.0, 0.0, 1.0);
+    const prev_panel_alpha = if (panel_alpha < 0.999) dvui.alpha(panel_alpha) else @as(?f32, null);
+    defer if (prev_panel_alpha) |pa| dvui.alphaSet(pa);
+
+    const panel = theme.panel(@src(), .{ .dir = .vertical }, .{
+        .id_extra = id_extra,
+        .tag = panel_tag,
+        .rect = cur_rect,
+        .padding = R.all(@max(0, inset - 1)),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(radius),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = theme.colors.control_outline },
+    });
+    defer panel.deinit();
+
+    const panel_phys = panel.data().borderRectScale().r;
+    const root_phys = root_data.borderRectScale().r;
+    if (ui.picker_transition.opening and allow_dismiss) {
+        for (dvui.events()) |*event| {
+            if (event.handled) continue;
+            if (event.evt == .key and event.evt.key.action == .down and event.evt.key.code == .escape) {
+                if (dvui.eventMatch(event, .{ .id = root_data.id, .focus_id = dvui.focusedWidgetIdInCurrentSubwindow(), .r = root_phys })) {
+                    event.handle(@src(), root_data);
+                    ui.closePagePicker();
+                    break;
+                }
+            } else if (t >= 0.95 and event.evt == .mouse and event.evt.mouse.action == .press) {
+                if (!panel_phys.contains(event.evt.mouse.p) and dvui.eventMatch(event, .{ .id = root_data.id, .r = root_phys })) {
+                    event.handle(@src(), root_data);
+                    ui.closePagePicker();
+                    break;
+                }
+            }
+        }
+    }
+
+    const content_alpha = std.math.clamp((t - 0.25) / 0.65, 0.0, 1.0);
+    if (content_alpha <= 0.01) return;
+
+    // Inner panels/cards/buttons layer cleanly over the outer panel surface
+    // instead of re-sampling the root wallpaper (matching fullscreenModal).
+    theme.pushSuppressBackdrop();
+    defer theme.popSuppressBackdrop();
+
+    const prev_clip = dvui.clip(panel.data().contentRectScale().r);
+    defer dvui.clipSet(prev_clip);
+    const prev_content_alpha = if (content_alpha < 0.999) dvui.alpha(content_alpha) else @as(?f32, null);
+    defer if (prev_content_alpha) |ca| dvui.alphaSet(ca);
+
+    // Pin inner layout to an explicit settled rect so DVUI never clamps it to
+    // cur_rect during zoom (preventing card_grid column reflow and text flicker).
+    const target_content_w = @max(1.0, target_rect.w - 2.0 * inset);
+    const target_content_h = @max(1.0, target_rect.h - 2.0 * inset);
+    const content_box = dvui.box(@src(), .{ .dir = .vertical }, .{
+        .rect = .{ .x = 0, .y = 0, .w = target_content_w, .h = target_content_h },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    defer content_box.deinit();
+
+    {
+        const header = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .min_size_content = .height(theme.sizing.control_height),
+            .padding = R.all(0),
+            .margin = .{ .h = theme.spacing.card_gap },
+            .background = false,
+        });
+        defer header.deinit();
+        dvui.labelNoFmt(@src(), title_text, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = theme.titleFont(),
+            .color_text = .{ .color = theme.colors.foreground },
+            .expand = .horizontal,
+            .max_size_content = .width(0),
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
+            .standalone = true,
+            .tag = "fullscreen-modal-close",
+        }) and ui.picker_transition.opening) {
+            ui.closePagePicker();
+        }
+    }
+
+    const interactive = ui.picker_transition.opening and t >= 0.70;
+    switch (picker) {
         .page_account => |page_idx| {
             const p = @min(page_idx, pages.len - 1);
             const target = resolvePageTarget(doc, pages[p], p);
-            if (picker_overlays.drawAccountPicker(
-                &open,
-                target.account_id,
-                ctx.accounts_ui,
-                ctx.store,
-                ctx.accounts,
-                ctx.avatars,
-                ctx.selection_enabled,
-                true,
-            )) |picked_id| {
-                if (p == home_tiles.homePageIndex(pages)) {
-                    if (ctx.accounts_ui) |aui| aui.queueSelect(picked_id);
+            if (ctx.accounts_ui) |u| {
+                if (ctx.accounts) |mgr| {
+                    if (accounts_view.drawPickerBody(u, ctx.store, mgr, ctx.avatars, target.account_id, ctx.selection_enabled and interactive, true)) |picked_id| {
+                        if (p == home_tiles.homePageIndex(pages)) {
+                            u.queueSelect(picked_id);
+                        }
+                        updatePageBinding(ctx.store, p, .account, picked_id);
+                        ui.closePagePicker();
+                    }
+                    return;
                 }
-                updatePageBinding(ctx.store, p, .account, picked_id);
-                dvui.refresh(null, @src(), null);
             }
+            components.emptyState(@src(), i18n.t().home.no_players);
         },
         .page_game => |page_idx| {
             const p = @min(page_idx, pages.len - 1);
             const target = resolvePageTarget(doc, pages[p], p);
-            switch (picker_overlays.drawGamePicker(
-                &open,
+            switch (game_selection_view.drawPickerBody(
                 target.instance_id,
                 target.server_id,
                 &ui.instances_expanded,
                 &ui.servers_expanded,
                 doc,
                 ctx.servers,
-                ctx.selection_enabled,
+                ctx.selection_enabled and interactive,
                 ctx.model.launch_error,
             )) {
                 .instance => |id| if (ctx.selection_enabled) {
                     ctx.model.launch_error = null;
                     updatePageBinding(ctx.store, p, .instance, id);
                     ctx.servers.clear();
-                    dvui.refresh(null, @src(), null);
+                    ui.closePagePicker();
                 },
                 .server => |id| if (ctx.selection_enabled) {
                     ctx.model.launch_error = null;
                     updatePageBinding(ctx.store, p, .server, id);
-                    dvui.refresh(null, @src(), null);
+                    ui.closePagePicker();
                 },
                 .none => {},
             }
@@ -523,22 +672,34 @@ pub fn drawOverlays(ui: *Ui, ctx: Context) void {
                 const matched = if (snap.instance) |cur| std.mem.eql(u8, cur.id, i.id) and std.mem.eql(u8, cur.name, i.name) else false;
                 if (!matched and !ctx.worlds.hasBackgroundWork()) ctx.worlds.select(i) catch {};
             }
-            switch (picker_overlays.drawWorldPicker(
-                &open,
-                target.world_folder,
-                inst,
-                ctx.worlds,
-                ctx.selection_enabled,
-                ctx.model.launch_error,
-            )) {
-                .select => |folder| if (ctx.selection_enabled) {
-                    ctx.model.launch_error = null;
-                    updatePageBinding(ctx.store, p, .world, folder);
-                    dvui.refresh(null, @src(), null);
-                },
-                .none => {},
+            if (inst) |i| {
+                switch (worlds_view.drawPickerBody(
+                    target.world_folder,
+                    i,
+                    ctx.worlds,
+                    ctx.selection_enabled and interactive,
+                    ctx.model.launch_error,
+                )) {
+                    .select => |folder| if (ctx.selection_enabled) {
+                        ctx.model.launch_error = null;
+                        updatePageBinding(ctx.store, p, .world, folder);
+                        ui.closePagePicker();
+                    },
+                    .none => {},
+                }
+            } else {
+                components.emptyState(@src(), i18n.t().home.world_autostart_unsupported);
             }
         },
+        else => {},
+    }
+}
+
+pub fn drawOverlays(ui: *Ui, ctx: Context) void {
+    const doc = ctx.store.snapshot();
+    var open = true;
+    switch (ui.active_picker) {
+        .none, .page_account, .page_game, .page_world => return,
         .ql_account => {
             if (picker_overlays.drawAccountPicker(
                 &open,

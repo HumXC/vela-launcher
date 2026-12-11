@@ -158,17 +158,99 @@ pub const TileDrag = struct {
     }
 };
 
+pub const PickerTransition = struct {
+    pub const open_duration_ns: i128 = 160 * std.time.ns_per_ms;
+    pub const close_duration_ns: i128 = 130 * std.time.ns_per_ms;
+
+    picker: ActivePicker = .none,
+    origin_tile_id: u32 = 0,
+    origin_rect: dvui.Rect = .{},
+    opening: bool = false,
+    start_ns: i128 = 0,
+    start_progress: f32 = 0,
+    progress: f32 = 0,
+
+    pub fn isVisible(self: *const PickerTransition) bool {
+        return self.picker != .none;
+    }
+
+    pub fn open(self: *PickerTransition, picker: ActivePicker, tile_id: u32, origin_rect: dvui.Rect) void {
+        self.picker = picker;
+        self.origin_tile_id = tile_id;
+        self.origin_rect = origin_rect;
+        self.opening = true;
+        self.start_ns = dvui.frameTimeNS();
+        self.start_progress = self.progress;
+        dvui.refresh(null, @src(), null);
+    }
+
+    pub fn close(self: *PickerTransition) void {
+        if (self.picker == .none or !self.opening) return;
+        self.opening = false;
+        self.start_ns = dvui.frameTimeNS();
+        self.start_progress = self.progress;
+        dvui.refresh(null, @src(), null);
+    }
+
+    pub fn step(self: *PickerTransition, now_ns: i128) f32 {
+        if (self.picker == .none) {
+            self.progress = 0;
+            return 0;
+        }
+        const duration = if (self.opening) open_duration_ns else close_duration_ns;
+        const elapsed = @max(@as(i128, 0), now_ns - self.start_ns);
+        const raw = std.math.clamp(@as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(duration)), 0.0, 1.0);
+        const eased = dvui.easing.outCubic(raw);
+        if (self.opening) {
+            self.progress = self.start_progress + (1.0 - self.start_progress) * eased;
+            if (raw >= 1.0 or self.progress >= 0.999) {
+                self.progress = 1.0;
+            } else {
+                dvui.refresh(null, @src(), null);
+            }
+        } else {
+            self.progress = self.start_progress * (1.0 - eased);
+            if (raw >= 1.0 or self.progress <= 0.001) {
+                self.progress = 0.0;
+                self.picker = .none;
+                self.origin_tile_id = 0;
+            } else {
+                dvui.refresh(null, @src(), null);
+            }
+        }
+        return self.progress;
+    }
+};
+
 pub const Ui = struct {
     current_page: usize = 0,
     page_initialized: bool = false,
     anim_offset: f32 = 0,
     active_picker: ActivePicker = .none,
+    picker_transition: PickerTransition = .{},
     ql_editor: QuickLaunchEditor = .{},
     drag: TileDrag = .{},
     pending_launch: ?OwnedLaunchTarget = null,
     waiting_account_switch: bool = false,
     instances_expanded: bool = true,
     servers_expanded: bool = true,
+
+    pub fn openPagePicker(self: *Ui, picker: ActivePicker, tile_id: u32, origin_rect: dvui.Rect) void {
+        self.active_picker = picker;
+        self.picker_transition.open(picker, tile_id, origin_rect);
+    }
+
+    pub fn closePagePicker(self: *Ui) void {
+        switch (self.active_picker) {
+            .page_account, .page_game, .page_world => self.active_picker = .none,
+            else => {},
+        }
+        self.picker_transition.close();
+    }
+
+    pub fn hasPagePickerVisible(self: *const Ui) bool {
+        return self.picker_transition.isVisible();
+    }
 
     pub fn isAccountPickerOpen(self: *const Ui) bool {
         return self.active_picker == .page_account or self.active_picker == .ql_account;
