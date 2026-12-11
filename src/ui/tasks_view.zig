@@ -202,9 +202,9 @@ fn drawRow(task: *tasks.Task, options: Options) !bool {
     const side = theme.sizing.task_icon_button;
     const bounds: R = .{ .x = @max(0, width - side), .y = (height - side) / 2, .w = side, .h = side };
     if (task.state == .queued or task.state == .running)
-        return components.iconButton(@src(), tr.cancel_task, dvui.entypo.cross, .{ .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-cancel", .{task.id}) });
+        return components.iconButton(@src(), tr.cancel_task, dvui.entypo.cross, .{ .variant = .ghost, .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-cancel", .{task.id}) });
     if (!active(task.state))
-        return components.iconButton(@src(), tr.dismiss_notice, dvui.entypo.cross, .{ .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-dismiss", .{task.id}) });
+        return components.iconButton(@src(), tr.dismiss_notice, dvui.entypo.cross, .{ .variant = .ghost, .rect = bounds, .size = side, .tag = try std.fmt.allocPrint(arena, "task-{d}-dismiss", .{task.id}) });
     return false;
 }
 

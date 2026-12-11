@@ -653,7 +653,7 @@ pub fn drawStandalonePagePicker(
     {
         const header = dvui.box(@src(), .{ .dir = .horizontal }, .{
             .expand = .horizontal,
-            .min_size_content = .height(theme.sizing.control_height),
+            .min_size_content = .height(28),
             .padding = R.all(0),
             .margin = .{ .h = theme.spacing.card_gap },
             .background = false,
@@ -693,7 +693,11 @@ pub fn drawStandalonePagePicker(
                     if (ctx.news) |mgr| mgr.ensureLoaded(ui.news_feed);
                 }
                 const refresh_icon = if (@hasDecl(dvui.entypo, "cw")) dvui.entypo.cw else dvui.entypo.cycle;
-                if (drawReaderIconButton(@src(), 10, home_t.news_refresh, "news-reader-refresh", refresh_icon)) {
+                if (components.iconButton(@src(), home_t.news_refresh, refresh_icon, .{
+                    .variant = .ghost,
+                    .id_extra = 10,
+                    .tag = "news-reader-refresh",
+                })) {
                     if (ctx.news) |mgr| mgr.refresh(ui.news_feed);
                 }
                 const sep = dvui.box(@src(), .{}, .{
@@ -707,11 +711,10 @@ pub fn drawStandalonePagePicker(
                     .role = .none,
                 });
                 sep.deinit();
-                if (drawReaderIconButton(@src(), 11, i18n.t().common.close, "fullscreen-modal-close", dvui.entypo.cross)) {
-                    ui.closePagePicker();
-                }
-            } else if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
-                .standalone = true,
+            }
+            if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
+                .variant = .ghost,
+                .id_extra = 11,
                 .tag = "fullscreen-modal-close",
             }) and ui.picker_transition.opening) {
                 ui.closePagePicker();
@@ -829,39 +832,6 @@ fn resolveNewsTileChannels(pages: []const home_tiles.Page, page_idx: usize, tile
         }
     }
     return .{};
-}
-
-fn drawReaderIconButton(src: std.builtin.SourceLocation, id_extra: usize, tip: []const u8, tag: []const u8, icon: []const u8) bool {
-    var btn: dvui.ButtonWidget = undefined;
-    btn.init(src, .{ .draw_focus = false }, .{
-        .id_extra = id_extra,
-        .tag = tag,
-        .label = .{ .text = tip },
-        .gravity_y = 0.5,
-        .min_size_content = dvui.Size.all(28),
-        .max_size_content = .size(dvui.Size.all(28)),
-        .padding = R.all(0),
-        .margin = .{ .x = 2 },
-        .border = R.all(0),
-        .corners = .all(14),
-        .background = true,
-        .color_fill = .{ .color = theme.style.colors.transparent },
-        .color_fill_hover = .{ .color = theme.colors.selected_surface },
-        .color_fill_press = .{ .color = theme.colors.pressed_surface },
-    });
-    btn.processEvents();
-    theme.surface.buttonBackground(&btn);
-    components.fixedIcon(@src(), tip, icon, 14, .{
-        .gravity_x = 0.5,
-        .gravity_y = 0.5,
-        .color_text = .{ .color = if (btn.hovered() or btn.pressed()) theme.colors.foreground else theme.colors.muted },
-    });
-    const clicked = btn.clicked();
-    const id = btn.data().id;
-    const rect = btn.data().borderRectScale().r;
-    btn.deinit();
-    components.tooltip(src, id, rect, tip);
-    return clicked;
 }
 
 fn drawReaderFeedPill(src: std.builtin.SourceLocation, id_extra: usize, label: []const u8, active: bool) bool {

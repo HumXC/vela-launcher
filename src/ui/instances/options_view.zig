@@ -149,7 +149,6 @@ pub fn drawSettingsFooter(ui: *Ui, enabled: bool) void {
     const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "instance-settings-footer", .expand = .horizontal, .max_size_content = .width(0), .gravity_y = 1, .min_size_content = .{ .h = metrics.control_height }, .padding = R.all(0), .margin = .{ .y = theme.spacing.footer_gap }, .background = false });
     defer footer.deinit();
     const width = theme.footerButtonWidth(footer.data().contentRect().w);
-    if (wizardFooterButton(@src(), i18n.t().common.cancel, "instance-settings-cancel", enabled, false, width)) ui.queue(.close, null);
     const retry = ui.task.operation == .renaming and ui.task_can_retry;
     const save_label = if (retry) i18n.t().instances.retry_save else if (ui.submitted) i18n.t().instances.saving else i18n.t().common.save;
     if (wizardFooterButton(@src(), save_label, "instance-settings-save", if (retry) ui.pending == null else enabled, true, width)) ui.queue(if (retry) .retry_publication else .submit, null);

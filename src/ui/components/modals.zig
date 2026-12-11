@@ -360,7 +360,7 @@ pub fn fullscreenModal(
     {
         const header = dvui.box(@src(), .{ .dir = .horizontal }, .{
             .expand = .horizontal,
-            .min_size_content = .height(theme.sizing.control_height),
+            .min_size_content = .height(28),
             .padding = R.all(0),
             .margin = .{ .h = style.spacing.card_gap },
             .background = false,
@@ -377,7 +377,7 @@ pub fn fullscreenModal(
             .background = false,
         });
         if (controls.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
-            .standalone = true,
+            .variant = .ghost,
             .tag = "fullscreen-modal-close",
         })) {
             open_flag.* = false;

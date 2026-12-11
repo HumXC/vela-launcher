@@ -353,14 +353,18 @@ pub fn tabButton(src: std.builtin.SourceLocation, name: []const u8, options: Tab
     return options.enabled and control.clicked();
 }
 
+pub const IconVariant = enum { outlined, ghost };
+
 pub const IconOptions = struct {
+    variant: IconVariant = .outlined,
     enabled: bool = true,
     selected: bool = false,
     destructive: bool = false,
     standalone: bool = false,
+    id_extra: usize = 0,
     tag: ?[]const u8 = null,
-    /// Explicit outer size for compact task actions; a supplied rect takes precedence.
-    size: f32 = theme.sizing.icon_button,
+    /// Explicit outer size for compact actions; a supplied rect takes precedence.
+    size: ?f32 = null,
     rect: ?dvui.Rect = null,
 };
 
@@ -373,7 +377,52 @@ fn iconOpticalShiftX(asset: []const u8, size: f32) f32 {
 
 pub fn iconButton(src: std.builtin.SourceLocation, name: []const u8, asset: []const u8, options: IconOptions) bool {
     var control: dvui.ButtonWidget = undefined;
-    const side = if (options.rect) |rect| @min(rect.w, rect.h) else options.size;
+    const default_side: f32 = if (options.variant == .ghost) 28 else theme.sizing.icon_button;
+    const side = if (options.rect) |rect| @min(rect.w, rect.h) else (options.size orelse default_side);
+    if (options.variant == .ghost) {
+        const icon_size: f32 = @min(14.0, @max(10.0, side * 0.5));
+        const shift_x = iconOpticalShiftX(asset, icon_size);
+        control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, .{
+            .id_extra = options.id_extra,
+            .tag = options.tag,
+            .label = .{ .text = name },
+            .rect = options.rect,
+            .gravity_y = if (options.rect != null) null else 0.5,
+            .min_size_content = dvui.Size.all(side),
+            .max_size_content = .size(dvui.Size.all(side)),
+            .padding = if (shift_x > 0) .{ .x = shift_x } else if (shift_x < 0) .{ .w = -shift_x } else R.all(0),
+            .margin = if (options.rect != null) R.all(0) else .{ .x = 2 },
+            .border = R.all(0),
+            .corners = .all(side / 2.0),
+            .background = true,
+            .color_fill = .{ .color = style.colors.transparent },
+            .color_fill_hover = .{ .color = if (options.enabled) theme.colors.selected_surface else style.colors.transparent },
+            .color_fill_press = .{ .color = if (options.enabled) theme.colors.pressed_surface else style.colors.transparent },
+            .tab_index = if (options.enabled) null else 0,
+        });
+        buttonState(&control, options.enabled, false);
+        const icon_color: dvui.Color = if (!options.enabled)
+            theme.colors.muted
+        else if (options.destructive)
+            style.colors.danger
+        else if (options.selected)
+            theme.colors.accent
+        else if (control.hovered() or control.pressed())
+            theme.colors.foreground
+        else
+            theme.colors.muted;
+        fixedIcon(@src(), name, asset, icon_size, .{
+            .gravity_x = 0.5,
+            .gravity_y = 0.5,
+            .color_text = .{ .color = icon_color },
+        });
+        const clicked = options.enabled and control.clicked();
+        const id = control.data().id;
+        const rect = control.data().borderRectScale().r;
+        control.deinit();
+        tooltip(src, id, rect, name);
+        return clicked;
+    }
     const geometry = theme.controlGeometry(theme.sizing.icon, side, side, @max(0, (side - 2 * theme.sizing.control_border - theme.sizing.icon) / 2), theme.sizing.control_border);
     var padding = geometry.padding;
     const shift_x = iconOpticalShiftX(asset, theme.sizing.icon);
@@ -387,6 +436,7 @@ pub fn iconButton(src: std.builtin.SourceLocation, name: []const u8, asset: []co
         padding.w += delta;
     }
     control.init(src, .{ .grayed = !options.enabled, .draw_focus = options.enabled }, theme.controlOptions(theme.sizing.icon).override(buttonSurfaceFills(options.standalone, options.enabled)).override(.{
+        .id_extra = options.id_extra,
         .tag = options.tag,
         .label = .{ .text = name },
         .rect = options.rect,
