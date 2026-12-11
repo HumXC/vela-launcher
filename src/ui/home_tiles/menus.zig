@@ -77,11 +77,35 @@ pub fn drawBlankAreaContextMenu(
         };
     }
 
+    var other_children: [other_feature_tile_kinds.len]components.ContextMenuItem = undefined;
+    for (other_feature_tile_kinds, 0..) |kind, i| {
+        const meta = featureMeta(kind);
+        other_children[i] = .{
+            .label = meta.label,
+            .icon = meta.icon,
+            .enabled = ctx.allow_mutations,
+        };
+    }
+
+    const can_add_page = ctx.allow_mutations and pages.len < home_tiles.max_pages;
+    const new_page_children = [_]components.ContextMenuItem{
+        .{
+            .label = home_t.new_page_left,
+            .icon = dvui.entypo.chevron_left,
+            .enabled = can_add_page,
+        },
+        .{
+            .label = home_t.new_page_right,
+            .icon = dvui.entypo.chevron_right,
+            .enabled = can_add_page,
+        },
+    };
+
     const idx_quick_launch = combo_tile_kinds.len;
     const idx_game_group = idx_quick_launch + 1;
     const idx_widget_start = idx_game_group + 1;
-    const idx_other_start = idx_widget_start + widget_tile_kinds.len;
-    const idx_new_page = idx_other_start + other_feature_tile_kinds.len;
+    const idx_other_group = idx_widget_start + widget_tile_kinds.len;
+    const idx_new_page = idx_other_group + 1;
 
     var items: [idx_new_page + 1]components.ContextMenuItem = undefined;
     for (combo_tile_kinds, 0..) |kind, i| {
@@ -120,21 +144,20 @@ pub fn drawBlankAreaContextMenu(
         };
     }
 
-    for (other_feature_tile_kinds, 0..) |kind, i| {
-        const meta = featureMeta(kind);
-        items[idx_other_start + i] = .{
-            .label = meta.label,
-            .icon = meta.icon,
-            .enabled = ctx.allow_mutations,
-            .separator_before = i == 0,
-        };
-    }
+    items[idx_other_group] = .{
+        .label = home_t.other_group,
+        .icon = dvui.entypo.dots_three_horizontal,
+        .enabled = ctx.allow_mutations,
+        .separator_before = true,
+        .children = &other_children,
+    };
 
     items[idx_new_page] = .{
         .label = home_t.new_page,
         .icon = dvui.entypo.plus,
-        .enabled = ctx.allow_mutations and pages.len < home_tiles.max_pages,
+        .enabled = can_add_page,
         .separator_before = true,
+        .children = &new_page_children,
     };
 
     const res = components.contextMenuEx(@src(), 700, target_phys, &items);
@@ -160,9 +183,19 @@ pub fn drawBlankAreaContextMenu(
 
     const arena = dvui.currentWindow().arena();
     if (picked == idx_new_page) {
-        const next_pages = home_tiles.addEmptyPage(arena, pages) catch return;
-        persistPages(ctx.store, next_pages);
-        ui.goToPage(next_pages.len - 1, next_pages.len);
+        const child_idx = res.picked_child orelse return;
+        const cur = ui.current_page;
+        if (child_idx == 0) {
+            const next_pages = home_tiles.insertEmptyPage(arena, pages, cur) catch return;
+            persistPages(ctx.store, next_pages);
+            ui.current_page = cur;
+            ui.anim_offset = -1.0;
+            dvui.refresh(null, @src(), null);
+        } else if (child_idx == 1) {
+            const next_pages = home_tiles.insertEmptyPage(arena, pages, cur + 1) catch return;
+            persistPages(ctx.store, next_pages);
+            ui.goToPage(cur + 1, next_pages.len);
+        }
         return;
     }
 
@@ -178,12 +211,13 @@ pub fn drawBlankAreaContextMenu(
         const child_idx = res.picked_child orelse return;
         if (child_idx >= game_group_tile_kinds.len) return;
         break :blk game_group_tile_kinds[child_idx];
-    } else if (picked >= idx_widget_start and picked < idx_other_start)
+    } else if (picked >= idx_widget_start and picked < idx_other_group)
         widget_tile_kinds[picked - idx_widget_start]
-    else if (picked >= idx_other_start and picked < idx_new_page)
-        other_feature_tile_kinds[picked - idx_other_start]
-    else
-        return;
+    else if (picked == idx_other_group) blk: {
+        const child_idx = res.picked_child orelse return;
+        if (child_idx >= other_feature_tile_kinds.len) return;
+        break :blk other_feature_tile_kinds[child_idx];
+    } else return;
 
     const grid = ctx.store.snapshot().settings.home.gridSize();
     const next_pages = home_tiles.addTileAtGrid(arena, pages, ui.current_page, kind, pref_col, pref_row, null, grid) catch return;

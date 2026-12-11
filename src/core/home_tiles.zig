@@ -486,10 +486,16 @@ fn trimTrailingEmptyPages(a: Allocator, pages: []Page) ![]Page {
 }
 
 pub fn addEmptyPage(a: Allocator, current: []const Page) ![]Page {
+    return insertEmptyPage(a, current, current.len);
+}
+
+pub fn insertEmptyPage(a: Allocator, current: []const Page, index: usize) ![]Page {
     if (current.len >= max_pages) return error.TooManyHomePages;
+    const pos = @min(index, current.len);
     const new_pages = try a.alloc(Page, current.len + 1);
-    @memcpy(new_pages[0..current.len], current);
-    new_pages[current.len] = .{};
+    @memcpy(new_pages[0..pos], current[0..pos]);
+    new_pages[pos] = .{};
+    @memcpy(new_pages[pos + 1 ..], current[pos..]);
     return new_pages;
 }
 
