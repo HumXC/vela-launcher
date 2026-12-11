@@ -3,9 +3,10 @@ const std = @import("std");
 
 pub fn add(b: *std.Build) void {
     const unit = group(b, "test-unit", "Run hermetic foundation and parser tests", &.{
-        "test-allocations", "test-file-picker", "test-nbt",
-        "test-foundation",  "test-compression", "test-worlds-directory",
-        "test-metadata",    "test-worlds",      "test-dynamic-palette",
+        "test-allocations",      "test-file-picker", "test-nbt",
+        "test-foundation",       "test-compression", "test-worlds-directory",
+        "test-metadata",         "test-worlds",      "test-dynamic-palette",
+        "test-ui-surface-guard",
     });
     const workflows = group(b, "test-workflows", "Run application, ownership and transaction tests", &.{
         "test-app",                "test-instances-manager",      "test-java-probe",                "test-content-install",

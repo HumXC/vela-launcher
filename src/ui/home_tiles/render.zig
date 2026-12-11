@@ -4,12 +4,15 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const home_tiles = config.home_tiles;
 const instances = @import("../../core/instances.zig");
+const task_registry = @import("../../core/tasks.zig");
 const launch_core = @import("../../core/minecraft/launch.zig");
 const launch = @import("../../application/game_launch.zig");
 const server_manager = @import("../../application/server_manager.zig");
 const avatar_manager = @import("../avatar_manager.zig");
 const avatar_image = @import("../avatar_image.zig");
 const game_selection_view = @import("../game_selection_view.zig");
+const tasks_view = @import("../tasks_view.zig");
+const toast = @import("../toast.zig");
 const components = @import("../components.zig");
 const theme = @import("../theme.zig");
 const i18n = @import("../i18n.zig");
@@ -225,7 +228,6 @@ pub fn drawAccountTile(
             }
         },
     }
-    theme.drawCardOutline(btn.data(), btn.focused());
     return enabled and btn.clicked();
 }
 
@@ -391,7 +393,6 @@ pub fn drawGameTile(
                 }
             },
         }
-        theme.drawCardOutline(btn.data(), btn.focused());
         if (enabled and btn.clicked()) click = .game;
     }
 
@@ -650,7 +651,7 @@ fn drawCompactSignalBars(signal: components.Signal, enabled: bool) void {
     defer bars.deinit();
     for (0..4) |index| {
         const height: f32 = @floatFromInt((index + 1) * 3);
-        const bar = dvui.box(@src(), .{}, .{
+        const bar = theme.surface.box(@src(), .{}, .{
             .id_extra = index,
             .min_size_content = .{ .w = 3, .h = height },
             .max_size_content = .{ .w = 3, .h = height },
@@ -817,6 +818,7 @@ pub fn drawQuickLaunchTile(
     const shape = classifyShape(tile, rect);
     const pad = tilePadding(shape, rect);
 
+    const ql_border = if (running) theme.colors.accent else theme.colors.control_outline;
     var btn: dvui.ButtonWidget = undefined;
     btn.init(@src(), .{ .draw_focus = false, .grayed = disabled }, .{
         .id_extra = tile.id,
@@ -827,13 +829,15 @@ pub fn drawQuickLaunchTile(
         .border = R.all(1),
         .corners = .all(theme.cardRadius()),
         .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
-        .color_border = .{ .color = if (running) theme.colors.accent else theme.colors.control_outline },
+        .color_border = .{ .color = if (use_backdrop) dvui.Color.transparent else ql_border },
         .label = .{ .text = primary_title },
     });
     defer btn.deinit();
     components.buttonState(&btn, !disabled, true);
     if (use_backdrop) {
         icons.drawBackdrop(btn.data(), artwork.?, ql.icon_style);
+        btn.data().options.color_border = .{ .color = ql_border };
+        theme.surface.buttonOutline(&btn);
     }
 
     const inner = btn.data().contentRect();
@@ -901,7 +905,6 @@ pub fn drawQuickLaunchTile(
         );
     }
 
-    theme.drawCardOutline(btn.data(), btn.focused());
     return !disabled and btn.clicked();
 }
 
@@ -1146,6 +1149,255 @@ pub fn drawFeatureTile(tile: home_tiles.Tile, rect: R) bool {
             });
         },
     }
-    theme.drawCardOutline(btn.data(), btn.focused());
     return btn.clicked();
+}
+
+pub fn drawTasksTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    registry: ?*task_registry.Registry,
+    interactive: bool,
+) ?tasks_view.DrawerAction {
+    const summary: tasks_view.Summary = if (registry) |reg| tasks_view.summarize(reg) else .{};
+    const shape = classifyShape(tile, rect);
+    const pad: f32 = switch (shape) {
+        .micro => @max(4.0, @min(8.0, @min(rect.w, rect.h) * 0.10)),
+        .strip => @max(8.0, @min(12.0, rect.h * 0.16)),
+        .portrait_or_square, .landscape => @max(10.0, @min(14.0, @min(rect.w, rect.h) * 0.08)),
+    };
+    const border_color = if (summary.active_count > 0)
+        theme.colors.accent
+    else if (summary.failed_count > 0)
+        theme.colors.danger
+    else
+        theme.colors.control_outline;
+
+    const card = theme.panel(@src(), .{ .dir = .vertical }, .{
+        .id_extra = tile.id,
+        .tag = fmt("home-tile-{d}", .{tile.id}),
+        .rect = rect,
+        .padding = R.all(pad),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = border_color },
+    });
+    defer card.deinit();
+
+    const inner = card.data().contentRect();
+    var nav_action: ?tasks_view.DrawerAction = null;
+
+    switch (shape) {
+        .micro => {
+            if (summary.active_count > 0) {
+                dvui.labelNoFmt(@src(), fmt("{d}", .{summary.active_count}), .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = theme.titleFont(),
+                    .color_text = .{ .color = theme.colors.accent },
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            } else if (summary.failed_count > 0) {
+                dvui.labelNoFmt(@src(), fmt("{d}", .{summary.failed_count}), .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = theme.titleFont(),
+                    .color_text = .{ .color = theme.colors.danger },
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            } else {
+                const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.50, 16.0, 28.0);
+                components.fixedIcon(@src(), i18n.t().tasks.title, dvui.entypo.cycle, icon_sz, .{
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .background = false,
+                });
+            }
+        },
+        .strip => {
+            const tr = i18n.t().tasks;
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+
+            const icon_color = if (summary.active_count > 0)
+                theme.colors.accent
+            else if (summary.failed_count > 0)
+                theme.colors.danger
+            else
+                theme.colors.muted;
+            components.fixedIcon(@src(), tr.title, dvui.entypo.cycle, std.math.clamp(inner.h * 0.42, 15.0, 22.0), .{
+                .gravity_y = 0.5,
+                .margin = .{ .w = 10 },
+                .color_text = .{ .color = icon_color },
+                .background = false,
+            });
+
+            if (summary.active_count > 0) {
+                dvui.labelNoFmt(@src(), fmt("{d}", .{summary.active_count}), .{ .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .gravity_x = 1,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.accent },
+                    .padding = R.all(0),
+                    .margin = .{ .x = 8 },
+                    .background = false,
+                });
+            }
+
+            const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer text_col.deinit();
+
+            dvui.labelNoFmt(@src(), summary.top_title orelse tr.title, .{ .ellipsize = true }, .{
+                .font = theme.bodyFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            if (inner.h >= 38) {
+                const sub = if (summary.top_title != null) tasks_view.formatStripStatus(summary) else tr.idle;
+                dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = if (summary.active_count > 0) theme.colors.accent else if (summary.failed_count > 0) theme.colors.danger else theme.colors.muted },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .padding = R.all(0),
+                    .margin = .{ .y = 1 },
+                    .background = false,
+                });
+            }
+        },
+        .portrait_or_square, .landscape => {
+            if (registry) |reg| {
+                nav_action = tasks_view.drawEmbeddedContent(reg, tile.id, inner.w, inner.h, interactive);
+            }
+        },
+    }
+
+    return nav_action;
+}
+
+pub fn drawNotificationsTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    interactive: bool,
+) void {
+    const queue = toast.current();
+    const items = queue.slice();
+    const shape = classifyShape(tile, rect);
+    const pad: f32 = switch (shape) {
+        .micro => @max(4.0, @min(8.0, @min(rect.w, rect.h) * 0.10)),
+        .strip => @max(8.0, @min(12.0, rect.h * 0.16)),
+        .portrait_or_square, .landscape => @max(10.0, @min(14.0, @min(rect.w, rect.h) * 0.08)),
+    };
+    const border_color = if (items.len > 0)
+        toast.kindBorder(items[0].kind)
+    else
+        theme.colors.control_outline;
+
+    const card = theme.panel(@src(), .{ .dir = .vertical }, .{
+        .id_extra = tile.id,
+        .tag = fmt("home-tile-{d}", .{tile.id}),
+        .rect = rect,
+        .padding = R.all(pad),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = border_color },
+    });
+    defer card.deinit();
+
+    const inner = card.data().contentRect();
+    const home_t = i18n.t().home;
+
+    switch (shape) {
+        .micro => {
+            if (items.len > 0) {
+                dvui.labelNoFmt(@src(), fmt("{d}", .{items.len}), .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = theme.titleFont(),
+                    .color_text = .{ .color = toast.kindAccent(items[0].kind) },
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            } else {
+                const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.50, 16.0, 28.0);
+                components.fixedIcon(@src(), home_t.tile_notifications, dvui.entypo.bell, icon_sz, .{
+                    .gravity_x = 0.5,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .background = false,
+                });
+            }
+        },
+        .strip => {
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+
+            const icon = if (items.len > 0) toast.kindIcon(items[0].kind) else dvui.entypo.bell;
+            const icon_color = if (items.len > 0) toast.kindAccent(items[0].kind) else theme.colors.muted;
+            components.fixedIcon(@src(), home_t.tile_notifications, icon, std.math.clamp(inner.h * 0.42, 15.0, 22.0), .{
+                .gravity_y = 0.5,
+                .margin = .{ .w = 10 },
+                .color_text = .{ .color = icon_color },
+                .background = false,
+            });
+
+            if (items.len > 1) {
+                dvui.labelNoFmt(@src(), fmt("{d}", .{items.len}), .{ .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .gravity_x = 1,
+                    .gravity_y = 0.5,
+                    .color_text = .{ .color = theme.colors.muted },
+                    .padding = R.all(0),
+                    .margin = .{ .x = 8 },
+                    .background = false,
+                });
+            }
+
+            dvui.labelNoFmt(@src(), if (items.len > 0) items[0].message() else home_t.notifications_empty, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                .font = theme.bodyFont(),
+                .color_text = .{ .color = if (items.len > 0) theme.colors.foreground else theme.colors.muted },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        },
+        .portrait_or_square, .landscape => {
+            toast.drawEmbeddedContent(tile.id, inner.w, inner.h, interactive);
+        },
+    }
 }

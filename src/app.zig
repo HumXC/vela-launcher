@@ -904,6 +904,7 @@ test {
     _ = @import("core/java_download_tests.zig");
     _ = @import("core/java_download_service_tests.zig");
     _ = @import("ui/tasks_view.zig");
+    _ = @import("ui/toast.zig");
     _ = @import("ui/settings_view.zig");
     _ = appearance_view;
     _ = @import("ui/background_image.zig");

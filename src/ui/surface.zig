@@ -238,17 +238,47 @@ pub fn outline(data: *dvui.WidgetData, width: f32, color: dvui.ColorOrGradient) 
     outlineRect(data.borderRectScale(), data.options.cornersGet(), width, color);
 }
 
-/// Keep native shadow, state fill and ninepatch handling, replacing only the contour.
-/// This includes keyboard focus; callers must not add a second ButtonWidget.drawFocus.
-/// Non-uniform borders retain native painting and focus behavior.
-pub fn buttonBackground(button: *dvui.ButtonWidget) void {
-    const data = button.data();
+/// Lightweight anti-aliased rounded container (AA fill + uniform SDF outline)
+/// without triggering wallpaper backdrop blur. Prefer this over `dvui.box` for
+/// solid/inset badges, switches, swatches, avatars, and inner cards.
+pub fn box(src: std.builtin.SourceLocation, init_options: dvui.BoxWidget.InitOptions, options: dvui.Options) *dvui.BoxWidget {
+    const widget = dvui.widgetAlloc(dvui.BoxWidget);
+    widget.init(src, init_options, options);
+    boxBackground(widget.data());
+    return widget;
+}
+
+/// Paints a uniform-border box using Vela's AA fill and SDF outline without backdrop blur.
+pub fn boxBackground(data: *dvui.WidgetData) void {
+    if (!data.visible()) return;
     const border = data.options.borderGet();
     if (!(border.x == border.y and border.x == border.w and border.x == border.h)) {
-        button.drawBackground();
-        if (!button.init_options.grayed) button.drawFocus();
+        data.borderAndBackground(.{});
         return;
     }
+    const border_width = border.x;
+    const outer_rs = data.borderRectScale();
+    const outer_corners = data.options.cornersGet();
+    const fill_color = data.options.color(.fill);
+    const border_color = data.options.color(.border);
+    const has_bg = data.options.background orelse false;
+    if (has_bg and fill_color.toColor().a > 0) {
+        if (border_width > 0 and fill_color.toColor().a == 255) {
+            fill(outer_rs, outer_corners, border_color);
+            fill(data.backgroundRectScale(), insetCorners(outer_corners, border.x, border.y), fill_color);
+            return;
+        }
+        fill(data.backgroundRectScale(), insetCorners(outer_corners, border.x, border.y), fill_color);
+    }
+    if (border_width > 0) outline(data, border_width, border_color);
+}
+
+/// Paints only the anti-aliased button fill (preserving native shadow/ninepatch)
+/// without drawing a border or focus outline. Pair with `buttonOutline` or
+/// `theme.drawCardOutline` when child content or backdrops must render under the border.
+pub fn buttonFill(button: *dvui.ButtonWidget) void {
+    const data = button.data();
+    const border = data.options.borderGet();
     const original_border = data.options.color_border;
     data.options.color_border = .{ .color = dvui.Color.transparent };
     data.borderAndBackground(.{ .fill_color = .{ .color = dvui.Color.transparent } });
@@ -259,6 +289,21 @@ pub fn buttonBackground(button: *dvui.ButtonWidget) void {
             fill(data.backgroundRectScale(), insetCorners(data.options.cornersGet(), border.x, border.y), fill_color);
         }
     }
+}
+
+/// Keep native shadow, state fill and ninepatch handling, replacing only the contour.
+/// This includes keyboard focus; callers must not add a second ButtonWidget.drawFocus
+/// or a second theme.drawCardOutline (use buttonFill for deferred outlines).
+/// Non-uniform borders retain native painting and focus behavior.
+pub fn buttonBackground(button: *dvui.ButtonWidget) void {
+    const data = button.data();
+    const border = data.options.borderGet();
+    if (!(border.x == border.y and border.x == border.w and border.x == border.h)) {
+        button.drawBackground();
+        if (!button.init_options.grayed) button.drawFocus();
+        return;
+    }
+    buttonFill(button);
     buttonOutline(button);
 }
 

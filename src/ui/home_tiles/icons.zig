@@ -421,6 +421,6 @@ pub fn drawRoundedIcon(src: dvui.ImageSource, size: f32, margin: R, gravity_x: f
     defer box.deinit();
     const rs = box.data().contentRectScale();
     if (rs.r.w <= 0 or rs.r.h <= 0) return;
-    const radius = std.math.clamp(size * 0.22, 5.0, 12.0) * rs.s;
+    const radius = std.math.clamp(size * 0.22, 5.0, 12.0);
     theme.surface.renderImage(src, rs, .{ .corners = .all(radius) }) catch {};
 }

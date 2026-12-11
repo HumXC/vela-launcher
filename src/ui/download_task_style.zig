@@ -28,7 +28,7 @@ pub fn fileCard(index: usize, title: []const u8, subtitle: []const u8, status: [
     text(@src(), title, theme.headingFont(), .{ .w = @max(0, width - badge_width - 16), .h = 28 }, theme.colors.foreground);
     text(@src(), subtitle, theme.fontSized(14), .{ .y = 32, .w = width, .h = 24 }, theme.colors.muted);
     {
-        const badge = dvui.box(@src(), .{}, .{ .rect = .{ .x = width - badge_width, .y = -4, .w = badge_width, .h = 32 }, .padding = .{ .x = 7, .w = 7, .y = 4, .h = 4 }, .margin = .all(0), .border = .all(1), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.style.colors.inset }, .color_border = .{ .color = theme.colors.outline } });
+        const badge = theme.surface.box(@src(), .{}, .{ .rect = .{ .x = width - badge_width, .y = -4, .w = badge_width, .h = 32 }, .padding = .{ .x = 7, .w = 7, .y = 4, .h = 4 }, .margin = .all(0), .border = .all(1), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.style.colors.inset }, .color_border = .{ .color = theme.colors.outline } });
         defer badge.deinit();
         dvui.labelNoFmt(@src(), status, .{}, .{ .font = theme.fontSized(14), .padding = .all(0), .margin = .all(0), .gravity_x = 0.5, .gravity_y = 0.5, .color_text = .{ .color = color } });
     }

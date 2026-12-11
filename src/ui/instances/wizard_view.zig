@@ -443,7 +443,7 @@ fn wizardToggleRow(src: std.builtin.SourceLocation, label_text: []const u8, tag:
         .role = .none,
         .tab_index = 0,
     });
-    const track = dvui.box(@src(), .{}, .{
+    const track = theme.surface.box(@src(), .{}, .{
         .tag = fmt("{s}-switch", .{tag}),
         .rect = .{ .x = @max(0, control.data().contentRect().w - theme.sizing.switch_width), .y = (row_height - theme.sizing.switch_height) / 2, .w = theme.sizing.switch_width, .h = theme.sizing.switch_height },
         .padding = R.all(0),
@@ -455,7 +455,7 @@ fn wizardToggleRow(src: std.builtin.SourceLocation, label_text: []const u8, tag:
         .role = .none,
         .tab_index = 0,
     });
-    const knob = dvui.box(@src(), .{}, .{
+    const knob = theme.surface.box(@src(), .{}, .{
         .tag = fmt("{s}-knob", .{tag}),
         .rect = .{ .x = if (value.*) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset, .y = theme.sizing.switch_inset, .w = theme.sizing.switch_knob, .h = theme.sizing.switch_knob },
         .padding = R.all(0),

@@ -4,6 +4,7 @@ const dvui = @import("dvui");
 const config = @import("../../core/config.zig");
 const home_tiles = config.home_tiles;
 const instances = @import("../../core/instances.zig");
+const task_registry = @import("../../core/tasks.zig");
 const launch_core = @import("../../core/minecraft/launch.zig");
 const launch = @import("../../application/game_launch.zig");
 const accounts_manager = @import("../../application/accounts_manager.zig");
@@ -11,6 +12,7 @@ const server_manager = @import("../../application/server_manager.zig");
 const worlds_manager = @import("../../application/worlds_manager.zig");
 const avatar_manager = @import("../avatar_manager.zig");
 const accounts_view = @import("../accounts_view.zig");
+const tasks_view = @import("../tasks_view.zig");
 const i18n = @import("../i18n.zig");
 const state = @import("../model.zig");
 
@@ -200,6 +202,8 @@ pub const Context = struct {
     servers: *server_manager.Manager,
     worlds: *worlds_manager.Manager,
     paths: ?*const instances.Paths = null,
+    tasks: ?*task_registry.Registry = null,
+    task_action_out: ?*?tasks_view.DrawerAction = null,
     allow_mutations: bool,
     launch_disabled: bool,
     selection_enabled: bool,
@@ -271,6 +275,8 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .select_game => .{ .label = home_t.tile_select_game, .icon = dvui.entypo.game_controller },
         .launch_game => .{ .label = home_t.tile_launch_game, .icon = dvui.entypo.controller_play },
         .quick_launch => .{ .label = home_t.tile_quick_launch, .icon = dvui.entypo.flash },
+        .tasks => .{ .label = i18n.t().tasks.title, .icon = dvui.entypo.cycle },
+        .notifications => .{ .label = home_t.tile_notifications, .icon = dvui.entypo.bell },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },

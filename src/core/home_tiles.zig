@@ -55,6 +55,9 @@ pub const Kind = enum {
     launch_game,
     // Independent one-click launch tile (unlimited)
     quick_launch,
+    // Live content-container tiles
+    tasks,
+    notifications,
     // Feature entry tiles
     instances,
     mods,
@@ -76,8 +79,12 @@ pub fn isPageCombo(kind: Kind) bool {
     };
 }
 
+pub fn isContentContainer(kind: Kind) bool {
+    return kind == .tasks or kind == .notifications;
+}
+
 pub fn isFeature(kind: Kind) bool {
-    return !isPageCombo(kind) and kind != .quick_launch;
+    return !isPageCombo(kind) and kind != .quick_launch and !isContentContainer(kind);
 }
 
 pub const QuickLaunchIcon = enum {
@@ -141,6 +148,8 @@ pub const default_page0_tiles = [_]Tile{
     .{ .id = 5, .kind = .mods, .col = 8, .row = 0, .col_span = 4, .row_span = 2 },
     .{ .id = 6, .kind = .worlds, .col = 4, .row = 2, .col_span = 4, .row_span = 2 },
     .{ .id = 7, .kind = .game_options, .col = 8, .row = 2, .col_span = 4, .row_span = 2 },
+    .{ .id = 8, .kind = .tasks, .col = 4, .row = 4, .col_span = 4, .row_span = 4 },
+    .{ .id = 9, .kind = .notifications, .col = 8, .row = 4, .col_span = 4, .row_span = 4 },
 };
 
 pub const default_pages = [_]Page{
@@ -156,7 +165,7 @@ pub fn resolve(configured: ?[]const Page) []const Page {
 
 pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     return switch (kind) {
-        .select_game => .{ .col_span = 4, .row_span = 4 },
+        .select_game, .tasks, .notifications => .{ .col_span = 4, .row_span = 4 },
         .select_account, .launch_game => .{ .col_span = 4, .row_span = 2 },
         .quick_launch => .{ .col_span = 3, .row_span = 2 },
         else => .{ .col_span = 2, .row_span = 2 },
@@ -732,7 +741,7 @@ test "reflowForGrid preserves all tiles cleanly when shrinking 12x8 to 8x6" {
     try std.testing.expectEqual(default_page0_tiles.len, total);
 }
 
-test "default home page layout is valid and includes combo plus four default features" {
+test "default home page layout is valid and includes combo, default features, and containers" {
     try validate(&default_pages);
     try std.testing.expectEqual(@as(usize, 1), default_pages.len);
     try std.testing.expect(pageHasKind(default_pages[0], .select_account));
@@ -742,6 +751,8 @@ test "default home page layout is valid and includes combo plus four default fea
     try std.testing.expect(pageHasKind(default_pages[0], .mods));
     try std.testing.expect(pageHasKind(default_pages[0], .worlds));
     try std.testing.expect(pageHasKind(default_pages[0], .game_options));
+    try std.testing.expect(pageHasKind(default_pages[0], .tasks));
+    try std.testing.expect(pageHasKind(default_pages[0], .notifications));
     try std.testing.expect(!pageHasKind(default_pages[0], .java));
 }
 
@@ -761,11 +772,11 @@ test "page combo tiles enforce one per page while quick_launch allows multiples"
     try std.testing.expect(pageHasKind(with_p2_launch[1], .select_account));
     try std.testing.expect(pageHasKind(with_p2_launch[1], .launch_game));
 
-    // Multiple quick_launch tiles on the same page are allowed.
-    const ql1 = try addTileAt(a, with_p2_launch, 0, .quick_launch, 2, 2, .{ .label = "Survival", .instance_id = "inst-1" });
-    const ql2 = try addTileAt(a, ql1, 0, .quick_launch, 4, 2, .{ .label = "SMP", .server_id = "srv-1" });
+    // Multiple quick_launch tiles on the same page are allowed (placed on page 1 which has open slots).
+    const ql1 = try addTileAt(a, with_p2_launch, 1, .quick_launch, 4, 0, .{ .label = "Survival", .instance_id = "inst-1" });
+    const ql2 = try addTileAt(a, ql1, 1, .quick_launch, 8, 0, .{ .label = "SMP", .server_id = "srv-1" });
     try validate(ql2);
-    try std.testing.expectEqual(@as(usize, default_page0_tiles.len + 2), ql2[0].tiles.len);
+    try std.testing.expectEqual(@as(usize, 4), ql2[1].tiles.len);
 }
 
 test "drag move resize and cross-page move enforce bounds and collision checks" {
@@ -773,20 +784,27 @@ test "drag move resize and cross-page move enforce bounds and collision checks" 
     defer arena.deinit();
     const a = arena.allocator();
 
+    const base_tiles = [_]Tile{
+        .{ .id = 5, .kind = .mods, .col = 8, .row = 0, .col_span = 4, .row_span = 2 },
+        .{ .id = 6, .kind = .worlds, .col = 4, .row = 2, .col_span = 4, .row_span = 2 },
+        .{ .id = 7, .kind = .game_options, .col = 8, .row = 2, .col_span = 4, .row_span = 2 },
+    };
+    const base_pages = [_]Page{.{ .tiles = &base_tiles }};
+
     // Move game_options (id=7, col=8, row=2, 4x2) down to (8, 6).
-    const moved = try moveTile(a, &default_pages, 7, 8, 6);
+    const moved = try moveTile(a, &base_pages, 7, 8, 6);
     try validate(moved);
-    try std.testing.expectEqual(@as(u8, 6), moved[0].tiles[6].row);
+    try std.testing.expectEqual(@as(u8, 6), moved[0].tiles[2].row);
 
     // Moving game_options onto mods (8, 0) must fail.
     try std.testing.expectError(error.InvalidHomeTile, moveTile(a, moved, 7, 8, 0));
-    try std.testing.expect(!previewMove(moved[0].tiles, moved[0].tiles[6], 8, 0).valid);
+    try std.testing.expect(!previewMove(moved[0].tiles, moved[0].tiles[2], 8, 0).valid);
 
     // Expanding worlds (id=6, col=4, row=2, 4x2) into (8x4) succeeds since (8,2) is now free.
     const resized = try resizeTile(a, moved, 6, 8, 4);
     try validate(resized);
-    try std.testing.expectEqual(@as(u8, 8), resized[0].tiles[5].col_span);
-    try std.testing.expectEqual(@as(u8, 4), resized[0].tiles[5].row_span);
+    try std.testing.expectEqual(@as(u8, 8), resized[0].tiles[1].col_span);
+    try std.testing.expectEqual(@as(u8, 4), resized[0].tiles[1].row_span);
 
     // Cross-page move creates page 1, and removing it trims empty trailing page.
     const on_page1 = try moveTileToPage(a, resized, 7, 1);
@@ -802,8 +820,10 @@ test "addTileAt clamps near grid edges to preserve default span before degrading
     defer arena.deinit();
     const a = arena.allocator();
 
+    const open_pages = [_]Page{.{ .tiles = default_page0_tiles[0..7] }};
+
     // Right-clicking bottom-right corner (11, 7) for a 2x2 feature tile shifts to (10, 6) with full 2x2 span.
-    const added = try addTileAt(a, &default_pages, 0, .java, 11, 7, null);
+    const added = try addTileAt(a, &open_pages, 0, .java, 11, 7, null);
     try validate(added);
     const tile = added[0].tiles[added[0].tiles.len - 1];
     try std.testing.expectEqual(@as(u8, 10), tile.col);

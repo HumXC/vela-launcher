@@ -85,7 +85,7 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
     defer control.deinit();
     buttonEvents(&control, options.enabled);
     if (options.nested) {
-        theme.surface.buttonBackground(&control);
+        theme.surface.buttonFill(&control);
     } else {
         theme.panelFill(control.data(), control.style());
     }
@@ -134,7 +134,7 @@ pub fn selectionCard(src: std.builtin.SourceLocation, key: []const u8, name: []c
                 // Reserve both fixed edges before laying out the expanding text block.
                 if (options.show_check) selectionCardCheck(options, true);
                 {
-                    const avatar = dvui.box(@src(), .{}, .{
+                    const avatar = theme.surface.box(@src(), .{}, .{
                         .min_size_content = dvui.Size.all(options.avatar_size),
                         .max_size_content = .size(dvui.Size.all(options.avatar_size)),
                         .gravity_y = 0.5,
@@ -262,7 +262,7 @@ pub fn selectionCheck(src: std.builtin.SourceLocation, options: SelectionCheckOp
     });
     defer slot.deinit();
     if (options.selected) {
-        const indicator = dvui.box(@src(), .{}, .{
+        const indicator = theme.surface.box(@src(), .{}, .{
             .tag = options.badge_tag,
             .min_size_content = .{ .w = options.icon_size, .h = options.icon_size },
             .max_size_content = .{ .w = options.icon_size, .h = options.icon_size },
@@ -525,7 +525,7 @@ fn signalBars(src: std.builtin.SourceLocation, signal: Signal, enabled: bool) vo
     defer bars.deinit();
     for (0..4) |index| {
         const height: f32 = @floatFromInt((index + 1) * 4);
-        const bar = dvui.box(@src(), .{}, .{
+        const bar = theme.surface.box(@src(), .{}, .{
             .id_extra = index,
             .min_size_content = .{ .w = 4, .h = height },
             .max_size_content = .{ .w = 4, .h = height },

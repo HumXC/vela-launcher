@@ -31,7 +31,6 @@ pub fn controlText(src: std.builtin.SourceLocation, value: []const u8, options: 
     layout.deinit();
 }
 
-
 pub const tooltip_hover_delay_us = style.feedback.tooltip_delay_us;
 pub const tooltip_gap_px = style.feedback.tooltip_gap;
 
@@ -172,7 +171,6 @@ pub fn text(src: std.builtin.SourceLocation, value: []const u8, color: dvui.Colo
 pub fn emptyState(src: std.builtin.SourceLocation, value: []const u8) void {
     text(src, value, theme.colors.muted);
 }
-
 
 pub const FormAction = enum { none, save, cancel };
 pub const FormOptions = struct {
@@ -980,11 +978,10 @@ pub fn toggle(src: std.builtin.SourceLocation, value: *bool, name: []const u8, o
     const changed = enabled and control.clicked();
     if (changed) value.* = !value.*;
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (value.*) .ak_true else .ak_false);
-    const knob = dvui.box(@src(), .{}, .{ .rect = .{ .x = if (value.*) style.sizing.switch_width - style.sizing.switch_inset - style.sizing.switch_knob else style.sizing.switch_inset, .y = style.sizing.switch_inset, .w = style.sizing.switch_knob, .h = style.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(style.sizing.switch_knob / 2), .color_fill = .{ .color = style.colors.foreground } });
+    const knob = theme.surface.box(@src(), .{}, .{ .rect = .{ .x = if (value.*) style.sizing.switch_width - style.sizing.switch_inset - style.sizing.switch_knob else style.sizing.switch_inset, .y = style.sizing.switch_inset, .w = style.sizing.switch_knob, .h = style.sizing.switch_knob }, .padding = R.all(0), .margin = R.all(0), .background = true, .border = R.all(0), .corners = .all(style.sizing.switch_knob / 2), .color_fill = .{ .color = style.colors.foreground } });
     knob.deinit();
     return changed;
 }
-
 
 const scrollbar_reveal_ns: i128 = 1_200 * std.time.ns_per_ms;
 const scrollbar_edge_px: f32 = 24;

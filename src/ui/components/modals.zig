@@ -152,34 +152,84 @@ pub fn modalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_h
     return fixedModalPanel(src, name, requested_height, open_flag, 0);
 }
 
+const modal_backdrop_settle_ns: i128 = 120 * std.time.ns_per_ms;
 
 const ModalBackdropState = struct {
     generation: u32 = 1,
     last_region: dvui.Rect.Physical = .{},
     last_sig: u64 = 0,
+    last_move_ns: i128 = 0,
+    resize_dirty: bool = false,
 };
 
-fn drawCachedModalBackdrop(window: *dvui.FloatingWindowWidget) void {
-    const region = window.data().rectScale();
+fn drawModalPanelSurface(window: *dvui.FloatingWindowWidget) void {
+    if (window.init_options.modal and !dvui.firstFrame(window.data().id)) {
+        var col = window.options.color(.text).toColor();
+        col.a = window.init_options.modal_alpha orelse (if (dvui.themeGet().dark) 60 else 80);
+        dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = col } });
+    }
+
+    // FloatingWindowWidget.drawBackground() initializes the internal vertical
+    // BoxWidget that owns modal padding and child stacking; mirror that setup
+    // here while replacing BoxWidget.drawBackground() with Vela's AA surface.
+    window.layout = @as(dvui.BoxWidget, undefined);
+    window.layout.?.init(@src(), .{ .dir = .vertical }, window.options.override(.{ .expand = .both, .name = "Box" }));
+
+    const region = window.layout.?.data().borderRectScale();
     const sig = theme.backdropSignature();
+    const now = dvui.frameTimeNS();
+    const first = dvui.firstFrame(window.data().id);
     const state = dvui.dataGetPtrDefault(null, window.data().id, "_vela_modal_bg_cache", ModalBackdropState, .{});
-    const changed = dvui.firstFrame(window.data().id) or
-        state.last_sig != sig or
-        @abs(state.last_region.x - region.r.x) > 0.5 or
+    const moved = @abs(state.last_region.x - region.r.x) > 0.5 or
         @abs(state.last_region.y - region.r.y) > 0.5 or
         @abs(state.last_region.w - region.r.w) > 0.5 or
         @abs(state.last_region.h - region.r.h) > 0.5;
-    if (changed) {
+
+    if (first or state.last_sig != sig) {
         state.generation +%= 1;
         if (state.generation == 0) state.generation = 1;
         state.last_region = region.r;
         state.last_sig = sig;
+        state.resize_dirty = false;
+    } else if (moved) {
+        // Defer expensive GPU->CPU backdrop readback while the window is
+        // actively resizing; fall back to the fast GPU wallpaper/fill path
+        // until geometry settles.
+        state.last_region = region.r;
+        state.last_move_ns = now;
+        state.resize_dirty = true;
+        dvui.timer(window.data().id.update("modal-bg-settle"), @intCast(@divTrunc(modal_backdrop_settle_ns, std.time.ns_per_us)));
+    } else if (state.resize_dirty) {
+        const elapsed = now - state.last_move_ns;
+        if (elapsed >= modal_backdrop_settle_ns) {
+            state.generation +%= 1;
+            if (state.generation == 0) state.generation = 1;
+            state.resize_dirty = false;
+        } else {
+            const remaining_us = std.math.clamp(@divTrunc(modal_backdrop_settle_ns - elapsed, std.time.ns_per_us), 1, std.math.maxInt(i32));
+            dvui.timer(window.data().id.update("modal-bg-settle"), @intCast(remaining_us));
+        }
     }
-    theme.modalBackdropCached(region, window.options.cornersGet(), .{
-        .id = window.data().id,
-        .generation = state.generation,
-        .capture_region = region.r,
-    });
+
+    if (state.resize_dirty) {
+        theme.floatingPanelBackground(
+            window.layout.?.data(),
+            window.options.cornersGet(),
+            theme.colors.control_outline,
+            false,
+        );
+    } else {
+        theme.floatingPanelBackgroundCached(
+            window.layout.?.data(),
+            window.options.cornersGet(),
+            theme.colors.control_outline,
+            .{
+                .id = window.data().id,
+                .generation = state.generation,
+                .capture_region = region.r,
+            },
+        );
+    }
 }
 
 fn fixedModalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_height: f32, open_flag: ?*bool, id_extra: usize) *dvui.FloatingWindowWidget {
@@ -207,8 +257,7 @@ fn fixedModalPanel(src: std.builtin.SourceLocation, name: []const u8, requested_
         .label = .{ .text = name },
     });
     window.processEventsBefore();
-    drawCachedModalBackdrop(window);
-    window.drawBackground();
+    drawModalPanelSurface(window);
     // FloatingWindow defaults to dragging on all unused panel space.
     window.dragAreaSet(.{});
     if (open_flag) |flag| {
@@ -273,8 +322,7 @@ pub fn fullscreenModal(
         .label = .{ .text = name },
     });
     window.processEventsBefore();
-    drawCachedModalBackdrop(window);
-    window.drawBackground();
+    drawModalPanelSurface(window);
     window.dragAreaSet(.{});
 
     const first = dvui.firstFrame(window.data().id);

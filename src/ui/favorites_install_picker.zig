@@ -335,14 +335,14 @@ fn drawGroupSection(
                 .margin = R.all(0),
                 .border = R.all(0),
                 .corners = .all(theme.controlRadius()),
-                .background = false,
+                .background = true,
                 .color_fill = .{ .color = dvui.Color.transparent },
                 .color_fill_hover = .{ .color = theme.colors.selected_surface },
                 .color_fill_press = .{ .color = theme.colors.pressed_surface },
             });
             defer toggle.deinit();
             toggle.processEvents();
-            if (toggle.hovered() or toggle.pressed()) toggle.drawBackground();
+            if (toggle.hovered() or toggle.pressed()) theme.surface.buttonBackground(&toggle);
             {
                 const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
                     .expand = .horizontal,
@@ -435,13 +435,13 @@ fn drawGroupSection(
             .color_fill = .{ .color = if (selected) theme.colors.selected_surface else theme.colors.sidebar },
             .color_fill_hover = .{ .color = if (interactive or selected) theme.colors.selected_surface else theme.colors.sidebar },
             .color_fill_press = .{ .color = if (interactive) theme.colors.pressed_surface else if (selected) theme.colors.selected_surface else theme.colors.sidebar },
-            .color_border = .{ .color = if (selected) theme.colors.accent else theme.colors.outline },
+            .color_border = .{ .color = dvui.Color.transparent },
             .tab_index = if (interactive) null else 0,
         });
         defer card.deinit();
 
         if (interactive) card.processEvents();
-        theme.surface.buttonBackground(&card);
+        theme.surface.buttonFill(&card);
 
         const visible = !card.data().borderRectScale().r.intersect(dvui.clipGet()).empty();
         const bitmap: ?*const resource_icons.Bitmap = if (icon_cache) |cache| blk: {
@@ -514,17 +514,26 @@ fn drawGroupSection(
                 });
             }
 
-            dvui.labelNoFmt(@src(), favorites_view.kindLabel(item.kind), .{ .align_y = 0.5 }, .{
-                .font = theme.captionFont(),
-                .color_text = .{ .color = theme.colors.muted },
-                .gravity_y = 0.5,
-                .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 },
-                .margin = .{ .w = 4 },
-                .border = R.all(1),
-                .corners = .all(theme.controlRadius()),
-                .background = false,
-                .color_border = .{ .color = theme.colors.outline },
-            });
+            {
+                const kind_badge = theme.surface.box(@src(), .{}, .{
+                    .gravity_y = 0.5,
+                    .padding = .{ .x = 6, .w = 6, .y = 1, .h = 1 },
+                    .margin = .{ .w = 4 },
+                    .border = R.all(1),
+                    .corners = .all(theme.controlRadius()),
+                    .background = false,
+                    .color_border = .{ .color = theme.colors.outline },
+                    .role = .none,
+                });
+                defer kind_badge.deinit();
+                dvui.labelNoFmt(@src(), favorites_view.kindLabel(item.kind), .{ .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            }
 
             components.selectionCheck(@src(), .{
                 .selected = selected,
@@ -533,7 +542,7 @@ fn drawGroupSection(
             });
         }
 
-        theme.drawCardOutline(card.data(), card.focused());
+        theme.drawCardOutline(card.data(), selected or card.focused());
         if (interactive and card.clicked()) {
             state.setSelected(a, item.provider, item.project_id, !selected);
         }

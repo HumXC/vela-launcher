@@ -322,7 +322,7 @@ fn drawPaletteCard(
         const content = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .height(24), .padding = .all(0), .margin = .all(0) });
         defer content.deinit();
         for ([_]u32{ palette.background, palette.surface, palette.accent }, 0..) |color, color_index| {
-            const swatch = dvui.box(@src(), .{}, .{ .id_extra = color_index, .min_size_content = .{ .w = 6, .h = 24 }, .padding = .all(0), .margin = .{ .w = if (color_index == 2) 10 else 0 }, .background = true, .color_fill = .{ .color = background.rgb(color) }, .corners = .all(3) });
+            const swatch = theme.surface.box(@src(), .{}, .{ .id_extra = color_index, .min_size_content = .{ .w = 6, .h = 24 }, .padding = .all(0), .margin = .{ .w = if (color_index == 2) 10 else 0 }, .background = true, .color_fill = .{ .color = background.rgb(color) }, .corners = .all(3) });
             swatch.deinit();
         }
         dvui.labelNoFmt(@src(), label, .{}, .{ .font = theme.bodyFont(), .padding = .all(0), .margin = .all(0), .gravity_y = 0.5, .role = .none, .tab_index = 0 });
@@ -415,7 +415,7 @@ fn drawDynamicControls(ui: *Ui, available: f32) void {
         components.fieldLabel(@src(), i18n.t().appearance.current_seed);
         const row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = .all(0), .margin = .{ .h = 16 } });
         defer row.deinit();
-        const swatch = dvui.box(@src(), .{}, .{
+        const swatch = theme.surface.box(@src(), .{}, .{
             .min_size_content = .{ .w = 32, .h = 32 },
             .padding = .all(0),
             .margin = .{ .w = 10 },
@@ -540,7 +540,7 @@ fn drawBackgroundControls(ui: *Ui) void {
                 const preset = appearance.presets[index];
                 const color = appearance.palette(preset).background;
                 var control: dvui.ButtonWidget = undefined;
-                control.init(@src(), .{}, .{ .id_extra = index, .label = .{ .text = appearance.presetName(preset) }, .min_size_content = .{ .w = 34, .h = 34 }, .padding = .all(4), .margin = .{ .w = 6 }, .border = .all(1), .corners = .all(6), .background = true, .color_fill = .{ .color = background.rgb(color) }, .color_fill_hover = .{ .color = background.rgb(color) }, .color_fill_press = .{ .color = background.rgb(color) }, .color_border = .{ .color = if (ui.draft.background_color == color) theme.colors.accent else theme.colors.control_outline } });
+                control.init(@src(), .{}, .{ .id_extra = index, .label = .{ .text = appearance.presetName(preset) }, .min_size_content = .{ .w = 34, .h = 34 }, .padding = .all(4), .margin = .{ .w = 6 }, .border = .all(1), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = background.rgb(color) }, .color_fill_hover = .{ .color = background.rgb(color) }, .color_fill_press = .{ .color = background.rgb(color) }, .color_border = .{ .color = if (ui.draft.background_color == color) theme.colors.accent else theme.colors.control_outline } });
                 defer control.deinit();
                 if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetSelected(node, ui.draft.background_color == color);
                 control.processEvents();
@@ -556,7 +556,7 @@ fn drawBackgroundControls(ui: *Ui) void {
         components.fieldLabel(@src(), ap.bg_image_label);
         const available = dvui.parentGet().data().contentRect().w;
         const thumbnail_width = @min(160, @max(96, available * 0.28));
-        const image_area = dvui.box(@src(), .{ .dir = .horizontal }, .{ .tag = "theme-image-status", .expand = .horizontal, .max_size_content = .width(0), .padding = .all(12), .margin = .{ .h = 12 }, .background = true, .color_fill = .{ .color = theme.colors.inset }, .corners = .all(theme.cardRadius()) });
+        const image_area = theme.panel(@src(), .{ .dir = .horizontal }, .{ .tag = "theme-image-status", .expand = .horizontal, .max_size_content = .width(0), .padding = .all(12), .margin = .{ .h = 12 }, .background = true, .color_fill = .{ .color = theme.colors.inset }, .corners = .all(theme.cardRadius()) });
         {
             defer image_area.deinit();
             if (ui.preview_image.image) |image| {

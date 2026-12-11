@@ -314,7 +314,7 @@ fn drawDetail(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: [
     }
 }
 fn pendingVersion(src: std.builtin.SourceLocation, width: f32, message: []const u8) void {
-    const placeholder = plain(src, .horizontal, .{ .expand = .none, .rect = .{ .w = width, .h = theme.sizing.control_height }, .padding = .{ .x = 12, .w = 12 }, .border = .all(theme.sizing.control_border), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.colors.surface }, .color_border = .{ .color = theme.colors.outline } });
+    const placeholder = theme.panel(src, .{ .dir = .horizontal }, .{ .expand = .none, .rect = .{ .w = width, .h = theme.sizing.control_height }, .padding = .{ .x = 12, .w = 12 }, .margin = .all(0), .border = .all(theme.sizing.control_border), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.colors.surface }, .color_border = .{ .color = theme.colors.outline } });
     defer placeholder.deinit();
     dvui.labelNoFmt(@src(), message, .{}, .{ .font = theme.bodyFont(), .gravity_y = 0.5, .padding = .all(0), .margin = .all(0), .color_text = .{ .color = theme.colors.muted } });
 }
@@ -332,7 +332,7 @@ fn dependencyDisplayName(ui: *const state.Ui, dep: providers.Dependency, version
     return if (ui.job != .idle or !ui.proposal_current) i18n.t().resources.dep_loading else i18n.t().resources.dep_unknown;
 }
 fn dependencyInclude(src: std.builtin.SourceLocation, value: *bool, ready: bool, index: usize) bool {
-    const slot = plain(src, .horizontal, .{ .expand = .none, .rect = .{ .w = 104, .h = theme.sizing.control_height }, .border = .all(theme.sizing.control_border), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.colors.surface }, .color_border = .{ .color = if (value.*) theme.colors.accent else theme.colors.control_outline } });
+    const slot = theme.panel(src, .{ .dir = .horizontal }, .{ .expand = .none, .rect = .{ .w = 104, .h = theme.sizing.control_height }, .padding = .all(0), .margin = .all(0), .border = .all(theme.sizing.control_border), .corners = .all(theme.controlRadius()), .background = true, .color_fill = .{ .color = theme.colors.surface }, .color_border = .{ .color = if (value.*) theme.colors.accent else theme.colors.control_outline } });
     defer slot.deinit();
     const opts = components.checkboxOptions(i18n.t().resources.include_label, .{ .tag = fmt("resource-dep-include-{d}", .{index}) }).override(.{ .expand = .none, .rect = .{ .w = 102, .h = 46 }, .min_size_content = .height(0), .max_size_content = .width(102), .margin = .all(0), .padding = .{ .x = 11, .w = 11 }, .border = .all(0), .corners = .all(4), .background = false });
     const checkbox_src = @src();

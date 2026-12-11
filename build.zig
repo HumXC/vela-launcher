@@ -86,6 +86,13 @@ pub fn build(b: *std.Build) void {
     });
     const allocation_run = b.addRunArtifact(allocation_tests);
     b.step("test-allocations", "Test exhaustive OOM injection and leak diagnostics").dependOn(&allocation_run.step);
+    const ui_surface_guard_tests = b.addTest(.{
+        .name = "test-ui-surface-guard",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/ui_surface_guard_tests.zig"), .target = target, .optimize = optimize }),
+    });
+    const ui_surface_guard_run = b.addRunArtifact(ui_surface_guard_tests);
+    ui_surface_guard_run.setCwd(b.path("."));
+    b.step("test-ui-surface-guard", "Verify UI rounded surfaces and outlines use custom AA helpers").dependOn(&ui_surface_guard_run.step);
     const file_picker_tests = b.addTest(.{
         .name = "test-file-picker",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/ui/file_picker.zig"), .target = target, .optimize = optimize }),

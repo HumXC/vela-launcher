@@ -362,12 +362,12 @@ fn drawCandidateCard(
         .color_fill = .{ .color = if (selected) theme.colors.selected_surface else theme.colors.sidebar },
         .color_fill_hover = .{ .color = theme.colors.selected_surface },
         .color_fill_press = .{ .color = theme.colors.pressed_surface },
-        .color_border = .{ .color = if (selected) theme.colors.accent else theme.colors.outline },
+        .color_border = .{ .color = dvui.Color.transparent },
     });
     defer card.deinit();
 
     if (interactive) card.processEvents();
-    theme.surface.buttonBackground(&card);
+    theme.surface.buttonFill(&card);
 
     const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
         .expand = .horizontal,
@@ -442,7 +442,7 @@ fn drawCandidateCard(
         .gravity_y = 0.5,
     });
 
-    theme.drawCardOutline(card.data(), card.focused());
+    theme.drawCardOutline(card.data(), selected or card.focused());
     if (interactive and card.clicked()) {
         state.setSelected(c.local_path, !selected);
     }

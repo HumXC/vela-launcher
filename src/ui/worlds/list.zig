@@ -439,7 +439,7 @@ fn drawBackups(ui: *Ui, source: config.Instance, selected_world: ?worlds.World, 
     defer list.deinit();
     for (backups) |backup| {
         if (!backupMatchesFilter(backup, selected_world, live_worlds)) continue;
-        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        const row = theme.surface.box(@src(), .{ .dir = .horizontal }, .{
             .id_extra = @as(usize, @truncate(std.hash.Wyhash.hash(@backingInt(backup.part), backup.id))),
             .tag = fmt("world-backup-item-{s}-{s}", .{ backup.id, @tagName(backup.part) }),
             .expand = .horizontal,

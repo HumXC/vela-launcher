@@ -29,7 +29,6 @@ const server_manager = @import("../application/server_manager.zig");
 const servers_view = @import("servers_view.zig");
 const logs_view = @import("logs_view.zig");
 const tasks_view = @import("tasks_view.zig");
-const toast = @import("toast.zig");
 const worlds_manager = @import("../application/worlds_manager.zig");
 const worlds_view = @import("worlds_view.zig");
 const accounts_manager = @import("../application/accounts_manager.zig");
@@ -307,6 +306,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     var pending: ?state.Msg = null;
     var command: ?tools.Command = null;
     var requested_launch: ?home_tiles_view.OwnedLaunchTarget = null;
+    var task_action: ?tasks_view.DrawerAction = null;
     if (model.panel == .home) {
         const launch_disabled = gates.instances or gates.content or services.java_download.isDeleting();
         home_tiles_view.draw(home_ui, .{
@@ -320,6 +320,8 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             .servers = services.servers,
             .worlds = services.worlds,
             .paths = services.paths,
+            .tasks = services.tasks,
+            .task_action_out = &task_action,
             .allow_mutations = services.allow_mutations,
             .launch_disabled = launch_disabled,
             .selection_enabled = !gates.instances,
@@ -393,7 +395,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         };
         if (root.showSecond()) try content(model, snapshot, &pending, manager, java_ui, launcher, services);
     }
-    if (try tasks_view.drawDrawer(services.tasks)) |drawer_action| switch (drawer_action) {
+    if (task_action) |drawer_action| switch (drawer_action) {
         .open_instance => |instance_id| {
             if (services.instances_ui) |ui| ui.queue(.select, instance_id);
             model.panel = .instances;
@@ -449,7 +451,6 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             }
         },
     };
-    toast.draw(tasks_view.drawerRightInset());
     if (services.packs) |packs| @import("pack_view.zig").dialogs(&packs.ui, try packs.presentation(dvui.currentWindow().arena()), services.allow_mutations);
     if (model.panel == .mods) if (services.mods) |controller| if (services.mods_ui) |ui| if (services.content) |backend| try mods_page.dialogsWithUpdater(model, services.configuration.snapshot(), controller, ui, backend, !gates.content, services.content_updater);
     if (services.instances_ui) |ui| if (ui.manage_requested) {
@@ -810,7 +811,7 @@ fn sidebar(model: *state.Model, pending: *?state.Msg, document: *const config.Do
         player.init(@src(), .{ .draw_focus = false }, .{ .tag = "sidebar-player", .expand = .horizontal, .min_size_content = .{ .h = row_height }, .max_size_content = .width(0), .padding = .{ .x = theme.style.cards.sidebar_account_padding_x - 1, .w = theme.style.cards.sidebar_account_padding_x - 1, .y = theme.style.cards.sidebar_account_padding_y - 1, .h = theme.style.cards.sidebar_account_padding_y - 1 }, .margin = R.all(0), .border = R.all(1), .corners = .all(theme.cardRadius()), .color_fill = .{ .color = theme.colors.sidebar }, .color_border = .{ .color = dvui.Color.transparent }, .label = .{ .text = i18n.t().home.choose_player } });
         defer player.deinit();
         player.processEvents();
-        theme.surface.buttonBackground(&player);
+        theme.surface.buttonFill(&player);
         {
             const identity = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = row_height }, .padding = R.all(0), .margin = R.all(0) });
             defer identity.deinit();
@@ -908,7 +909,7 @@ fn drawAccountAvatar(account: ?config.Account, avatars: ?*avatar_manager.Manager
             avatar_image.draw(@src(), &face);
             return;
         } else |_| {}
-        const badge = dvui.box(@src(), .{}, .{
+        const badge = theme.surface.box(@src(), .{}, .{
             .expand = .both,
             .padding = R.all(0),
             .margin = R.all(0),
@@ -922,7 +923,7 @@ fn drawAccountAvatar(account: ?config.Account, avatars: ?*avatar_manager.Manager
         dvui.labelNoFmt(@src(), accountInitial(account), .{ .align_x = 0.5, .align_y = 0.5 }, .{ .gravity_x = 0.5, .gravity_y = 0.5, .font = theme.fontSized(theme.typography.avatar), .color_text = .{ .color = theme.style.colors.on_accent }, .padding = R.all(0), .margin = R.all(0), .background = false });
         return;
     }
-    const placeholder = dvui.box(@src(), .{}, .{
+    const placeholder = theme.surface.box(@src(), .{}, .{
         .expand = .both,
         .padding = R.all(0),
         .margin = R.all(0),

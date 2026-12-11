@@ -41,6 +41,11 @@ const game_group_tile_kinds = [_]home_tiles.Kind{
     .game_options,
 };
 
+const widget_tile_kinds = [_]home_tiles.Kind{
+    .tasks,
+    .notifications,
+};
+
 const other_feature_tile_kinds = [_]home_tiles.Kind{
     .logs,
     .settings,
@@ -74,7 +79,8 @@ pub fn drawBlankAreaContextMenu(
 
     const idx_quick_launch = combo_tile_kinds.len;
     const idx_game_group = idx_quick_launch + 1;
-    const idx_other_start = idx_game_group + 1;
+    const idx_widget_start = idx_game_group + 1;
+    const idx_other_start = idx_widget_start + widget_tile_kinds.len;
     const idx_new_page = idx_other_start + other_feature_tile_kinds.len;
 
     var items: [idx_new_page + 1]components.ContextMenuItem = undefined;
@@ -104,12 +110,23 @@ pub fn drawBlankAreaContextMenu(
         .children = &game_children,
     };
 
+    for (widget_tile_kinds, 0..) |kind, i| {
+        const meta = featureMeta(kind);
+        items[idx_widget_start + i] = .{
+            .label = meta.label,
+            .icon = meta.icon,
+            .enabled = ctx.allow_mutations,
+            .separator_before = i == 0,
+        };
+    }
+
     for (other_feature_tile_kinds, 0..) |kind, i| {
         const meta = featureMeta(kind);
         items[idx_other_start + i] = .{
             .label = meta.label,
             .icon = meta.icon,
             .enabled = ctx.allow_mutations,
+            .separator_before = i == 0,
         };
     }
 
@@ -161,7 +178,9 @@ pub fn drawBlankAreaContextMenu(
         const child_idx = res.picked_child orelse return;
         if (child_idx >= game_group_tile_kinds.len) return;
         break :blk game_group_tile_kinds[child_idx];
-    } else if (picked >= idx_other_start and picked < idx_new_page)
+    } else if (picked >= idx_widget_start and picked < idx_other_start)
+        widget_tile_kinds[picked - idx_widget_start]
+    else if (picked >= idx_other_start and picked < idx_new_page)
         other_feature_tile_kinds[picked - idx_other_start]
     else
         return;
@@ -214,7 +233,7 @@ pub fn drawPaginationBar(ui: *Ui, page_count: usize, rect: R, compact: bool) voi
             .label = .{ .text = fmt("{d}", .{p + 1}) },
         });
         dot.processEvents();
-        dot.drawBackground();
+        theme.surface.buttonBackground(&dot);
         if (dot.clicked()) ui.goToPage(p, page_count);
         dot.deinit();
     }

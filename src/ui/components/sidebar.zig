@@ -249,7 +249,7 @@ pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Ins
         const dot_gap: f32 = 4;
         const status_w = @min(content_width * 0.48, dot_size + dot_gap + badge_font.textSize(status_text).w);
         const status_x = @max(0, content_width - status_w);
-        const dot = dvui.box(@src(), .{}, .{
+        const dot = theme.surface.box(@src(), .{}, .{
             .rect = .{ .x = status_x, .y = (title_height - dot_size) / 2, .w = dot_size, .h = dot_size },
             .padding = R.all(0),
             .margin = R.all(0),
@@ -291,7 +291,7 @@ pub fn sidebarInstanceItem(src: std.builtin.SourceLocation, instance: config.Ins
         const badge_w = @min(content_width * 0.48, badge_font.textSize(badge_label).w + 2 * badge_pad_x + 2);
         const badge_x = @max(0, content_width - badge_w);
         const badge_y = detail_y + (detail_height - badge_height) / 2;
-        const pill = dvui.box(@src(), .{}, .{
+        const pill = theme.surface.box(@src(), .{}, .{
             .rect = .{ .x = badge_x, .y = badge_y, .w = badge_w, .h = badge_height },
             .padding = R.all(0),
             .margin = R.all(0),

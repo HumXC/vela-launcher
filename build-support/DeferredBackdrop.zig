@@ -106,7 +106,19 @@ pub fn draw(options: Options) !void {
                 return;
             }
         }
-        try captureAndBlur(win, state, options.region.s, capture, radius, offset, &entry.texture);
+        captureAndBlur(win, state, options.region.s, capture, radius, offset, &entry.texture) catch |err| switch (err) {
+            // Backbuffer size can lag behind logical resize on Wayland/SDL3.
+            // Keep the previous cached texture (if any) instead of spamming errors.
+            error.TextureRead => {
+                if (entry.texture) |stale_tex| {
+                    const previous_snap = dvui.snapToPixelsSet(false);
+                    defer _ = dvui.snapToPixelsSet(previous_snap);
+                    try dvui.renderTexture(dvui.Texture.cast(stale_tex), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = entry.capture });
+                }
+                return;
+            },
+            else => return err,
+        };
         entry.generation = cache_opts.generation;
         entry.radius = radius;
         entry.capture = capture;
@@ -119,7 +131,10 @@ pub fn draw(options: Options) !void {
     if (state.used == state.textures.items.len) try state.textures.append(win.gpa, null);
     const slot = &state.textures.items[state.used];
     state.used += 1;
-    try captureAndBlur(win, state, options.region.s, capture, radius, offset, slot);
+    captureAndBlur(win, state, options.region.s, capture, radius, offset, slot) catch |err| switch (err) {
+        error.TextureRead => return,
+        else => return err,
+    };
     const previous_snap = dvui.snapToPixelsSet(false);
     defer _ = dvui.snapToPixelsSet(previous_snap);
     try dvui.renderTexture(dvui.Texture.cast(slot.*.?), options.region, .{ .corners = resolved, .fade = fade, .uv_rect = capture });

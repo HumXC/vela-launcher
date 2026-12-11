@@ -177,7 +177,7 @@ fn drawToggleRow(src: std.builtin.SourceLocation, value: *bool, name: []const u8
     const changed = enabled and control.clicked();
     if (changed) value.* = !value.*;
     if (control.data().accesskit_node()) |node| dvui.AccessKit.nodeSetToggled(node, if (value.*) .ak_true else .ak_false);
-    const knob = dvui.box(@src(), .{}, .{
+    const knob = theme.surface.box(@src(), .{}, .{
         .rect = .{
             .x = if (value.*) theme.sizing.switch_width - theme.sizing.switch_inset - theme.sizing.switch_knob else theme.sizing.switch_inset,
             .y = theme.sizing.switch_inset,

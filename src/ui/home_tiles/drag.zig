@@ -41,7 +41,7 @@ pub fn drawGridGuides(grid_phys: dvui.Rect.Physical, cell_w: f32, cell_h: f32, g
             const r_local = tileRectFor(col, row, 1, 1, cell_w, cell_h, gap, 0);
             const r_nat: R = .{ .x = grid_nat.x + r_local.x, .y = grid_nat.y + r_local.y, .w = r_local.w, .h = r_local.h };
             const r_phys = scale.rectToPhysical(r_nat);
-            r_phys.stroke(.all(theme.cardRadius() * scale.s), .{ .thickness = 1.0 * scale.s, .color = .{ .color = guide_col }, .closed = true });
+            theme.surface.outlineRect(.{ .r = r_phys, .s = scale.s }, .all(theme.cardRadius()), 1.0, .{ .color = guide_col });
         }
     }
 }
@@ -56,9 +56,9 @@ pub fn drawSnapPreview(preview: home_tiles.PlacementPreview, grid_phys: dvui.Rec
     fill_col.a = 42;
     var stroke_col = if (preview.valid) theme.colors.accent else theme.style.colors.danger;
     stroke_col.a = 210;
-    const rad = theme.cardRadius() * scale.s;
-    r_phys.fill(.all(rad), .{ .color = .{ .color = fill_col } });
-    r_phys.stroke(.all(rad), .{ .thickness = 2.0 * scale.s, .color = .{ .color = stroke_col }, .closed = true });
+    const rs: dvui.RectScale = .{ .r = r_phys, .s = scale.s };
+    theme.surface.fill(rs, .all(theme.cardRadius()), .{ .color = fill_col });
+    theme.surface.outlineRect(rs, .all(theme.cardRadius()), 2.0, .{ .color = stroke_col });
 }
 
 pub fn drawResizeHandleGrip(tile_phys: dvui.Rect.Physical, active: bool) void {

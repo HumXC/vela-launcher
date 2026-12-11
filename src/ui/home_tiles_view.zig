@@ -32,6 +32,8 @@ const drawAccountTile = render.drawAccountTile;
 const drawGameTile = render.drawGameTile;
 const drawLaunchTile = render.drawLaunchTile;
 const drawQuickLaunchTile = render.drawQuickLaunchTile;
+const drawTasksTile = render.drawTasksTile;
+const drawNotificationsTile = render.drawNotificationsTile;
 const drawFeatureTile = render.drawFeatureTile;
 const tileRectFor = drag.tileRectFor;
 const drawGridGuides = drag.drawGridGuides;
@@ -141,6 +143,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const scale = dvui.windowRectScale();
     const grid_nat = scale.rectFromPhysical(grid_phys);
     const mouse_phys = dvui.currentWindow().mouse_pt;
+    var wheel_over_container = false;
 
     for (page.tiles) |tile| {
         const is_active_drag = ui.drag.isDragging() and ui.drag.tile_id == tile.id;
@@ -197,6 +200,16 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                         ui.ql_editor.openExisting(ui.current_page, tile);
                     }
                 }
+            },
+            .tasks => {
+                if (tile_phys.contains(mouse_phys)) wheel_over_container = true;
+                if (drawTasksTile(tile, tile_rect, ctx.tasks, allow_click)) |act| {
+                    if (ctx.task_action_out) |out| out.* = act;
+                }
+            },
+            .notifications => {
+                if (tile_phys.contains(mouse_phys)) wheel_over_container = true;
+                drawNotificationsTile(tile, tile_rect, allow_click);
             },
             else => {
                 if (drawFeatureTile(tile, tile_rect) and allow_click) {
@@ -257,7 +270,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                     ui.goToPage(ui.current_page + 1, current_pages_len);
                     break;
                 }
-            } else if (hs.wheel_paging and event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
+            } else if (hs.wheel_paging and !wheel_over_container and event.evt == .mouse and event.evt.mouse.action == .wheel_y) {
                 if (dvui.eventMatch(event, .{ .id = root.data().id, .r = grid_phys })) {
                     const dy = if (hs.wheel_invert) -event.evt.mouse.action.wheel_y else event.evt.mouse.action.wheel_y;
                     if (dy < 0 and ui.current_page + 1 < current_pages_len) {
