@@ -83,6 +83,7 @@ stdenv.mkDerivation {
     export ZIG_LOCAL_PKG_DIR=${deps}
     # Keep bundled-library defaults; the Nix sandbox provides offline isolation.
     zig build compile-app \
+      ${lib.optionalString stdenv.hostPlatform.isLinux "-Dtarget=${stdenv.hostPlatform.parsed.cpu.name}-linux-gnu.2.35"} \
       ${lib.optionalString stdenv.hostPlatform.isDarwin "-Dmacos-sdk=${apple-sdk.sdkroot} -Dtarget=${stdenv.hostPlatform.parsed.cpu.name}-macos.${stdenv.hostPlatform.darwinMinVersion} --search-prefix ${lib.getLib libiconv} --search-prefix ${lib.getDev libiconv}"} \
       -Doptimize=ReleaseSmall -Dcpu=baseline -j2 --prefix "$TMPDIR/vela-install"
     runHook postBuild

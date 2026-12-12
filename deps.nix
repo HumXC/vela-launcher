@@ -376,6 +376,13 @@ linkFarm "zig-packages" [
     };
   }
   {
+    name = "N-V-__8AAKpkVwB6Y8Yz3V7fL13mWfzHlBF2uGQWSQ1dFrpG";
+    path = fetchzip {
+      url = "https://github.com/material-foundation/material-color-utilities/archive/fac5217ed82f8e9674d4b23e590afd33862fcd2b.tar.gz";
+      hash = "sha256-xn5+0T0QwGl5T/xztCsEYyNJhJS5pr7SXqNRpGuqRzc=";
+    };
+  }
+  {
     name = "N-V-__8AAKtlAgAAqwksheZkCSajEEPpi2XivNet-_3hZyz2";
     path = fetchzip {
       url = "https://gitlab.freedesktop.org/xorg/lib/libxcursor/-/archive/libXcursor-1.2.3/libxcursor-libXcursor-1.2.3.tar.gz";
@@ -623,6 +630,16 @@ linkFarm "zig-packages" [
       # Match flake prefetch: hash Git blobs without checkout conversions.
       postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-Kwa87ZpLaqe+iTBWEwDduu19h6mjBEDMggN1wz1Bqu4=";
+    };
+  }
+  {
+    name = "mcu_zig-0.1.0-csF9oq4rAQBCaGTgEYllfFPLEcZBkvcyXwQIdZCkuu3W";
+    path = fetchgit {
+      url = "https://github.com/Nalume-Desktop/mcu-zig";
+      rev = "0f93e612cb9f8c4cdb6dbf2e3e5b1583e53b17e5";
+      # Match flake prefetch: hash Git blobs without checkout conversions.
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      hash = "sha256-fHNkmWl/bvAGTzwO/W76u584Ioa3E5rlBnj+zLReM1s=";
     };
   }
   {

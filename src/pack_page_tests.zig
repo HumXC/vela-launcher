@@ -77,7 +77,7 @@ test "pack online prepare shows a task then confirms or reports failure and canc
         try std.testing.expect(download.entered.load(.acquire));
         const pending = try page.presentation(arena.allocator());
         try std.testing.expectEqual(.working, pending.task);
-        try std.testing.expectEqualStrings("正在下载整合包归档", pending.stage);
+        try std.testing.expectEqualStrings("正在下载整合包归档", pending.stage.?);
         try std.testing.expectEqual(@as(usize, 1), pending.details.file_count);
         try std.testing.expectEqualStrings("fixture.mrpack", pending.details.files[0].name());
         try std.testing.expectEqual(.downloading, pending.details.files[0].state);
