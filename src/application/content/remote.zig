@@ -90,6 +90,7 @@ pub fn fetchCfVersions(job: *Job, project_id: []const u8, file_id: ?[]const u8, 
         if (compatibleKind(version, job.instance, kind)) {
             try out.append(a, try clone(providers.Version, a, version));
         }
+        // Leave incompatible explicit file_id results empty so dependency probing can surface a missing/incompatible candidate instead of aborting.
     }
     return try out.toOwnedSlice(a);
 }

@@ -2083,14 +2083,13 @@ fn drawCarouselOverlayIconButton(
     return clicked;
 }
 
-fn advanceCarousel(state: *tiles_state.CarouselTileState, target: usize, dir: i8, now_ns: i128) void {
+fn advanceCarousel(state: *tiles_state.CarouselTileState, target: usize, now_ns: i128) void {
     if (state.index == target) {
         state.last_advance_ns = now_ns;
         return;
     }
     state.prev_index = state.index;
     state.index = target;
-    state.transition_dir = dir;
     state.transition_start_ns = now_ns;
     state.last_advance_ns = now_ns;
     dvui.refresh(null, @src(), null);
@@ -2353,7 +2352,7 @@ pub fn drawNewsCarouselTile(
             const elapsed = @max(now_ns - state.last_advance_ns, 0);
             if (elapsed >= interval_ns) {
                 const next_idx = (state.index + 1) % slides.len;
-                advanceCarousel(state, next_idx, 1, now_ns);
+                advanceCarousel(state, next_idx, now_ns);
                 auto_progress = 0.0;
             } else {
                 auto_progress = std.math.clamp(@as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(interval_ns)), 0.0, 1.0);
@@ -2470,8 +2469,7 @@ pub fn drawNewsCarouselTile(
             dot_btn.deinit();
             if (clicked) {
                 control_clicked = true;
-                const dir: i8 = if (i >= state.index) 1 else -1;
-                advanceCarousel(state, i, dir, now_ns);
+                advanceCarousel(state, i, now_ns);
             }
             dot_x += w + dot_gap;
         }
@@ -2519,12 +2517,12 @@ pub fn drawNewsCarouselTile(
             if (drawCarouselOverlayIconButton(@src(), @as(usize, tile.id) * 4 + 3, left_rect, home_t.news_carousel_prev, fmt("news-carousel-prev-{d}", .{tile.id}), dvui.entypo.chevron_left, 16.0)) {
                 control_clicked = true;
                 const prev_idx = (state.index + slides.len - 1) % slides.len;
-                advanceCarousel(state, prev_idx, -1, now_ns);
+                advanceCarousel(state, prev_idx, now_ns);
             }
             if (drawCarouselOverlayIconButton(@src(), @as(usize, tile.id) * 4 + 4, right_rect, home_t.news_carousel_next, fmt("news-carousel-next-{d}", .{tile.id}), dvui.entypo.chevron_right, 16.0)) {
                 control_clicked = true;
                 const next_idx = (state.index + 1) % slides.len;
-                advanceCarousel(state, next_idx, 1, now_ns);
+                advanceCarousel(state, next_idx, now_ns);
             }
         }
     }

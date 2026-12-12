@@ -230,6 +230,9 @@ pub fn drawBody(
                 selected_id_len.* = n;
             }
         }
+        if (interactive and entries.len > 0) {
+            scroll_to_selected.* = false;
+        }
     }
 
     // Right reading pane

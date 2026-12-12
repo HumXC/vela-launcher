@@ -118,12 +118,13 @@ fn hasCoverImage(entry: Entry) bool {
     return url.len > 0;
 }
 
-fn isDuplicatedByZhWiki(patch_entry: Entry, wiki_entries: []const Entry) bool {
+fn isDuplicatedByZhWiki(patch_entry: Entry, candidates: []const CarouselEntry) bool {
     if (patch_entry.category.len == 0) return false;
     const prefix = "zh-wiki:";
-    for (wiki_entries) |wiki_entry| {
-        if (!std.mem.startsWith(u8, wiki_entry.id, prefix)) continue;
-        if (std.mem.eql(u8, wiki_entry.id[prefix.len..], patch_entry.category)) {
+    for (candidates) |cand| {
+        if (cand.feed != .zh_minecraft_wiki) continue;
+        if (!std.mem.startsWith(u8, cand.entry.id, prefix)) continue;
+        if (std.mem.eql(u8, cand.entry.id[prefix.len..], patch_entry.category)) {
             return true;
         }
     }
@@ -138,10 +139,6 @@ pub fn mergeFeedEntries(
 ) ![]CarouselEntry {
     if (max_count == 0) return &.{};
     const feeds = [_]Feed{ .official_news, .java_patch_notes, .zh_minecraft_wiki };
-    const wiki_entries = if (channels.zh_minecraft_wiki)
-        snapshots[@backingInt(Feed.zh_minecraft_wiki)].entries
-    else
-        &.{};
 
     var list: std.ArrayList(CarouselEntry) = .empty;
     var has_any_cover = false;
@@ -149,9 +146,6 @@ pub fn mergeFeedEntries(
         if (!feed.isEnabled(channels)) continue;
         const entries = snapshots[@backingInt(feed)].entries;
         for (entries, 0..) |entry, idx| {
-            if (feed == .java_patch_notes and wiki_entries.len > 0 and isDuplicatedByZhWiki(entry, wiki_entries)) {
-                continue;
-            }
             if (hasCoverImage(entry)) has_any_cover = true;
             try list.append(a, .{
                 .feed = feed,
@@ -162,6 +156,8 @@ pub fn mergeFeedEntries(
     }
     if (list.items.len == 0) return &.{};
 
+    // Prefer entries with cover art before deduplicating so a coverless wiki
+    // entry never suppresses a patch-notes entry that has cover art.
     if (has_any_cover) {
         var write_idx: usize = 0;
         for (list.items) |item| {
@@ -173,18 +169,24 @@ pub fn mergeFeedEntries(
         list.shrinkRetainingCapacity(write_idx);
     }
 
-    var all_dated = true;
-    for (list.items) |item| {
-        if (item.entry.date.len == 0) {
-            all_dated = false;
-            break;
+    if (channels.zh_minecraft_wiki and channels.java_patch_notes) {
+        var write_idx: usize = 0;
+        for (list.items) |item| {
+            if (item.feed == .java_patch_notes and isDuplicatedByZhWiki(item.entry, list.items)) {
+                continue;
+            }
+            list.items[write_idx] = item;
+            write_idx += 1;
         }
+        list.shrinkRetainingCapacity(write_idx);
     }
 
     const SortCtx = struct {
-        use_dates: bool,
-        fn lessThan(ctx: @This(), lhs: CarouselEntry, rhs: CarouselEntry) bool {
-            if (ctx.use_dates) {
+        fn lessThan(_: @This(), lhs: CarouselEntry, rhs: CarouselEntry) bool {
+            const lhs_dated = lhs.entry.date.len > 0;
+            const rhs_dated = rhs.entry.date.len > 0;
+            if (lhs_dated != rhs_dated) return lhs_dated;
+            if (lhs_dated) {
                 const ord = std.mem.order(u8, rhs.entry.date, lhs.entry.date);
                 if (ord != .eq) return ord == .lt;
             }
@@ -192,7 +194,7 @@ pub fn mergeFeedEntries(
             return @backingInt(lhs.feed) < @backingInt(rhs.feed);
         }
     };
-    std.mem.sort(CarouselEntry, list.items, SortCtx{ .use_dates = all_dated }, SortCtx.lessThan);
+    std.mem.sort(CarouselEntry, list.items, SortCtx{}, SortCtx.lessThan);
     if (list.items.len > max_count) {
         list.shrinkRetainingCapacity(max_count);
     }
@@ -1610,4 +1612,37 @@ test "mergeFeedEntries deduplicates patch notes against zh_minecraft_wiki and pr
     try std.testing.expectEqualStrings("o2", merged[1].entry.id);
     try std.testing.expectEqual(Feed.java_patch_notes, merged[2].feed);
     try std.testing.expectEqualStrings("p-unique", merged[2].entry.id);
+}
+
+test "mergeFeedEntries keeps dated items sorted before undated and preserves patch cover over coverless wiki" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const official = [_]Entry{
+        .{ .id = "o-old", .title = "Old", .summary = "", .date = "2026-12-01", .category = "News", .image_url = "https://example.com/o1.jpg" },
+        .{ .id = "o-new", .title = "New", .summary = "", .date = "2026-12-12", .category = "News", .image_url = "https://example.com/o2.jpg" },
+    };
+    const patches = [_]Entry{
+        .{ .id = "p-cover", .title = "Minecraft 1.21.5", .summary = "", .date = "2026-12-10", .category = "1.21.5", .image_url = "https://example.com/p.jpg" },
+    };
+    const wiki = [_]Entry{
+        .{ .id = "zh-wiki:1.21.5", .title = "Java版 1.21.5", .summary = "", .date = "", .category = "正式版", .image_url = null },
+        .{ .id = "zh-wiki:undated", .title = "Undated With Cover", .summary = "", .date = "", .category = "正式版", .image_url = "https://example.com/w.jpg" },
+    };
+    const snaps: [3]FeedSnapshot = .{
+        .{ .phase = .ready, .entries = &official },
+        .{ .phase = .ready, .entries = &patches },
+        .{ .phase = .ready, .entries = &wiki },
+    };
+    const merged = try mergeFeedEntries(a, snaps, .{
+        .official_news = true,
+        .java_patch_notes = true,
+        .zh_minecraft_wiki = true,
+    }, 5);
+    try std.testing.expectEqual(@as(usize, 4), merged.len);
+    try std.testing.expectEqualStrings("o-new", merged[0].entry.id);
+    try std.testing.expectEqualStrings("p-cover", merged[1].entry.id);
+    try std.testing.expectEqualStrings("o-old", merged[2].entry.id);
+    try std.testing.expectEqualStrings("zh-wiki:undated", merged[3].entry.id);
 }

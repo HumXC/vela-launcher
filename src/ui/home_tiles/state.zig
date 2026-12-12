@@ -186,7 +186,6 @@ pub const CarouselTileState = struct {
     last_advance_ns: i128 = 0,
     last_frame_ns: i128 = 0,
     transition_start_ns: i128 = 0,
-    transition_dir: i8 = 1,
     in_use: bool = false,
 };
 

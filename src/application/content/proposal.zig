@@ -381,38 +381,18 @@ pub fn toggleLocal(job: *Job, paths: []const []const u8, enabled: bool) !void {
     if (job.result.transactions == null) job.result.transactions = &.{};
     job.result.report = .{ .allocator = std.heap.page_allocator, .backup_directory = backup, .transaction_id = "", .applied_files = applied, .fully_applied = true, .complete = true, .committed = true };
 }
-pub fn deleteLocal(job: *Job, paths: []const []const u8) !void {
-    const a = job.result.arena.allocator();
-    const game = try job.gameDirectory() orelse return error.FileNotFound;
-    defer game.close(job.io);
-    const backup = try std.heap.page_allocator.dupe(u8, "");
-    errdefer std.heap.page_allocator.free(backup);
-    var applied: usize = 0;
-    for (paths) |path| {
-        try job.check();
-        const split = splitLocalContentPath(path) orelse return error.UnsafePath;
-        const dir = fs.child(game, job.io, split.folder, false, false) catch |err| switch (err) {
-            error.FileNotFound => continue,
-            else => return err,
-        };
-        defer dir.close(job.io);
-        const stat = try fs.inspectEntry(dir, job.io, split.name) orelse continue;
-        if (stat.kind == .file) {
-            try dir.deleteFile(job.io, split.name);
-        } else if (stat.kind == .directory and !std.mem.eql(u8, split.folder, "mods")) {
-            try dir.deleteTree(job.io, split.name);
-        } else {
-            return error.UnsafeFileType;
-        }
-        try fs.syncDir(dir, job.io);
-        applied += 1;
-    }
+fn persistDeletedPathsFromManifest(
+    job: *Job,
+    a: A,
+    game: std.Io.Dir,
+    deleted_paths: []const []const u8,
+) !manifest.Manifest {
     var document = try readManifest(job, a);
     var records: std.ArrayList(manifest.ManagedFile) = .empty;
     var manifest_changed = false;
     for (document.files) |file| {
         var removed = false;
-        for (paths) |path| {
+        for (deleted_paths) |path| {
             if (std.mem.eql(u8, file.path, logicalLocalPath(path))) {
                 removed = true;
                 break;
@@ -430,7 +410,7 @@ pub fn deleteLocal(job: *Job, paths: []const []const u8) !void {
             var remaining: std.ArrayList([]const u8) = .empty;
             for (prior.paths) |member_path| {
                 var removed = false;
-                for (paths) |path| {
+                for (deleted_paths) |path| {
                     if (std.mem.eql(u8, member_path, logicalLocalPath(path))) {
                         removed = true;
                         break;
@@ -454,6 +434,76 @@ pub fn deleteLocal(job: *Job, paths: []const []const u8) !void {
         try @import("../../core/atomic_store.zig").writeAtomic(job.io, metadata, "content.json", next_bytes, .{ .mode = .replace, .private = true });
         document.files = try @import("../../core/content_state.zig").observe(a, job.io, game, document.files);
     }
+    return document;
+}
+
+pub fn deleteLocal(job: *Job, paths: []const []const u8) !void {
+    const a = job.result.arena.allocator();
+    const game = try job.gameDirectory() orelse return error.FileNotFound;
+    defer game.close(job.io);
+    const backup = try std.heap.page_allocator.dupe(u8, "");
+    errdefer std.heap.page_allocator.free(backup);
+    var applied: usize = 0;
+    var processed: std.ArrayList([]const u8) = .empty;
+    var delete_err: ?anyerror = null;
+    for (paths) |path| {
+        job.check() catch |err| {
+            delete_err = err;
+            break;
+        };
+        const split = splitLocalContentPath(path) orelse {
+            delete_err = error.UnsafePath;
+            break;
+        };
+        const dir = fs.child(game, job.io, split.folder, false, false) catch |err| switch (err) {
+            error.FileNotFound => {
+                try processed.append(a, path);
+                continue;
+            },
+            else => {
+                delete_err = err;
+                break;
+            },
+        };
+        defer dir.close(job.io);
+        const stat = fs.inspectEntry(dir, job.io, split.name) catch |err| {
+            delete_err = err;
+            break;
+        } orelse {
+            try processed.append(a, path);
+            continue;
+        };
+        if (stat.kind == .file) {
+            dir.deleteFile(job.io, split.name) catch |err| {
+                delete_err = err;
+                break;
+            };
+        } else if (stat.kind == .directory and !std.mem.eql(u8, split.folder, "mods")) {
+            dir.deleteTree(job.io, split.name) catch |err| {
+                delete_err = err;
+                break;
+            };
+        } else {
+            delete_err = error.UnsafeFileType;
+            break;
+        }
+        fs.syncDir(dir, job.io) catch |err| {
+            delete_err = err;
+            break;
+        };
+        applied += 1;
+        try processed.append(a, path);
+    }
+    if (delete_err) |err| {
+        if (processed.items.len > 0) {
+            // Keep content.json consistent with files already removed from disk before surfacing the error.
+            if (persistDeletedPathsFromManifest(job, a, game, processed.items)) |doc| {
+                job.result.installed = doc;
+            } else |_| {}
+        }
+        return err;
+    }
+    const document = try persistDeletedPathsFromManifest(job, a, game, processed.items);
     job.result.installed = document;
     job.result.transactions = &.{};
     job.result.report = .{ .allocator = std.heap.page_allocator, .backup_directory = backup, .transaction_id = "", .applied_files = applied, .fully_applied = true, .complete = true, .committed = true };
