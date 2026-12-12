@@ -86,7 +86,7 @@ pub const ResolveRequest = struct {
 };
 pub const Request = union(enum) {
     refresh,
-    search: struct { query: []const u8, kind: Kind, offset: u32, provider: providers.Provider },
+    search: struct { query: []const u8, kind: Kind, offset: u32, provider: providers.Provider, revalidate: bool = false },
     versions: struct { project: providers.Project, kind: Kind },
     prepare: struct { version: providers.Version, kind: Kind, choices: []const providers.DependencyChoice },
     import_pack: struct { absolute_path: []const u8, identity: manifest.PackIdentity },
@@ -248,6 +248,7 @@ pub const Job = struct {
 };
 
 pub const Manager = struct {
+    const max_detached_searches = 4;
     allocator: A,
     io: Io,
     paths: *const instances.Paths,
@@ -258,6 +259,7 @@ pub const Manager = struct {
     connections: u16 = 8,
     selected: ?*Selection = null,
     active: ?*Job = null,
+    detached_searches: [max_detached_searches]?*Job = @splat(null),
     pinned: ?*Job = null,
     recovery_attempt: ?*Job = null,
     catalog_job: ?*Job = null,
@@ -286,6 +288,7 @@ pub const Manager = struct {
             self.retireOwned(job, null);
             self.active = null;
         }
+        self.cancelAndJoinDetachedSearches();
         if (self.recovery_attempt) |job| job.destroy();
         if (self.pinned) |job| {
             self.release(job);
@@ -463,6 +466,55 @@ pub const Manager = struct {
         self.cancel();
         self.pending_refresh = refresh_pending;
     }
+    /// Detach an in-flight catalog search so it finishes populating the HTTP
+    /// disk cache in the background without blocking channel switches or
+    /// publishing stale UI data.
+    pub fn detachSearch(self: *Manager) void {
+        self.reapDetachedSearches();
+        const job = self.active orelse return;
+        if (job.request != .search) return;
+        for (&self.detached_searches) |*slot| {
+            if (slot.* == null) {
+                job.current = false;
+                self.active = null;
+                slot.* = job;
+                return;
+            }
+        }
+        // Pool full: signal cancel asynchronously without blocking the UI thread;
+        // tick() reaps both the oldest detached search and the active search.
+        if (self.detached_searches[0]) |oldest| {
+            if (oldest.task) |task| _ = self.registry.cancel(task.id);
+        }
+        self.cancelMetadata();
+    }
+    pub fn hasDetachedSearches(self: *const Manager) bool {
+        for (self.detached_searches) |slot| if (slot != null) return true;
+        return false;
+    }
+    fn reapDetachedSearches(self: *Manager) void {
+        for (&self.detached_searches) |*slot| {
+            const job = slot.* orelse continue;
+            if (!job.done.load(.acquire)) continue;
+            if (job.future) |*future| future.await(self.io);
+            self.finishTask(job);
+            job.destroy();
+            slot.* = null;
+        }
+    }
+    fn cancelAndJoinDetachedSearches(self: *Manager) void {
+        for (&self.detached_searches) |*slot| {
+            const job = slot.* orelse continue;
+            if (job.task) |task| _ = self.registry.cancel(task.id);
+        }
+        for (&self.detached_searches) |*slot| {
+            const job = slot.* orelse continue;
+            if (job.future) |*future| future.await(self.io);
+            self.finishTask(job);
+            job.destroy();
+            slot.* = null;
+        }
+    }
     /// Shutdown only: join the owned worker and publish its outcome through tick.
     pub fn cancelAndJoin(self: *Manager) void {
         self.cancel();
@@ -475,14 +527,21 @@ pub const Manager = struct {
             if (job.future) |*future| future.await(self.io);
             self.tick();
         }
+        self.cancelAndJoinDetachedSearches();
     }
     pub fn refresh(self: *Manager) !void {
         try self.start(.refresh);
     }
     pub fn search(self: *Manager, query: []const u8, kind: Kind, offset: u32) !void {
+        try self.searchWithMode(query, kind, offset, false);
+    }
+    pub fn searchRevalidate(self: *Manager, query: []const u8, kind: Kind, offset: u32) !void {
+        try self.searchWithMode(query, kind, offset, true);
+    }
+    fn searchWithMode(self: *Manager, query: []const u8, kind: Kind, offset: u32, revalidate: bool) !void {
         if (query.len > 512 or !std.unicode.utf8ValidateSlice(query)) return error.InvalidQuery;
         if (self.provider == .curseforge and !self.canResolvePackReferences()) return error.ProviderDisabled;
-        try self.start(.{ .search = .{ .query = query, .kind = kind, .offset = offset, .provider = self.provider } });
+        try self.start(.{ .search = .{ .query = query, .kind = kind, .offset = offset, .provider = self.provider, .revalidate = revalidate } });
     }
     pub fn loadVersions(self: *Manager, project: providers.Project, kind: Kind) !void {
         if (project.provider != self.provider) return error.ProviderMismatch;
@@ -661,6 +720,7 @@ pub const Manager = struct {
         if (job.task) |task| self.registry.finish(task, outcome);
     }
     pub fn tick(self: *Manager) void {
+        self.reapDetachedSearches();
         if (self.active) |job| {
             if (!job.done.load(.acquire)) return;
             if (job.future) |*future| future.await(self.io);
@@ -787,7 +847,10 @@ fn runBackend(job: *Job) !void {
         .refresh => try proposal_mod.localSnapshot(job),
         .enabled_toggle => |value| try proposal_mod.toggleLocal(job, value.paths, value.enabled),
         .delete_local => |paths| try proposal_mod.deleteLocal(job, paths),
-        .search => |request| try remote.searchContent(job, &adapter, request.query, request.kind, request.offset),
+        .search => |request| {
+            if (request.revalidate) adapter.cache_mode = .revalidate;
+            try remote.searchContent(job, &adapter, request.query, request.kind, request.offset);
+        },
         .versions => |request| job.result.versions = .{ .versions = try remote.fetchProviderVersions(job, &adapter, request.project.provider, request.project.id, null, request.kind) },
         .prepare => |request| {
             const version = if (request.version.provider == .curseforge) blk: {

@@ -153,7 +153,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, ready: 
         backButtonAt(ui, .{ .w = footer_button_width, .h = theme.sizing.control_height });
         pagination(ui, ready);
         const refresh_x = @max(3 * footer_button_step, actions.data().contentRect().w - footer_button_width);
-        if (components.button(@src(), i18n.t().resources.refresh, .{ .standalone = true, .enabled = ready, .placement = .footer, .rect = .{ .x = refresh_x, .w = footer_button_width, .h = theme.sizing.control_height }, .min_width = footer_button_width, .tag = "resource-refresh" })) ui.queue(.search);
+        if (components.button(@src(), i18n.t().resources.refresh, .{ .standalone = true, .enabled = ready, .placement = .footer, .rect = .{ .x = refresh_x, .w = footer_button_width, .h = theme.sizing.control_height }, .min_width = footer_button_width, .tag = "resource-refresh" })) ui.queue(.refresh);
     }
     const scroll = rememberedScroll(@src(), &ui.catalog_scroll);
     defer scroll.deinit();

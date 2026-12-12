@@ -23,6 +23,8 @@ pub const Adapter = struct {
         /// Public metadata and verified files. Copied by init; null disables caching.
         cache_root: ?[]const u8 = null,
         cache_mode: @import("http_cache_client.zig").Mode = .prefer_cache,
+        /// Fallback freshness TTL (seconds) for public metadata responses that omit max-age/Expires.
+        fallback_ttl_seconds: ?i64 = 180,
         /// Required for production downloads; fixture-only transports need no network budget.
         download_budget: ?*downloader.Budget = null,
         allow_curseforge: bool = false,
@@ -47,6 +49,7 @@ pub const Adapter = struct {
     client: http.Client,
     cache_root: ?[]u8,
     cache_mode: @import("http_cache_client.zig").Mode,
+    fallback_ttl_seconds: ?i64,
     fixture_http: ?HttpFunction,
     fixture_context: ?*anyopaque,
     approved_download_hosts: [][]const u8,
@@ -95,6 +98,7 @@ pub const Adapter = struct {
             .client = try http.Client.init(a, io, options.http),
             .cache_root = cache_root,
             .cache_mode = options.cache_mode,
+            .fallback_ttl_seconds = options.fallback_ttl_seconds,
             .fixture_http = options.fixture_http,
             .fixture_context = options.fixture_context,
             .approved_download_hosts = hosts,
@@ -205,6 +209,7 @@ pub const Adapter = struct {
             .io = self.io,
             .root = root,
             .backend = .{ .context = self, .execute = executeNetwork },
+            .fallback_ttl_seconds = self.fallback_ttl_seconds,
         };
         // Authorization has already succeeded in get; credential header bytes
         // enter only the cache key digest and never persistent metadata.

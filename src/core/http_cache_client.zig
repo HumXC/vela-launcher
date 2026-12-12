@@ -33,6 +33,8 @@ pub const Client = struct {
     root: []const u8,
     backend: Backend,
     clock: Clock = .{},
+    /// Optional fallback freshness TTL (seconds) when origin omits max-age and Expires.
+    fallback_ttl_seconds: ?i64 = null,
 
     pub fn execute(self: *const Client, original: http.Request, mode: Mode, scope: []const u8) anyerror!http.Response {
         // Validate even a cache hit, including response size and header limits.
@@ -76,7 +78,7 @@ pub const Client = struct {
                 varySupported(record.headers.vary, request))
             {
                 const current_time = self.now();
-                const decision = policy.evaluate(record.headers, record.request_time, record.response_time, current_time);
+                const decision = policy.evaluateWithFallback(record.headers, record.request_time, record.response_time, current_time, self.fallback_ttl_seconds);
                 if (decision.store) {
                     cached = record;
                     if (mode == .prefer_cache and !requestValidate(request) and !decision.requires_validation and current_time < decision.fresh_until) {
@@ -234,7 +236,11 @@ fn varySupported(raw: ?[]const u8, request: http.Request) bool {
         const name = std.mem.trim(u8, part, " \t");
         if (name.len == 0 or same(name, "*") or same(name, "cache-control") or same(name, "pragma")) return false;
         // Host derives from the hashed URL; absent Accept-Encoding is identity.
-        if (same(name, "host") or same(name, "accept-encoding")) continue;
+        // Browser CORS request headers are never sent by this desktop client,
+        // so their invariant absence matches across requests.
+        if (same(name, "host") or same(name, "accept-encoding") or
+            same(name, "origin") or same(name, "access-control-request-method") or
+            same(name, "access-control-request-headers")) continue;
         var explicit = false;
         for (request.headers) |header| {
             if (same(name, header.name)) {
@@ -434,3 +440,55 @@ test "headers scope URL and guard flags partition without raw scope metadata" {
     try std.testing.expectEqual(@as(usize, 6), fake.calls);
 }
 
+test "CORS Vary headers and fallback TTL cache public metadata without overriding no-cache or max-age=0" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+
+    var fake: Fake = .{
+        .headers = .{
+            .cache_control = null,
+            .vary = "Accept-Encoding, Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+            .last_modified = "test-validator",
+        },
+    };
+    var client = fake.client(root);
+    client.fallback_ttl_seconds = 180;
+
+    // First fetch hits network and stores despite browser CORS Vary headers.
+    var first = try client.execute(test_request, .prefer_cache, "public-content");
+    defer first.deinit();
+    try std.testing.expectEqual(.network, first.source);
+    try std.testing.expectEqual(@as(usize, 1), fake.calls);
+
+    // Within fallback TTL, prefer_cache serves directly from disk without networking.
+    fake.seconds += 60;
+    var cached = try client.execute(test_request, .prefer_cache, "public-content");
+    defer cached.deinit();
+    try std.testing.expectEqual(.fresh_cache, cached.source);
+    try std.testing.expectEqual(@as(usize, 1), fake.calls);
+
+    // Explicit revalidate bypasses fallback TTL and sends If-Modified-Since -> 304.
+    var revalidated = try client.execute(test_request, .revalidate, "public-content");
+    defer revalidated.deinit();
+    try std.testing.expectEqual(.revalidated, revalidated.source);
+    try std.testing.expectEqual(@as(usize, 2), fake.calls);
+    try std.testing.expect(fake.saw_validator);
+
+    // After fallback TTL expires, prefer_cache also revalidates via If-Modified-Since.
+    fake.seconds += 181;
+    var expired = try client.execute(test_request, .prefer_cache, "public-content");
+    defer expired.deinit();
+    try std.testing.expectEqual(.revalidated, expired.source);
+    try std.testing.expectEqual(@as(usize, 3), fake.calls);
+
+    // Origin max-age=0 must not be overridden by fallback_ttl_seconds.
+    var req_zero = test_request;
+    req_zero.url = "https://example.com/max-age-zero.json";
+    fake.headers = .{ .cache_control = "max-age=0", .etag = "\"v0\"" };
+    fake.calls = 0;
+    try fetchAndDispose(&client, req_zero, .prefer_cache, "public-content");
+    try fetchAndDispose(&client, req_zero, .prefer_cache, "public-content");
+    try std.testing.expectEqual(@as(usize, 2), fake.calls);
+}

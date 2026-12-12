@@ -999,7 +999,12 @@ fn supportedVary(raw: ?[]const u8) bool {
     while (tokens.next()) |part| {
         const name = std.mem.trim(u8, part, " \t");
         if (name.len == 0) continue;
-        if (!std.ascii.eqlIgnoreCase(name, "accept-encoding") and !std.ascii.eqlIgnoreCase(name, "user-agent") and !std.ascii.eqlIgnoreCase(name, "host")) return false;
+        if (!std.ascii.eqlIgnoreCase(name, "accept-encoding") and
+            !std.ascii.eqlIgnoreCase(name, "user-agent") and
+            !std.ascii.eqlIgnoreCase(name, "host") and
+            !std.ascii.eqlIgnoreCase(name, "origin") and
+            !std.ascii.eqlIgnoreCase(name, "access-control-request-method") and
+            !std.ascii.eqlIgnoreCase(name, "access-control-request-headers")) return false;
     }
     return true;
 }

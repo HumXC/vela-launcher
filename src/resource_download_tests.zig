@@ -518,7 +518,7 @@ test "resource page switches defer browse intents while refresh or canceled meta
     try std.testing.expect(f.ui.currentProposal(f.backend.snapshot()));
 }
 
-test "resource source switching interrupts in-flight search immediately" {
+test "resource source switching detaches in-flight search without canceling it" {
     var f: Fixture = undefined;
     try f.init();
     defer f.deinit();
@@ -531,7 +531,7 @@ test "resource source switching interrupts in-flight search immediately" {
     try waitForNavigationGate(&f, &gate);
     try std.testing.expectEqual(state.Job.search, f.ui.job);
 
-    // Switching to downloaded while search is still in flight updates immediately and cancels the network search.
+    // Switching to downloaded detaches the in-flight search without canceling it and shows local items immediately.
     f.ui.queue(.{ .source = .downloaded });
     f.ui.finish(&f.backend, true, true);
     try std.testing.expect(f.ui.failure == null);
@@ -539,8 +539,11 @@ test "resource source switching interrupts in-flight search immediately" {
     try std.testing.expectEqual(state.Job.idle, f.ui.job);
     try std.testing.expectEqual(.none, f.ui.followup);
     try std.testing.expect(f.ui.searched);
+    try std.testing.expect(!f.backend.isBusy());
+    try std.testing.expect(f.backend.hasDetachedSearches());
+    try std.testing.expect(!gate.cancel_seen.load(.acquire));
 
-    // Rapidly switching back to Modrinth while the canceled search has not exited yet defers cleanly.
+    // Rapidly switching back to Modrinth starts cleanly while the detached search finishes in the background.
     f.ui.queue(.{ .source = .modrinth });
     f.ui.finish(&f.backend, true, true);
     try std.testing.expect(f.ui.failure == null);
@@ -550,7 +553,13 @@ test "resource source switching interrupts in-flight search immediately" {
     f.navigation.gate = null;
     gate.release.store(true, .release);
     try f.drain();
-    try std.testing.expect(gate.cancel_seen.load(.acquire));
+    for (0..6000) |_| {
+        f.backend.tick();
+        if (!f.backend.hasDetachedSearches()) break;
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expect(!f.backend.hasDetachedSearches());
+    try std.testing.expect(!gate.cancel_seen.load(.acquire));
     try std.testing.expect(f.ui.failure == null);
     try std.testing.expectEqual(@as(usize, 4), f.ui.catalog.len);
 }

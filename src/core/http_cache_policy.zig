@@ -33,6 +33,13 @@ pub const Decision = struct {
 /// equal values), or invalid max-age force staleness without Expires fallback.
 /// Unknown directives (including shared-cache-only s-maxage) are ignored.
 pub fn evaluate(headers: Headers, request_time: i64, response_time: i64, now: i64) Decision {
+    return evaluateWithFallback(headers, request_time, response_time, now, null);
+}
+
+/// Same as evaluate, except when the origin omits both max-age and Expires
+/// (and does not forbid storage/reuse via no-store/no-cache), an optional
+/// caller-supplied fallback TTL in seconds is used as the freshness lifetime.
+pub fn evaluateWithFallback(headers: Headers, request_time: i64, response_time: i64, now: i64, fallback_ttl_seconds: ?i64) Decision {
     const policy = parseCacheControl(headers.cache_control orelse "");
     const store = !policy.no_store and !varyStar(headers.vary orelse "");
     var invalid = policy.invalid_freshness or response_time < request_time or now < response_time;
@@ -55,6 +62,8 @@ pub fn evaluate(headers: Headers, request_time: i64, response_time: i64, now: i6
             } else {
                 invalid = true;
             }
+        } else if (fallback_ttl_seconds) |fallback| {
+            if (fallback > 0) lifetime = fallback;
         }
     }
 

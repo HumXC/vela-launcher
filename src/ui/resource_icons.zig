@@ -121,9 +121,10 @@ const Job = struct {
     fn fetch(self: *Job) !void {
         const a = self.arena.allocator();
         const request: http.Request = .{ .url = self.url, .max_response_bytes = max_bytes, .timeout_ms = 5000, .cancel = &self.cancel, .require_public_address = true, .headers = &.{.{ .name = "User-Agent", .value = transport.user_agent }} };
+        const icon_fallback_ttl_seconds: i64 = 7 * 24 * 60 * 60;
         const started = realSeconds(self.io);
         var response = if (self.options.cache_root) |root| response: {
-            const client: cache_client.Client = .{ .allocator = a, .io = self.io, .root = root, .backend = .{ .context = self, .execute = execute } };
+            const client: cache_client.Client = .{ .allocator = a, .io = self.io, .root = root, .backend = .{ .context = self, .execute = execute }, .fallback_ttl_seconds = icon_fallback_ttl_seconds };
             break :response try client.execute(request, self.options.cache_mode, "public-icons");
         } else try execute(self, request);
         defer response.deinit();
@@ -132,7 +133,7 @@ const Job = struct {
         if (!self.cancel.load(.acquire)) {
             self.bitmap = bitmap;
             const finished = realSeconds(self.io);
-            const decision = cache_policy.evaluate(response.cache_headers.view(), started, finished, finished);
+            const decision = cache_policy.evaluateWithFallback(response.cache_headers.view(), started, finished, finished, icon_fallback_ttl_seconds);
             // Cached response timestamps belong to the coordinator. Reconsult it
             // on the next presentation rather than extending its original TTL.
             self.fresh_until = if (response.source == .network and decision.store and !decision.requires_validation) decision.fresh_until else 0;

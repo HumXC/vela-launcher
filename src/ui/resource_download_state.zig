@@ -44,6 +44,7 @@ pub const TaskState = enum { none, running, succeeded, failed, canceled };
 pub const Choice = struct { dependency_index: usize, version_id: ?[]const u8, include: bool };
 pub const Intent = union(enum) {
     search,
+    refresh,
     retry,
     page: u32,
     provider: providers.Provider,
@@ -202,6 +203,7 @@ pub const Ui = struct {
     job: Job = .idle,
     proposal_current: bool = false,
     followup: enum { none, search, versions, prepare, resolve } = .none,
+    search_revalidate: bool = false,
     pending: ?Intent = null,
     confirm_open: bool = false,
     task_state: TaskState = .none,
@@ -264,6 +266,7 @@ pub const Ui = struct {
         self.job = .idle;
         self.proposal_current = false;
         self.followup = .none;
+        self.search_revalidate = false;
         self.pending = null;
         self.failure = null;
     }
@@ -482,6 +485,12 @@ pub const Ui = struct {
             .resolve => try self.resolve(backend),
         }
     }
+    fn detachActiveSearch(self: *Ui, backend: *content.Manager) void {
+        if (self.job == .search) {
+            backend.detachSearch();
+            self.job = .idle;
+        }
+    }
     fn runSearch(self: *Ui, backend: *content.Manager) !void {
         if (self.route != .catalog) return error.StaleContentSelection;
         self.catalog_scroll = .{};
@@ -502,7 +511,13 @@ pub const Ui = struct {
                 return;
             }
         }
-        try backend.search(std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n"), self.contentKind(), self.offset);
+        const revalidate = self.search_revalidate;
+        self.search_revalidate = false;
+        const trimmed_query = std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n");
+        if (revalidate)
+            try backend.searchRevalidate(trimmed_query, self.contentKind(), self.offset)
+        else
+            try backend.search(trimmed_query, self.contentKind(), self.offset);
         self.job = .search;
     }
     fn loadVersionsForFrame(self: *Ui, backend: *content.Manager) !void {
@@ -676,15 +691,20 @@ pub const Ui = struct {
             return;
         }
         switch (intent) {
-            .search, .page => {
+            .search, .refresh, .page => {
                 if (self.locked()) return error.ContentWorkerBusy;
                 if (self.route != .catalog) return error.StaleContentSelection;
                 self.failure = null;
-                if (intent == .search) {
+                if (intent == .search or intent == .refresh) {
                     self.offset = 0;
                     self.submitted_query = self.query;
-                } else self.offset = intent.page;
+                    self.search_revalidate = intent == .refresh;
+                } else {
+                    self.offset = intent.page;
+                    self.search_revalidate = false;
+                }
                 if (self.source == .downloaded or self.source == .favorites) {
+                    self.detachActiveSearch(backend);
                     if (self.job != .idle) {
                         backend.cancelMetadata();
                         self.job = .idle;
@@ -694,6 +714,7 @@ pub const Ui = struct {
                     return;
                 }
                 if (backend.snapshot().recovery_required) return error.RecoveryRequired;
+                self.detachActiveSearch(backend);
                 if (backend.isBusy() or self.job != .idle) {
                     backend.cancelMetadata();
                     self.job = .idle;
@@ -709,6 +730,8 @@ pub const Ui = struct {
                 if (provider == .curseforge and !backend.canResolvePackReferences()) return error.ProviderDisabled;
                 if (provider != .modrinth and provider != .curseforge) return error.ProviderDisabled;
                 self.failure = null;
+                self.search_revalidate = false;
+                self.detachActiveSearch(backend);
                 if (backend.isBusy() or self.job != .idle) {
                     backend.cancelMetadata();
                     self.job = .idle;
@@ -731,6 +754,8 @@ pub const Ui = struct {
                     const provider: providers.Provider = if (next_source == .modrinth) .modrinth else .curseforge;
                     if (provider == .curseforge and !backend.canResolvePackReferences()) return error.ProviderDisabled;
                     self.failure = null;
+                    self.search_revalidate = false;
+                    self.detachActiveSearch(backend);
                     if (backend.isBusy() or self.job != .idle) {
                         backend.cancelMetadata();
                         self.job = .idle;
@@ -747,6 +772,8 @@ pub const Ui = struct {
                     return;
                 }
                 self.failure = null;
+                self.search_revalidate = false;
+                self.detachActiveSearch(backend);
                 if (self.job != .idle) {
                     backend.cancelMetadata();
                     self.job = .idle;
@@ -786,7 +813,7 @@ pub const Ui = struct {
         if (backend.isBusy() or self.job != .idle) return error.ContentWorkerBusy;
         self.failure = null;
         switch (intent) {
-            .search, .page, .provider, .source, .project => unreachable,
+            .search, .refresh, .page, .provider, .source, .project => unreachable,
             .retry => {
                 const retrying_task = self.task_state == .failed or self.task_state == .canceled;
                 self.task_state = .none;
