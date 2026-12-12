@@ -3,6 +3,7 @@ const std = @import("std");
 const dvui = @import("dvui");
 const http = @import("../core/http_transport.zig");
 const cache_client = @import("../core/http_cache_client.zig");
+const atomic_store = @import("../core/atomic_store.zig");
 const content_transport = @import("../core/content_transport.zig");
 const webp_decoder = @import("../core/webp_decode.zig");
 const home_tiles = @import("../core/home_tiles.zig");
@@ -33,6 +34,11 @@ const max_hero_cache: usize = 16;
 const max_article_cache: usize = 16;
 const max_concurrent_thumbs: usize = 2;
 const refresh_interval_ns: i96 = 15 * 60 * std.time.ns_per_s;
+const image_cache_subdir = "news-images-v1";
+const max_disk_image_entries: usize = 128;
+const max_disk_image_bytes: usize = 64 * 1024 * 1024;
+const max_disk_image_scan: usize = 1024;
+const disk_image_max_age_ns: i128 = 30 * 24 * std.time.ns_per_hour;
 
 pub const Feed = enum(u8) {
     official_news = 0,
@@ -275,6 +281,127 @@ const FeedJob = struct {
     }
 };
 
+fn imageCacheFilename(url: []const u8) [68]u8 {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(url, &digest, .{});
+    return (std.fmt.bytesToHex(digest, .lower) ++ ".img").*;
+}
+
+fn isImageCacheName(name: []const u8) bool {
+    if (name.len != 68 or !std.mem.endsWith(u8, name, ".img")) return false;
+    for (name[0..64]) |c| {
+        if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
+    }
+    return true;
+}
+
+const DiskImageCandidate = struct {
+    name: [68]u8,
+    size: u64,
+    modified: i128,
+
+    fn lessThan(_: void, lhs: DiskImageCandidate, rhs: DiskImageCandidate) bool {
+        if (lhs.modified == rhs.modified) return std.mem.lessThan(u8, &lhs.name, &rhs.name);
+        return lhs.modified < rhs.modified;
+    }
+};
+
+fn pruneDiskImageDir(a: Allocator, io: std.Io, dir: std.Io.Dir, protected: ?[]const u8, count_limit: usize, byte_limit: usize) !void {
+    var candidates: std.ArrayList(DiskImageCandidate) = .empty;
+    defer candidates.deinit(a);
+    var total: u64 = 0;
+    var scanned: usize = 0;
+    var iterator = dir.iterate();
+    while (try iterator.next(io)) |item| {
+        scanned += 1;
+        if (scanned > max_disk_image_scan) break;
+        if (!isImageCacheName(item.name)) continue;
+        if (protected) |name| if (std.mem.eql(u8, name, item.name)) continue;
+        const stat = dir.statFile(io, item.name, .{ .follow_symlinks = false }) catch continue;
+        if (stat.kind != .file) continue;
+        try candidates.append(a, .{
+            .name = item.name[0..68].*,
+            .size = stat.size,
+            .modified = stat.mtime.nanoseconds,
+        });
+        total = std.math.add(u64, total, stat.size) catch break;
+    }
+    std.mem.sort(DiskImageCandidate, candidates.items, {}, DiskImageCandidate.lessThan);
+    var count = candidates.items.len;
+    for (candidates.items) |item| {
+        if (count <= count_limit and total <= byte_limit) break;
+        dir.deleteFile(io, &item.name) catch {};
+        count -= 1;
+        total -|= item.size;
+    }
+}
+
+fn loadDiskImage(a: Allocator, io: std.Io, root: []const u8, url: []const u8) !?[]u8 {
+    const base = std.Io.Dir.cwd().openDir(io, root, .{}) catch |err| switch (err) {
+        error.Canceled => return err,
+        else => return null,
+    };
+    defer base.close(io);
+    const dir = base.openDir(io, image_cache_subdir, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.Canceled => return err,
+        else => return null,
+    };
+    defer dir.close(io);
+    const name = imageCacheFilename(url);
+    const file = dir.openFile(io, &name, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.Canceled => return err,
+        else => return null,
+    };
+    defer file.close(io);
+    const stat = file.stat(io) catch |err| switch (err) {
+        error.Canceled => return err,
+        else => return null,
+    };
+    if (stat.kind != .file or stat.size == 0 or stat.size > max_thumb_bytes) return null;
+    const now_ns: i128 = std.Io.Clock.real.now(io).nanoseconds;
+    if (now_ns > stat.mtime.nanoseconds and now_ns - stat.mtime.nanoseconds > disk_image_max_age_ns) {
+        return null;
+    }
+    const buf = try a.alloc(u8, @intCast(stat.size));
+    errdefer a.free(buf);
+    const read_len = file.readPositionalAll(io, buf, 0) catch |err| switch (err) {
+        error.Canceled => return err,
+        else => {
+            a.free(buf);
+            return null;
+        },
+    };
+    if (read_len != buf.len) {
+        a.free(buf);
+        return null;
+    }
+    return buf;
+}
+
+fn removeDiskImage(io: std.Io, root: []const u8, url: []const u8) void {
+    const base = std.Io.Dir.cwd().openDir(io, root, .{}) catch return;
+    defer base.close(io);
+    const dir = base.openDir(io, image_cache_subdir, .{ .follow_symlinks = false }) catch return;
+    defer dir.close(io);
+    const name = imageCacheFilename(url);
+    dir.deleteFile(io, &name) catch {};
+}
+
+fn saveDiskImage(a: Allocator, io: std.Io, root: []const u8, url: []const u8, bytes: []const u8) void {
+    if (bytes.len == 0 or bytes.len > max_thumb_bytes or bytes.len > max_disk_image_bytes) return;
+    const base = std.Io.Dir.cwd().createDirPathOpen(io, root, .{ .permissions = atomic_store.privatePermissions(true) }) catch return;
+    defer base.close(io);
+    base.createDir(io, image_cache_subdir, atomic_store.privatePermissions(true)) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return,
+    };
+    const dir = base.openDir(io, image_cache_subdir, .{ .iterate = true, .follow_symlinks = false }) catch return;
+    defer dir.close(io);
+    const name = imageCacheFilename(url);
+    pruneDiskImageDir(a, io, dir, &name, max_disk_image_entries - 1, max_disk_image_bytes - bytes.len) catch {};
+    atomic_store.writeAtomic(io, dir, &name, bytes, .{ .mode = .replace, .private = true }) catch {};
+}
+
 const ThumbJob = struct {
     arena: std.heap.ArenaAllocator,
     io: std.Io,
@@ -309,6 +436,17 @@ const ThumbJob = struct {
 
     fn fetch(self: *ThumbJob) !void {
         const a = self.arena.allocator();
+        if (self.cache_root) |root| {
+            if (try loadDiskImage(a, self.io, root, self.url)) |cached| {
+                if (self.cancel.load(.acquire)) return;
+                if (decodeThumbnail(a, self.io, cached)) |bitmap| {
+                    if (!self.cancel.load(.acquire)) self.bitmap = bitmap;
+                    return;
+                } else |_| {
+                    removeDiskImage(self.io, root, self.url);
+                }
+            }
+        }
         const request: http.Request = .{
             .url = self.url,
             .max_response_bytes = max_thumb_bytes,
@@ -317,19 +455,14 @@ const ThumbJob = struct {
             .require_public_address = true,
             .headers = &.{.{ .name = "User-Agent", .value = content_transport.user_agent }},
         };
-        var response = if (self.cache_root) |root| blk: {
-            const client: cache_client.Client = .{
-                .allocator = a,
-                .io = self.io,
-                .root = root,
-                .backend = .{ .context = self, .execute = execute },
-            };
-            break :blk try client.execute(request, .prefer_cache, "public-news-thumbs");
-        } else try execute(self, request);
+        var response = try execute(self, request);
         defer response.deinit();
         if (response.status != 200 or self.cancel.load(.acquire)) return error.ThumbUnavailable;
         const bitmap = try decodeThumbnail(a, self.io, response.body);
-        if (!self.cancel.load(.acquire)) self.bitmap = bitmap;
+        if (!self.cancel.load(.acquire)) {
+            if (self.cache_root) |root| saveDiskImage(a, self.io, root, self.url, response.body);
+            self.bitmap = bitmap;
+        }
     }
 
     fn execute(context: ?*anyopaque, request: http.Request) anyerror!http.Response {
@@ -386,6 +519,17 @@ const HeroJob = struct {
 
     fn fetch(self: *HeroJob) !void {
         const a = self.arena.allocator();
+        if (self.cache_root) |root| {
+            if (try loadDiskImage(a, self.io, root, self.url)) |cached| {
+                if (self.cancel.load(.acquire)) return;
+                if (decodeScaledImage(hero_w, hero_h, a, self.io, cached)) |bitmap| {
+                    if (!self.cancel.load(.acquire)) self.bitmap = bitmap;
+                    return;
+                } else |_| {
+                    removeDiskImage(self.io, root, self.url);
+                }
+            }
+        }
         const request: http.Request = .{
             .url = self.url,
             .max_response_bytes = max_thumb_bytes,
@@ -394,19 +538,14 @@ const HeroJob = struct {
             .require_public_address = true,
             .headers = &.{.{ .name = "User-Agent", .value = content_transport.user_agent }},
         };
-        var response = if (self.cache_root) |root| blk: {
-            const client: cache_client.Client = .{
-                .allocator = a,
-                .io = self.io,
-                .root = root,
-                .backend = .{ .context = self, .execute = execute },
-            };
-            break :blk try client.execute(request, .prefer_cache, "public-news-thumbs");
-        } else try execute(self, request);
+        var response = try execute(self, request);
         defer response.deinit();
         if (response.status != 200 or self.cancel.load(.acquire)) return error.ThumbUnavailable;
         const bitmap = try decodeScaledImage(hero_w, hero_h, a, self.io, response.body);
-        if (!self.cancel.load(.acquire)) self.bitmap = bitmap;
+        if (!self.cancel.load(.acquire)) {
+            if (self.cache_root) |root| saveDiskImage(a, self.io, root, self.url, response.body);
+            self.bitmap = bitmap;
+        }
     }
 
     fn execute(context: ?*anyopaque, request: http.Request) anyerror!http.Response {
@@ -1645,4 +1784,45 @@ test "mergeFeedEntries keeps dated items sorted before undated and preserves pat
     try std.testing.expectEqualStrings("p-cover", merged[1].entry.id);
     try std.testing.expectEqualStrings("o-old", merged[2].entry.id);
     try std.testing.expectEqualStrings("zh-wiki:undated", merged[3].entry.id);
+}
+
+test "disk image cache persists, reloads, removes, and prunes by count" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+
+    const url1 = "https://example.com/news/cover-1.png";
+    const url2 = "https://example.com/news/cover-2.png";
+    const url3 = "https://example.com/news/cover-3.png";
+    try std.testing.expect((try loadDiskImage(a, io, root, url1)) == null);
+
+    saveDiskImage(a, io, root, url1, "fake-image-payload-1");
+    const loaded = (try loadDiskImage(a, io, root, url1)).?;
+    defer a.free(loaded);
+    try std.testing.expectEqualStrings("fake-image-payload-1", loaded);
+
+    saveDiskImage(a, io, root, url2, "fake-image-payload-2");
+    saveDiskImage(a, io, root, url3, "fake-image-payload-3");
+
+    const base = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer base.close(io);
+    const cache_dir = try base.openDir(io, image_cache_subdir, .{ .iterate = true });
+    defer cache_dir.close(io);
+    const protected = imageCacheFilename(url3);
+    try pruneDiskImageDir(a, io, cache_dir, &protected, 1, max_disk_image_bytes);
+
+    var remaining: usize = 0;
+    var it = cache_dir.iterate();
+    while (try it.next(io)) |item| {
+        if (isImageCacheName(item.name)) remaining += 1;
+    }
+    // 1 non-protected + 1 protected = 2 remaining.
+    try std.testing.expectEqual(@as(usize, 2), remaining);
+
+    removeDiskImage(io, root, url3);
+    try std.testing.expect((try loadDiskImage(a, io, root, url3)) == null);
 }
