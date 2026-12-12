@@ -93,9 +93,9 @@ pub fn drawWithFavorites(ui: *state.Ui, snapshot: content.Snapshot, allowed: boo
     }
     if (ui.instance) |instance| components.hint(@src(), fmt("{s} · Minecraft {s} · {s}", .{ instance.name, instance.minecraft_version, @tagName(instance.loader) }));
     if (ui.route != .catalog) _ = dvui.spacer(@src(), .{ .min_size_content = .height(2 * theme.spacing.card_gap) });
-    if (ui.route == .catalog) drawCatalog(ui, snapshot, ready, entries, favs) else drawDetail(ui, snapshot, ready, entries, favs);
+    if (ui.route == .catalog) drawCatalog(ui, snapshot, allowed, ready, entries, favs) else drawDetail(ui, snapshot, ready, entries, favs);
 }
-fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: []const local.Entry, favs: ?*favorites.Store) void {
+fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, allowed: bool, ready: bool, entries: []const local.Entry, favs: ?*favorites.Store) void {
     const narrow = dvui.parentGet().data().contentRect().w < 680;
     {
         const controls = plain(@src(), if (narrow) .vertical else .horizontal, .{ .margin = .{ .y = 16, .h = 16 } });
@@ -129,9 +129,11 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
             };
             const previous = choice;
             const provider_items = [_][]const u8{ "Modrinth", if (snapshot.curseforge_available) "CurseForge" else i18n.t().resources.curseforge_unconfigured, i18n.t().resources.source_downloaded, i18n.t().resources.source_favorites };
+            const can_switch_source = allowed and !ui.locked() and !snapshot.recovery_required;
+            const searching = ui.job == .search or ui.followup == .search;
             _ = components.standaloneDropdown(@src(), i18n.t().resources.source_label, &provider_items, .{ .choice = &choice }, .{}, .{ .tag = "resource-provider", .expand = .horizontal, .min_size_content = .height(theme.sizing.control_height), .margin = .{ .w = theme.spacing.action_gap } });
-            if (components.button(@src(), if (ui.job == .search) i18n.t().resources.searching else i18n.t().resources.search, .{ .standalone = true, .enabled = ready, .primary = true, .placement = .footer, .min_width = 96, .tag = "resource-search" })) ui.queue(.search);
-            if (choice != previous and ready) {
+            if (components.button(@src(), if (searching) i18n.t().resources.searching else i18n.t().resources.search, .{ .standalone = true, .enabled = ready, .primary = true, .placement = .footer, .min_width = 96, .tag = "resource-search" })) ui.queue(.search);
+            if (choice != previous and can_switch_source) {
                 if (choice == 1 and !snapshot.curseforge_available) ui.failure = error.ProviderDisabled else ui.queue(.{ .source = switch (choice) {
                     0 => .modrinth,
                     1 => .curseforge,
@@ -156,7 +158,7 @@ fn drawCatalog(ui: *state.Ui, snapshot: content.Snapshot, ready: bool, entries: 
     const scroll = rememberedScroll(@src(), &ui.catalog_scroll);
     defer scroll.deinit();
     errorHint(ui);
-    if (ui.catalog.len == 0 and ui.job == .idle and ui.failure == null) components.emptyState(@src(), switch (ui.source) {
+    if (ui.catalog.len == 0 and ui.job == .idle and ui.followup != .search and ui.failure == null) components.emptyState(@src(), switch (ui.source) {
         .downloaded => i18n.fmt(i18n.t().resources.empty_downloaded_fmt, .{ .kind = kindName(ui) }),
         .favorites => i18n.fmt(i18n.t().resources.empty_favorites_fmt, .{ .kind = kindName(ui) }),
         .modrinth, .curseforge => if (ui.searched) i18n.t().resources.empty_searched else i18n.t().resources.empty_initial,

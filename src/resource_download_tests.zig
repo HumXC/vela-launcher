@@ -478,3 +478,79 @@ test "installedStatus detects unmanaged local jars by mod_id, name, or filename"
 
     try std.testing.expect(state.installedStatus(.{}, &entries, .modrinth, "lithium", "Lithium", &.{}) == null);
 }
+
+test "resource page switches defer browse intents while refresh or canceled metadata finishes" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+
+    // Opening catalog while an instance refresh is pending defers instead of failing with ContentWorkerBusy.
+    f.backend.pending_refresh = true;
+    f.ui.open();
+    f.ui.finish(&f.backend, true, true);
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(.search, f.ui.followup);
+    try f.drain();
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(@as(usize, 4), f.ui.catalog.len);
+
+    // Switching source back to modrinth while refresh is pending completes via followup without error.
+    try f.action(.{ .source = .downloaded });
+    try std.testing.expect(f.ui.failure == null);
+    f.backend.pending_refresh = true;
+    f.ui.queue(.{ .source = .modrinth });
+    f.ui.finish(&f.backend, true, true);
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(.search, f.ui.followup);
+    try f.drain();
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(@as(usize, 4), f.ui.catalog.len);
+
+    // Opening a project while a refresh is pending defers version loading cleanly.
+    f.backend.pending_refresh = true;
+    f.ui.queue(.{ .project = f.ui.catalog[0] });
+    f.ui.finish(&f.backend, true, true);
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(state.Route.detail, f.ui.route);
+    try std.testing.expectEqual(.versions, f.ui.followup);
+    try f.drain();
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expect(f.ui.currentProposal(f.backend.snapshot()));
+}
+
+test "resource source switching interrupts in-flight search immediately" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    var gate: navigation_data.Gate = .{ .match = "/search", .late_result = true };
+    defer gate.release.store(true, .release);
+    f.navigation.gate = &gate;
+
+    f.ui.open();
+    f.ui.finish(&f.backend, true, true);
+    try waitForNavigationGate(&f, &gate);
+    try std.testing.expectEqual(state.Job.search, f.ui.job);
+
+    // Switching to downloaded while search is still in flight updates immediately and cancels the network search.
+    f.ui.queue(.{ .source = .downloaded });
+    f.ui.finish(&f.backend, true, true);
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(state.Source.downloaded, f.ui.source);
+    try std.testing.expectEqual(state.Job.idle, f.ui.job);
+    try std.testing.expectEqual(.none, f.ui.followup);
+    try std.testing.expect(f.ui.searched);
+
+    // Rapidly switching back to Modrinth while the canceled search has not exited yet defers cleanly.
+    f.ui.queue(.{ .source = .modrinth });
+    f.ui.finish(&f.backend, true, true);
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(state.Source.modrinth, f.ui.source);
+    try std.testing.expectEqual(.search, f.ui.followup);
+
+    f.navigation.gate = null;
+    gate.release.store(true, .release);
+    try f.drain();
+    try std.testing.expect(gate.cancel_seen.load(.acquire));
+    try std.testing.expect(f.ui.failure == null);
+    try std.testing.expectEqual(@as(usize, 4), f.ui.catalog.len);
+}

@@ -201,7 +201,7 @@ pub const Ui = struct {
     searched: bool = false,
     job: Job = .idle,
     proposal_current: bool = false,
-    followup: enum { none, prepare, resolve } = .none,
+    followup: enum { none, search, versions, prepare, resolve } = .none,
     pending: ?Intent = null,
     confirm_open: bool = false,
     task_state: TaskState = .none,
@@ -476,9 +476,59 @@ pub const Ui = struct {
         self.followup = .none;
         switch (next) {
             .none => {},
+            .search => try self.runSearch(backend),
+            .versions => try self.loadVersionsForFrame(backend),
             .prepare => try self.prepare(backend),
             .resolve => try self.resolve(backend),
         }
+    }
+    fn runSearch(self: *Ui, backend: *content.Manager) !void {
+        if (self.route != .catalog) return error.StaleContentSelection;
+        self.catalog_scroll = .{};
+        if (self.source == .downloaded) {
+            try self.loadCachedCatalog(backend);
+            return;
+        }
+        if (self.source == .favorites) {
+            try self.loadFavoritesCatalog();
+            return;
+        }
+        const target_provider: providers.Provider = if (self.source == .modrinth) .modrinth else .curseforge;
+        if (backend.snapshot().provider != target_provider) {
+            try backend.selectProvider(target_provider);
+            self.provider = target_provider;
+            if (backend.isBusy()) {
+                self.followup = .search;
+                return;
+            }
+        }
+        try backend.search(std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n"), self.contentKind(), self.offset);
+        self.job = .search;
+    }
+    fn loadVersionsForFrame(self: *Ui, backend: *content.Manager) !void {
+        const detail = self.frame() orelse return error.NoVersion;
+        if (backend.snapshot().provider != detail.project.provider) {
+            backend.selectProvider(detail.project.provider) catch |err| {
+                if (detail.versions.len > 0) {
+                    self.followup = .prepare;
+                    return;
+                }
+                return err;
+            };
+            self.provider = detail.project.provider;
+            if (backend.isBusy()) {
+                self.followup = .versions;
+                return;
+            }
+        }
+        backend.loadVersions(detail.project, self.contentKind()) catch |err| {
+            if (detail.versions.len > 0) {
+                self.followup = .prepare;
+                return;
+            }
+            return err;
+        };
+        self.job = .versions;
     }
     fn favoriteKind(kind: local.Kind) favorites_mod.Kind {
         return switch (kind) {
@@ -625,53 +675,118 @@ pub const Ui = struct {
             self.failure = null;
             return;
         }
-        if (backend.isBusy() or self.job != .idle) return error.ContentWorkerBusy;
-        self.failure = null;
         switch (intent) {
             .search, .page => {
+                if (self.locked()) return error.ContentWorkerBusy;
                 if (self.route != .catalog) return error.StaleContentSelection;
-                self.catalog_scroll = .{};
+                self.failure = null;
                 if (intent == .search) {
                     self.offset = 0;
                     self.submitted_query = self.query;
                 } else self.offset = intent.page;
-                if (self.source == .downloaded) {
-                    try self.loadCachedCatalog(backend);
+                if (self.source == .downloaded or self.source == .favorites) {
+                    if (self.job != .idle) {
+                        backend.cancelMetadata();
+                        self.job = .idle;
+                    }
+                    self.followup = .none;
+                    try self.runSearch(backend);
                     return;
                 }
-                if (self.source == .favorites) {
-                    try self.loadFavoritesCatalog();
+                if (backend.snapshot().recovery_required) return error.RecoveryRequired;
+                if (backend.isBusy() or self.job != .idle) {
+                    backend.cancelMetadata();
+                    self.job = .idle;
+                    self.followup = .search;
                     return;
                 }
-                const target_provider: providers.Provider = if (self.source == .modrinth) .modrinth else .curseforge;
-                if (backend.snapshot().provider != target_provider) {
-                    try backend.selectProvider(target_provider);
-                    self.provider = target_provider;
-                }
-                try backend.search(std.mem.trim(u8, std.mem.sliceTo(&self.submitted_query, 0), " \t\r\n"), self.contentKind(), self.offset);
-                self.job = .search;
+                try self.runSearch(backend);
+                return;
             },
             .provider => |provider| {
-                try backend.selectProvider(provider);
+                if (self.locked()) return error.ContentWorkerBusy;
+                if (backend.snapshot().recovery_required) return error.RecoveryRequired;
+                if (provider == .curseforge and !backend.canResolvePackReferences()) return error.ProviderDisabled;
+                if (provider != .modrinth and provider != .curseforge) return error.ProviderDisabled;
+                self.failure = null;
+                if (backend.isBusy() or self.job != .idle) {
+                    backend.cancelMetadata();
+                    self.job = .idle;
+                } else {
+                    try backend.selectProvider(provider);
+                }
                 self.provider = provider;
                 self.source = if (provider == .modrinth) .modrinth else .curseforge;
                 self.catalog = &.{};
                 self.searched = false;
                 self.offset = 0;
-                self.pending = .search;
+                self.submitted_query = self.query;
+                self.followup = .search;
+                return;
             },
             .source => |next_source| {
+                if (self.locked()) return error.ContentWorkerBusy;
                 if (next_source == .modrinth or next_source == .curseforge) {
+                    if (backend.snapshot().recovery_required) return error.RecoveryRequired;
                     const provider: providers.Provider = if (next_source == .modrinth) .modrinth else .curseforge;
-                    try backend.selectProvider(provider);
+                    if (provider == .curseforge and !backend.canResolvePackReferences()) return error.ProviderDisabled;
+                    self.failure = null;
+                    if (backend.isBusy() or self.job != .idle) {
+                        backend.cancelMetadata();
+                        self.job = .idle;
+                    } else {
+                        try backend.selectProvider(provider);
+                    }
                     self.provider = provider;
+                    self.source = next_source;
+                    self.catalog = &.{};
+                    self.searched = false;
+                    self.offset = 0;
+                    self.submitted_query = self.query;
+                    self.followup = .search;
+                    return;
                 }
+                self.failure = null;
+                if (self.job != .idle) {
+                    backend.cancelMetadata();
+                    self.job = .idle;
+                }
+                self.followup = .none;
                 self.source = next_source;
                 self.catalog = &.{};
                 self.searched = false;
                 self.offset = 0;
-                self.pending = .search;
+                self.submitted_query = self.query;
+                try self.runSearch(backend);
+                return;
             },
+            .project => |project| {
+                if (self.locked()) return error.ContentWorkerBusy;
+                if (self.route != .catalog or self.frames.items.len != 0) return error.StaleContentSelection;
+                self.failure = null;
+                const detail = try Detail.create(self.allocator, project);
+                errdefer detail.destroy(self.allocator);
+                try self.frames.append(self.allocator, detail);
+                errdefer _ = self.frames.pop();
+                detail.prefer_cached_version = self.source == .downloaded;
+                if (detail.prefer_cached_version) try self.loadCachedVersions(backend, detail);
+                if (backend.isBusy() or self.job != .idle) {
+                    backend.cancelMetadata();
+                    self.job = .idle;
+                    self.route = .detail;
+                    self.followup = .versions;
+                    return;
+                }
+                try self.loadVersionsForFrame(backend);
+                self.route = .detail;
+                return;
+            },
+            else => {},
+        }
+        if (backend.isBusy() or self.job != .idle) return error.ContentWorkerBusy;
+        self.failure = null;
+        switch (intent) {
+            .search, .page, .provider, .source, .project => unreachable,
             .retry => {
                 const retrying_task = self.task_state == .failed or self.task_state == .canceled;
                 self.task_state = .none;
@@ -679,43 +794,8 @@ pub const Ui = struct {
                 if (retrying_task) self.confirm_open = true;
                 const detail = self.frame() orelse return error.NoVersion;
                 if (detail.versions.len == 0) {
-                    if (backend.snapshot().provider != detail.project.provider) {
-                        try backend.selectProvider(detail.project.provider);
-                        self.provider = detail.project.provider;
-                    }
-                    try backend.loadVersions(detail.project, self.contentKind());
-                    self.job = .versions;
+                    try self.loadVersionsForFrame(backend);
                 } else try self.prepare(backend);
-            },
-            .project => |project| {
-                if (self.route != .catalog or self.frames.items.len != 0) return error.StaleContentSelection;
-                const detail = try Detail.create(self.allocator, project);
-                errdefer detail.destroy(self.allocator);
-                try self.frames.append(self.allocator, detail);
-                errdefer _ = self.frames.pop();
-                detail.prefer_cached_version = self.source == .downloaded;
-                if (detail.prefer_cached_version) try self.loadCachedVersions(backend, detail);
-                if (backend.snapshot().provider != detail.project.provider) {
-                    backend.selectProvider(detail.project.provider) catch |err| {
-                        if (detail.versions.len > 0) {
-                            self.route = .detail;
-                            self.followup = .prepare;
-                            return;
-                        }
-                        return err;
-                    };
-                    self.provider = detail.project.provider;
-                }
-                backend.loadVersions(detail.project, self.contentKind()) catch |err| {
-                    if (detail.versions.len > 0) {
-                        self.route = .detail;
-                        self.followup = .prepare;
-                        return;
-                    }
-                    return err;
-                };
-                self.route = .detail;
-                self.job = .versions;
             },
             .back => unreachable,
             .version => |index| {

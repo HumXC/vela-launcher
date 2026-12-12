@@ -86,9 +86,11 @@ fn boundSnapshot(model: *const model_module.Model, doc: *const config.Document, 
         ui.updates.clearSelection();
     }
     try ui.acquisition.bind(instance, ui.kind);
-    ui.acquisition.provider = backend.snapshot().provider;
-    if (ui.acquisition.source == .modrinth or ui.acquisition.source == .curseforge) {
-        ui.acquisition.source = if (ui.acquisition.provider == .modrinth) .modrinth else .curseforge;
+    if (ui.acquisition.followup != .search) {
+        ui.acquisition.provider = backend.snapshot().provider;
+        if (ui.acquisition.source == .modrinth or ui.acquisition.source == .curseforge) {
+            ui.acquisition.source = if (ui.acquisition.provider == .modrinth) .modrinth else .curseforge;
+        }
     }
     var snapshot = try controller.viewSnapshot(backend, allow_mutations);
     snapshot.title = switch (ui.kind) {
