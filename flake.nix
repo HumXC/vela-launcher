@@ -81,10 +81,6 @@
         startup = (pkgsFor system).callPackage ./nix/check.nix {
           vela = self.packages.${system}.vela;
         };
-        binary-package = self.packages.${system}.vela-bin;
-        binary-startup = (pkgsFor system).callPackage ./nix/check.nix {
-          vela = self.packages.${system}.vela-bin;
-        };
       });
       devShells = forAllSystems (
         system:

@@ -26,8 +26,9 @@ let
     ];
   };
   deps = callPackage ../deps.nix {
-    # Keep disabled backends out of Zig's eager cached-package scan.
-    # These optional packages still use pre-0.17 build APIs or hashes.
+    # Keep disabled backends and dead upstream tarballs out of Zig's eager cached-package scan.
+    # These optional packages still use pre-0.17 build APIs, hashes, or unreachable hosts
+    # (pkg.machengine.org xcode-frameworks is unused because Darwin builds use apple-sdk).
     linkFarm =
       name: entries:
       linkFarm name (
@@ -37,6 +38,7 @@ let
             "tree_sitter-0.25.0-8heIf51vAQConvVIgvm-9mVIbqh7yabZYqPXfOpS3YoG"
             "pugl-0.1.0-CUvtTqRjAQAQ2sX-zW39HvOnN8MLoyJQneShRiBG8F4n"
             "pugl-0.4.0-sVTl0TNnBQBSjAyctAh5h6b6dAWgH36eN9OOywpCF8BT"
+            "N-V-__8AALShqgXkvqYU6f__FrA22SMWmi2TXCJjNTO1m8XJ"
           ])
         ) entries
       );

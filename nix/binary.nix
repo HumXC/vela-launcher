@@ -32,7 +32,7 @@ let
   };
   release = releases.${stdenv.hostPlatform.system};
 in
-stdenv.mkDerivation {
+stdenv.mkDerivation (finalAttrs: {
   pname = "vela-bin";
   inherit version;
   src = fetchurl {
@@ -50,7 +50,10 @@ stdenv.mkDerivation {
   # Preserve the published executable, including its native Mach-O signature.
   dontPatchELF = true;
   dontStrip = true;
-  passthru.updateScript = [ "${callPackage ./update-script.nix { }}/bin/vela-update" "binary" ];
+  passthru = {
+    updateScript = [ "${callPackage ./update-script.nix { }}/bin/vela-update" "binary" ];
+    tests.startup = callPackage ./check.nix { vela = finalAttrs.finalPackage; };
+  };
   meta = {
     description = "Minecraft launcher built with Zig and DVUI (official binary)";
     homepage = "https://github.com/HumXC/vela-launcher";
@@ -58,4 +61,4 @@ stdenv.mkDerivation {
     platforms = builtins.attrNames releases;
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   };
-}
+})

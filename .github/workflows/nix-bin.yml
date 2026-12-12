@@ -1,0 +1,49 @@
+name: Nix binary package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  binary:
+    name: Nix bin / ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            system: x86_64-linux
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+          - runner: macos-15-intel
+            system: x86_64-darwin
+          - runner: macos-15
+            system: aarch64-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@d9186cbdca7adedf113a159fa91f725a27866771 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            cores = 2
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-bin-${{ matrix.system }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/binary.nix', 'nix/runtime.nix') }}
+          restore-prefixes-first-match: nix-bin-${{ matrix.system }}-
+          gc-max-store-size-linux: 4G
+          gc-max-store-size-macos: 4G
+          purge: true
+          purge-prefixes: nix-bin-${{ matrix.system }}-
+          purge-created: 7
+      - name: Build binary package and run isolated startup check
+        run: |
+          nix build --no-link --print-build-logs \
+            ".#packages.${{ matrix.system }}.vela-bin" \
+            ".#packages.${{ matrix.system }}.vela-bin.tests.startup"
