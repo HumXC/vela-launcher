@@ -36,6 +36,7 @@ const drawQuickLaunchTile = render.drawQuickLaunchTile;
 const drawTasksTile = render.drawTasksTile;
 const drawNotificationsTile = render.drawNotificationsTile;
 const drawNewsTile = render.drawNewsTile;
+const drawNewsCarouselTile = render.drawNewsCarouselTile;
 const drawFeatureTile = render.drawFeatureTile;
 const tileRectFor = drag.tileRectFor;
 const drawGridGuides = drag.drawGridGuides;
@@ -289,6 +290,25 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                     }
                     if (res.open_reader and allow_click) {
                         ui.selectNewsEntry(res.selected_entry_id);
+                        ui.news_scroll_to_selected = res.selected_entry_id != null;
+                        ui.openPagePicker(.page_news, tile.id, tile_in_root);
+                    }
+                },
+                .news_carousel => {
+                    const res = drawNewsCarouselTile(
+                        tile,
+                        tile_rect,
+                        ctx.news,
+                        ui.carouselState(tile.id),
+                        tile.resolvedNewsChannels(),
+                        tile.resolvedNewsCarouselCount(),
+                        tile.resolvedNewsCarouselIntervalSec(),
+                        allow_click,
+                    );
+                    if (res.open_reader and allow_click) {
+                        if (res.selected_feed) |feed| ui.news_feed = feed;
+                        ui.selectNewsEntry(res.selected_entry_id);
+                        ui.news_scroll_to_selected = res.selected_entry_id != null;
                         ui.openPagePicker(.page_news, tile.id, tile_in_root);
                     }
                 },

@@ -51,6 +51,7 @@ const other_feature_tile_kinds = [_]home_tiles.Kind{
     .tasks,
     .notifications,
     .news,
+    .news_carousel,
     .logs,
     .settings,
     .appearance,
@@ -224,8 +225,8 @@ pub fn drawBlankAreaContextMenu(
         break :blk other_feature_tile_kinds[child_idx];
     } else return;
 
-    if (kind == .news) {
-        ui.news_editor.openNew(ui.current_page, pref_col, pref_row);
+    if (kind == .news or kind == .news_carousel) {
+        ui.news_editor.openNew(kind, ui.current_page, pref_col, pref_row);
         return;
     }
 
@@ -475,9 +476,15 @@ pub fn drawQuickLaunchEditorModal(ui: *Ui, ctx: Context) void {
 pub fn drawNewsTileEditorModal(ui: *Ui, ctx: Context) void {
     if (!ui.news_editor.open) return;
     const home_t = i18n.t().home;
+    const is_carousel = ui.news_editor.kind == .news_carousel;
     const prev_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
     var open = ui.news_editor.open;
-    const window = components.modalWithClose(@src(), home_t.news_channels_settings, 440, &open);
+    const window = components.modalWithClose(
+        @src(),
+        if (is_carousel) home_t.news_carousel_settings else home_t.news_channels_settings,
+        440,
+        &open,
+    );
     defer window.deinit();
 
     const footer_action = components.modalFormActions(@src(), .{
@@ -487,7 +494,129 @@ pub fn drawNewsTileEditorModal(ui: *Ui, ctx: Context) void {
     const scroll = components.scrollBody(@src());
     defer scroll.deinit();
 
-    dvui.labelNoFmt(@src(), home_t.news_channels_hint, .{}, .{
+    if (is_carousel) {
+        const count_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .padding = R.all(0),
+            .margin = .{ .h = theme.spacing.field_gap },
+            .background = false,
+        });
+        defer count_row.deinit();
+
+        const can_dec = ctx.allow_mutations and ui.news_editor.carousel_count > home_tiles.min_news_carousel_count;
+        const can_inc = ctx.allow_mutations and ui.news_editor.carousel_count < home_tiles.max_news_carousel_count;
+
+        const stepper = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .gravity_x = 1,
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        {
+            defer stepper.deinit();
+            const minus_icon = if (@hasDecl(dvui.entypo, "minus")) dvui.entypo.minus else dvui.entypo.chevron_small_left;
+            if (components.iconButton(@src(), "-", minus_icon, .{
+                .enabled = can_dec,
+                .size = 28,
+                .tag = "news-carousel-count-dec",
+            })) {
+                ui.news_editor.carousel_count -= 1;
+            }
+            const count_text = fmt("{d}", .{ui.news_editor.carousel_count});
+            dvui.labelNoFmt(@src(), count_text, .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                .font = theme.bodyFont(),
+                .min_size_content = .{ .w = 36 },
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = .{ .x = 6, .w = 6 },
+                .background = false,
+            });
+            const plus_icon = if (@hasDecl(dvui.entypo, "plus")) dvui.entypo.plus else dvui.entypo.chevron_small_right;
+            if (components.iconButton(@src(), "+", plus_icon, .{
+                .enabled = can_inc,
+                .size = 28,
+                .tag = "news-carousel-count-inc",
+            })) {
+                ui.news_editor.carousel_count += 1;
+            }
+        }
+
+        dvui.labelNoFmt(@src(), home_t.news_carousel_count, .{ .align_y = 0.5 }, .{
+            .font = theme.bodyFont(),
+            .expand = .horizontal,
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+    }
+
+    if (is_carousel) {
+        _ = components.toggle(@src(), &ui.news_editor.carousel_autoplay, home_t.news_carousel_autoplay, .{
+            .enabled = ctx.allow_mutations,
+        });
+
+        if (ui.news_editor.carousel_autoplay) {
+            const interval_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .padding = R.all(0),
+                .margin = .{ .h = theme.spacing.field_gap },
+                .background = false,
+            });
+            defer interval_row.deinit();
+
+            const can_dec_i = ctx.allow_mutations and ui.news_editor.carousel_interval_s > home_tiles.min_news_carousel_interval_s;
+            const can_inc_i = ctx.allow_mutations and ui.news_editor.carousel_interval_s < home_tiles.max_news_carousel_interval_s;
+
+            const i_stepper = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .gravity_x = 1,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            {
+                defer i_stepper.deinit();
+                const minus_icon = if (@hasDecl(dvui.entypo, "minus")) dvui.entypo.minus else dvui.entypo.chevron_small_left;
+                if (components.iconButton(@src(), "-", minus_icon, .{
+                    .enabled = can_dec_i,
+                    .size = 28,
+                    .tag = "news-carousel-interval-dec",
+                })) {
+                    ui.news_editor.carousel_interval_s -= 1;
+                }
+                const interval_text = fmt("{d}s", .{ui.news_editor.carousel_interval_s});
+                dvui.labelNoFmt(@src(), interval_text, .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = theme.bodyFont(),
+                    .min_size_content = .{ .w = 36 },
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .x = 6, .w = 6 },
+                    .background = false,
+                });
+                const plus_icon = if (@hasDecl(dvui.entypo, "plus")) dvui.entypo.plus else dvui.entypo.chevron_small_right;
+                if (components.iconButton(@src(), "+", plus_icon, .{
+                    .enabled = can_inc_i,
+                    .size = 28,
+                    .tag = "news-carousel-interval-inc",
+                })) {
+                    ui.news_editor.carousel_interval_s += 1;
+                }
+            }
+
+            dvui.labelNoFmt(@src(), home_t.news_carousel_interval, .{ .align_y = 0.5 }, .{
+                .font = theme.bodyFont(),
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        }
+    }
+
+    dvui.labelNoFmt(@src(), if (is_carousel) home_t.news_carousel_channels_hint else home_t.news_channels_hint, .{}, .{
         .font = theme.captionFont(),
         .color_text = .{ .color = theme.colors.muted },
         .expand = .horizontal,
@@ -813,6 +942,7 @@ pub fn drawStandalonePagePicker(
                 &ui.news_feed,
                 &ui.news_selected_id,
                 &ui.news_selected_id_len,
+                &ui.news_scroll_to_selected,
                 interactive,
             );
         },
@@ -962,10 +1092,14 @@ pub fn drawTileContextMenu(
 
     var items_buf: [4]components.ContextMenuItem = undefined;
     var count: usize = 0;
-    const edit_idx: ?usize = if (tile.kind == .quick_launch or tile.kind == .news) blk: {
+    const edit_idx: ?usize = if (tile.kind == .quick_launch or tile.kind == .news or tile.kind == .news_carousel) blk: {
         const idx = count;
         items_buf[count] = .{
-            .label = if (tile.kind == .news) home_t.news_channels_settings else home_t.edit_quick_launch,
+            .label = switch (tile.kind) {
+                .news => home_t.news_channels_settings,
+                .news_carousel => home_t.news_carousel_settings,
+                else => home_t.edit_quick_launch,
+            },
             .icon = dvui.entypo.edit,
             .enabled = ctx.allow_mutations,
         };
@@ -1005,7 +1139,7 @@ pub fn drawTileContextMenu(
     const arena = dvui.currentWindow().arena();
 
     if (edit_idx != null and picked == edit_idx.?) {
-        if (tile.kind == .news) {
+        if (tile.kind == .news or tile.kind == .news_carousel) {
             ui.news_editor.openExisting(ui.current_page, tile);
         } else {
             ui.ql_editor.openExisting(ui.current_page, tile);

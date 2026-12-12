@@ -17,6 +17,7 @@ pub fn drawBody(
     feed: *news_manager.Feed,
     selected_id_buf: *[128]u8,
     selected_id_len: *usize,
+    scroll_to_selected: *bool,
     interactive: bool,
 ) void {
     if (manager) |mgr| mgr.ensureLoaded(feed.*);
@@ -218,6 +219,10 @@ pub fn drawBody(
                 });
             }
             const clicked = interactive and item_btn.clicked();
+            if (is_sel and scroll_to_selected.* and interactive) {
+                dvui.scrollTo(.{ .screen_rect = item_btn.data().borderRectScale().r, .over_scroll = true });
+                scroll_to_selected.* = false;
+            }
             item_btn.deinit();
             if (clicked) {
                 const n = @min(selected_id_buf.len, entry.id.len);

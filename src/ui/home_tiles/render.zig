@@ -1472,6 +1472,7 @@ fn drawNewsFeedPill(src: std.builtin.SourceLocation, id_extra: usize, label: []c
 pub const NewsTileResult = struct {
     scrollable: bool = false,
     open_reader: bool = false,
+    selected_feed: ?news_manager.Feed = null,
     selected_entry_id: ?[]const u8 = null,
 };
 
@@ -1898,5 +1899,710 @@ pub fn drawNewsTile(
     }
 
     result.scrollable = has_entries and si.virtual_size.h > si.viewport.h + 1.0;
+    return result;
+}
+
+const carousel_transition_ns: i128 = 260 * std.time.ns_per_ms;
+const carousel_progress_tick_us: i32 = 33_000;
+
+fn coverUv(box_w: f32, box_h: f32, img_w: usize, img_h: usize) dvui.Rect {
+    if (box_w <= 0 or box_h <= 0 or img_w == 0 or img_h == 0) {
+        return .{ .x = 0.0, .y = 0.0, .w = 1.0, .h = 1.0 };
+    }
+    const box_aspect = box_w / box_h;
+    const img_aspect = @as(f32, @floatFromInt(img_w)) / @as(f32, @floatFromInt(img_h));
+    if (box_aspect > img_aspect) {
+        const v_span = img_aspect / box_aspect;
+        return .{ .x = 0.0, .y = (1.0 - v_span) * 0.5, .w = 1.0, .h = v_span };
+    } else if (box_aspect < img_aspect) {
+        const u_span = box_aspect / img_aspect;
+        return .{ .x = (1.0 - u_span) * 0.5, .y = 0.0, .w = u_span, .h = 1.0 };
+    }
+    return .{ .x = 0.0, .y = 0.0, .w = 1.0, .h = 1.0 };
+}
+
+fn drawCarouselCover(
+    manager: ?*news_manager.Manager,
+    entry: news_manager.Entry,
+    rs: dvui.RectScale,
+    corners: dvui.CornerRect,
+    alpha: u8,
+) bool {
+    if (alpha == 0 or rs.r.w <= 0 or rs.r.h <= 0) return false;
+    const img_url = entry.image_url orelse return false;
+    const mgr = manager orelse return false;
+    const mod: dvui.Color = .{ .r = 255, .g = 255, .b = 255, .a = alpha };
+    if (mgr.heroImage(img_url)) |hero_pixels| {
+        const uv = coverUv(rs.r.w, rs.r.h, news_manager.hero_w, news_manager.hero_h);
+        theme.surface.renderImage(.{
+            .pixelsPMA = .{
+                .rgba = @constCast(hero_pixels[0..]),
+                .width = news_manager.hero_w,
+                .height = news_manager.hero_h,
+            },
+        }, rs, .{ .uv = uv, .corners = corners, .colormod = mod }) catch {};
+        return true;
+    }
+    if (mgr.thumbnail(img_url)) |thumb_pixels| {
+        const uv = coverUv(rs.r.w, rs.r.h, news_manager.thumb_w, news_manager.thumb_h);
+        theme.surface.renderImage(.{
+            .pixelsPMA = .{
+                .rgba = @constCast(thumb_pixels[0..]),
+                .width = news_manager.thumb_w,
+                .height = news_manager.thumb_h,
+            },
+        }, rs, .{ .uv = uv, .corners = corners, .colormod = mod }) catch {};
+    }
+    return false;
+}
+
+const carousel_scrim_steps: usize = 64;
+const carousel_scrim_pixels: [carousel_scrim_steps]dvui.Color.PMA = blk: {
+    @setEvalBranchQuota(4000);
+    var buf: [carousel_scrim_steps]dvui.Color.PMA = undefined;
+    for (0..carousel_scrim_steps) |i| {
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(carousel_scrim_steps - 1));
+        const eased = t * t * (3.0 - 2.0 * t);
+        const alpha_f = eased * 212.0;
+        const a: u8 = @intFromFloat(@round(alpha_f));
+        const pm = alpha_f / 255.0;
+        buf[i] = .{
+            .r = @intFromFloat(@round(8.0 * pm)),
+            .g = @intFromFloat(@round(10.0 * pm)),
+            .b = @intFromFloat(@round(14.0 * pm)),
+            .a = a,
+        };
+    }
+    break :blk buf;
+};
+
+const carousel_top_scrim_pixels: [carousel_scrim_steps]dvui.Color.PMA = blk: {
+    @setEvalBranchQuota(4000);
+    var buf: [carousel_scrim_steps]dvui.Color.PMA = undefined;
+    for (0..carousel_scrim_steps) |i| {
+        const t = 1.0 - (@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(carousel_scrim_steps - 1)));
+        const eased = t * t * (3.0 - 2.0 * t);
+        const alpha_f = eased * 120.0;
+        const a: u8 = @intFromFloat(@round(alpha_f));
+        const pm = alpha_f / 255.0;
+        buf[i] = .{
+            .r = @intFromFloat(@round(8.0 * pm)),
+            .g = @intFromFloat(@round(10.0 * pm)),
+            .b = @intFromFloat(@round(14.0 * pm)),
+            .a = a,
+        };
+    }
+    break :blk buf;
+};
+
+fn drawCarouselScrim(rs: dvui.RectScale, radius: f32) void {
+    const top_h = @min(rs.r.h * 0.30, 56.0 * rs.s);
+    const top_rs: dvui.RectScale = .{
+        .r = .{
+            .x = rs.r.x,
+            .y = rs.r.y,
+            .w = rs.r.w,
+            .h = top_h,
+        },
+        .s = rs.s,
+    };
+    var top_corners = dvui.CornerRect.all(radius);
+    top_corners.bl = .{};
+    top_corners.br = .{};
+    theme.surface.renderImage(.{
+        .pixelsPMA = .{
+            .rgba = @constCast(carousel_top_scrim_pixels[0..]),
+            .width = 1,
+            .height = carousel_scrim_steps,
+        },
+    }, top_rs, .{ .corners = top_corners }) catch {};
+
+    const scrim_h = rs.r.h * 0.56;
+    const scrim_rs: dvui.RectScale = .{
+        .r = .{
+            .x = rs.r.x,
+            .y = rs.r.y + rs.r.h - scrim_h,
+            .w = rs.r.w,
+            .h = scrim_h,
+        },
+        .s = rs.s,
+    };
+    var corners = dvui.CornerRect.all(radius);
+    corners.tl = .{};
+    corners.tr = .{};
+    theme.surface.renderImage(.{
+        .pixelsPMA = .{
+            .rgba = @constCast(carousel_scrim_pixels[0..]),
+            .width = 1,
+            .height = carousel_scrim_steps,
+        },
+    }, scrim_rs, .{ .corners = corners }) catch {};
+}
+
+fn translucentColor(c: dvui.Color, alpha: u8) dvui.Color {
+    return .{ .r = c.r, .g = c.g, .b = c.b, .a = alpha };
+}
+
+fn drawCarouselOverlayIconButton(
+    src: std.builtin.SourceLocation,
+    id_extra: usize,
+    rect: R,
+    tip: []const u8,
+    tag: []const u8,
+    icon: []const u8,
+    icon_sz: f32,
+) bool {
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(src, .{ .draw_focus = false }, .{
+        .id_extra = id_extra,
+        .tag = tag,
+        .rect = rect,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .border = R.all(0),
+        .corners = .all(rect.h * 0.5),
+        .background = true,
+        .color_fill = .{ .color = theme.style.colors.transparent },
+        .color_fill_hover = .{ .color = translucentColor(theme.colors.selected_surface, 185) },
+        .color_fill_press = .{ .color = translucentColor(theme.colors.pressed_surface, 220) },
+        .label = .{ .text = tip },
+    });
+    btn.processEvents();
+    theme.surface.buttonBackground(&btn);
+    components.fixedIcon(src, tip, icon, icon_sz, .{
+        .gravity_x = 0.5,
+        .gravity_y = 0.5,
+        .color_text = .{ .color = if (btn.hovered() or btn.pressed()) dvui.Color.white else .{ .r = 255, .g = 255, .b = 255, .a = 215 } },
+        .background = false,
+    });
+    const clicked = btn.clicked();
+    const btn_id = btn.data().id;
+    const btn_rect = btn.data().borderRectScale().r;
+    btn.deinit();
+    components.tooltip(src, btn_id, btn_rect, tip);
+    return clicked;
+}
+
+fn advanceCarousel(state: *tiles_state.CarouselTileState, target: usize, dir: i8, now_ns: i128) void {
+    if (state.index == target) {
+        state.last_advance_ns = now_ns;
+        return;
+    }
+    state.prev_index = state.index;
+    state.index = target;
+    state.transition_dir = dir;
+    state.transition_start_ns = now_ns;
+    state.last_advance_ns = now_ns;
+    dvui.refresh(null, @src(), null);
+}
+
+pub fn drawNewsCarouselTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    manager: ?*news_manager.Manager,
+    state: *tiles_state.CarouselTileState,
+    channels: home_tiles.NewsChannels,
+    max_slides: u8,
+    interval_sec: u8,
+    interactive: bool,
+) NewsTileResult {
+    var result: NewsTileResult = .{};
+    const feeds = [_]news_manager.Feed{ .official_news, .java_patch_notes, .zh_minecraft_wiki };
+    var snaps: [3]news_manager.FeedSnapshot = @splat(.{});
+    var any_loading = false;
+    var any_failed = false;
+    for (feeds) |f| {
+        if (!f.isEnabled(channels)) continue;
+        if (manager) |mgr| {
+            mgr.ensureLoaded(f);
+            snaps[@backingInt(f)] = mgr.snapshot(f);
+        }
+        const phase = snaps[@backingInt(f)].phase;
+        if (phase == .loading) any_loading = true;
+        if (phase == .failed) any_failed = true;
+    }
+
+    const arena = dvui.currentWindow().arena();
+    const slides = news_manager.mergeFeedEntries(arena, snaps, channels, max_slides) catch &.{};
+    if (slides.len > 0) {
+        if (state.index >= slides.len) state.index = 0;
+        if (state.prev_index >= slides.len) state.prev_index = state.index;
+    } else {
+        state.index = 0;
+        state.prev_index = 0;
+    }
+
+    const shape = classifyShape(tile, rect);
+    const home_t = i18n.t().home;
+    const carousel_icon = if (@hasDecl(dvui.entypo, "images")) dvui.entypo.images else if (@hasDecl(dvui.entypo, "image")) dvui.entypo.image else dvui.entypo.text_document;
+
+    const pad: f32 = switch (shape) {
+        .micro => @max(4.0, @min(8.0, @min(rect.w, rect.h) * 0.10)),
+        .strip => @max(8.0, @min(12.0, rect.h * 0.16)),
+        .portrait_or_square, .landscape => 0.0,
+    };
+
+    const card = theme.panel(@src(), .{ .dir = .vertical }, .{
+        .id_extra = tile.id,
+        .tag = fmt("home-tile-{d}", .{tile.id}),
+        .rect = rect,
+        .padding = R.all(pad),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = theme.colors.control_outline },
+    });
+    defer card.deinit();
+
+    theme.pushSuppressBackdrop();
+    defer theme.popSuppressBackdrop();
+
+    const inner = card.data().contentRect();
+
+    switch (shape) {
+        .micro => {
+            var btn: dvui.ButtonWidget = undefined;
+            btn.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = tile.id,
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .corners = .all(theme.controlRadius()),
+                .background = false,
+                .label = .{ .text = home_t.tile_news_carousel },
+            });
+            btn.processEvents();
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.50, 16.0, 28.0);
+            components.fixedIcon(@src(), home_t.tile_news_carousel, carousel_icon, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (slides.len > 0) theme.colors.accent else theme.colors.muted },
+                .background = false,
+            });
+            const clicked = interactive and btn.clicked();
+            btn.deinit();
+            if (clicked) {
+                result.open_reader = true;
+                if (slides.len > 0) {
+                    result.selected_feed = slides[state.index].feed;
+                    result.selected_entry_id = slides[state.index].entry.id;
+                }
+            }
+            return result;
+        },
+        .strip => {
+            const headline = if (slides.len > 0)
+                slides[state.index].entry.title
+            else if (any_loading)
+                home_t.news_loading
+            else if (any_failed)
+                home_t.news_failed
+            else
+                home_t.news_empty;
+            var btn: dvui.ButtonWidget = undefined;
+            btn.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = tile.id,
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .corners = .all(theme.controlRadius()),
+                .background = false,
+                .label = .{ .text = headline },
+            });
+            btn.processEvents();
+            {
+                const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                    .expand = .both,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                defer row.deinit();
+                components.fixedIcon(@src(), home_t.tile_news_carousel, carousel_icon, std.math.clamp(inner.h * 0.42, 15.0, 22.0), .{
+                    .gravity_y = 0.5,
+                    .margin = .{ .w = 10 },
+                    .color_text = .{ .color = theme.colors.accent },
+                    .background = false,
+                });
+                dvui.labelNoFmt(@src(), headline, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                    .font = theme.bodyFont(),
+                    .color_text = .{ .color = if (slides.len > 0) theme.colors.foreground else theme.colors.muted },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            }
+            const clicked = interactive and btn.clicked();
+            btn.deinit();
+            if (clicked) {
+                if (slides.len > 0) {
+                    result.open_reader = true;
+                    result.selected_feed = slides[state.index].feed;
+                    result.selected_entry_id = slides[state.index].entry.id;
+                } else if (any_failed) {
+                    if (manager) |mgr| {
+                        for (feeds) |f| {
+                            if (f.isEnabled(channels)) mgr.refresh(f);
+                        }
+                    }
+                }
+            }
+            return result;
+        },
+        .portrait_or_square, .landscape => {},
+    }
+
+    if (slides.len == 0) {
+        const empty_box = dvui.box(@src(), .{ .dir = .vertical }, .{
+            .expand = .both,
+            .padding = R.all(14),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer empty_box.deinit();
+        if (any_loading) {
+            dvui.labelNoFmt(@src(), home_t.news_loading, .{ .align_x = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        } else if (any_failed) {
+            var retry_btn: dvui.ButtonWidget = undefined;
+            retry_btn.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = tile.id,
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = .{ .x = 12, .w = 12, .y = 8, .h = 8 },
+                .margin = R.all(0),
+                .border = R.all(1),
+                .corners = .all(theme.controlRadius()),
+                .background = true,
+                .color_fill = .{ .color = theme.colors.sidebar },
+                .color_fill_hover = .{ .color = theme.colors.selected_surface },
+                .color_fill_press = .{ .color = theme.colors.pressed_surface },
+                .color_border = .{ .color = theme.colors.outline },
+                .label = .{ .text = home_t.news_failed },
+            });
+            retry_btn.processEvents();
+            theme.surface.buttonBackground(&retry_btn);
+            dvui.labelNoFmt(@src(), home_t.news_failed, .{ .align_x = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            const retry_clicked = interactive and retry_btn.clicked();
+            retry_btn.deinit();
+            if (retry_clicked) {
+                if (manager) |mgr| {
+                    for (feeds) |f| {
+                        if (f.isEnabled(channels)) mgr.refresh(f);
+                    }
+                }
+            }
+        } else {
+            dvui.labelNoFmt(@src(), home_t.news_empty, .{ .align_x = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        }
+        return result;
+    }
+
+    const now_ns = dvui.frameTimeNS();
+    const bg_rs = card.data().contentRectScale();
+    const mouse_phys = dvui.currentWindow().mouse_pt;
+    const hovered = interactive and bg_rs.r.contains(mouse_phys);
+    const interval_ns: i128 = @as(i128, interval_sec) * std.time.ns_per_s;
+    const autoplay_active = interval_sec > 0 and slides.len > 1;
+
+    if (state.last_advance_ns == 0) {
+        state.last_advance_ns = now_ns;
+    }
+    if (state.last_frame_ns == 0) {
+        state.last_frame_ns = now_ns;
+    }
+    const frame_dt = @max(now_ns - state.last_frame_ns, 0);
+    state.last_frame_ns = now_ns;
+
+    var auto_progress: f32 = 1.0;
+    if (autoplay_active) {
+        if (hovered or !interactive) {
+            // Freeze elapsed progress while hovered or non-interactive.
+            state.last_advance_ns = @min(now_ns, state.last_advance_ns + frame_dt);
+            const elapsed = @max(now_ns - state.last_advance_ns, 0);
+            auto_progress = std.math.clamp(@as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(interval_ns)), 0.0, 1.0);
+        } else {
+            const elapsed = @max(now_ns - state.last_advance_ns, 0);
+            if (elapsed >= interval_ns) {
+                const next_idx = (state.index + 1) % slides.len;
+                advanceCarousel(state, next_idx, 1, now_ns);
+                auto_progress = 0.0;
+            } else {
+                auto_progress = std.math.clamp(@as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(interval_ns)), 0.0, 1.0);
+                const remaining_ns = interval_ns - elapsed;
+                const remaining_us: i32 = @intCast(@min(@max(@divTrunc(remaining_ns, std.time.ns_per_us), 16_000), carousel_progress_tick_us));
+                dvui.timer(card.data().id.update("carousel-auto"), remaining_us);
+            }
+        }
+    } else {
+        state.last_advance_ns = now_ns;
+    }
+
+    var fade_t: f32 = 1.0;
+    if (state.transition_start_ns > 0 and state.prev_index != state.index) {
+        const dt = now_ns - state.transition_start_ns;
+        if (dt < carousel_transition_ns) {
+            const raw = @as(f32, @floatFromInt(@max(dt, 0))) / @as(f32, @floatFromInt(carousel_transition_ns));
+            fade_t = raw * raw * (3.0 - 2.0 * raw);
+            dvui.refresh(null, @src(), null);
+        } else {
+            state.transition_start_ns = 0;
+            state.prev_index = state.index;
+        }
+    }
+
+    const inner_radius = @max(0.0, theme.cardRadius() - 1.0);
+    const cover_corners = dvui.CornerRect.all(inner_radius);
+    const current = slides[state.index];
+
+    if (fade_t < 1.0 and state.prev_index < slides.len) {
+        _ = drawCarouselCover(manager, slides[state.prev_index].entry, bg_rs, cover_corners, 255);
+    }
+    const cur_alpha: u8 = @intFromFloat(@round(std.math.clamp(fade_t, 0.0, 1.0) * 255.0));
+    const cur_hero_ready = drawCarouselCover(manager, current.entry, bg_rs, cover_corners, cur_alpha);
+
+    // Prefetch next slide's hero cover once the current slide's hero is cached.
+    if (cur_hero_ready and slides.len > 1) {
+        if (manager) |mgr| {
+            const next_slide = slides[(state.index + 1) % slides.len];
+            if (next_slide.entry.image_url) |next_url| {
+                _ = mgr.heroImage(next_url);
+            }
+        }
+    }
+
+    drawCarouselScrim(bg_rs, inner_radius);
+
+    // Overlay controls are processed before the full-card click button so they claim clicks cleanly.
+    var control_clicked = false;
+    const show_dots = slides.len > 1 and inner.w >= 110;
+    const dot_h: f32 = 6.0;
+    const dot_active_w: f32 = 18.0;
+    const dot_gap: f32 = 6.0;
+    const dots_bottom_pad: f32 = 10.0;
+
+    if (show_dots) {
+        const total_dots_w = @as(f32, @floatFromInt(slides.len - 1)) * (dot_h + dot_gap) + dot_active_w;
+        var dot_x = (inner.w - total_dots_w) * 0.5;
+        const dot_y = @max(0.0, inner.h - dots_bottom_pad - dot_h);
+        for (0..slides.len) |i| {
+            const active = i == state.index;
+            const w = if (active) dot_active_w else dot_h;
+            const hit_pad: f32 = 4.0;
+            var dot_btn: dvui.ButtonWidget = undefined;
+            dot_btn.init(@src(), .{ .draw_focus = false }, .{
+                .id_extra = @as(usize, tile.id) * 32 + i,
+                .tag = fmt("news-carousel-dot-{d}-{d}", .{ tile.id, i }),
+                .rect = .{
+                    .x = dot_x - hit_pad * 0.5,
+                    .y = @max(0.0, dot_y - hit_pad),
+                    .w = w + hit_pad,
+                    .h = dot_h + hit_pad * 2.0,
+                },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(0),
+                .background = false,
+                .label = .{ .text = slides[i].entry.title },
+            });
+            dot_btn.processEvents();
+            const dot_rs_parent = dot_btn.data().contentRectScale();
+            const pill_rs: dvui.RectScale = .{
+                .r = .{
+                    .x = dot_rs_parent.r.x + (hit_pad * 0.5) * dot_rs_parent.s,
+                    .y = dot_rs_parent.r.y + hit_pad * dot_rs_parent.s,
+                    .w = w * dot_rs_parent.s,
+                    .h = dot_h * dot_rs_parent.s,
+                },
+                .s = dot_rs_parent.s,
+            };
+            if (active and autoplay_active) {
+                theme.surface.fill(pill_rs, dvui.CornerRect.all(dot_h * 0.5), .{ .color = .{ .r = 255, .g = 255, .b = 255, .a = 95 } });
+                const fill_w = @max(dot_h, w * auto_progress) * dot_rs_parent.s;
+                const fill_rs: dvui.RectScale = .{
+                    .r = .{
+                        .x = pill_rs.r.x,
+                        .y = pill_rs.r.y,
+                        .w = @min(fill_w, pill_rs.r.w),
+                        .h = pill_rs.r.h,
+                    },
+                    .s = pill_rs.s,
+                };
+                theme.surface.fill(fill_rs, dvui.CornerRect.all(dot_h * 0.5), .{ .color = dvui.Color.white });
+            } else {
+                const dot_color: dvui.Color = if (active)
+                    dvui.Color.white
+                else if (dot_btn.hovered())
+                    .{ .r = 255, .g = 255, .b = 255, .a = 200 }
+                else
+                    .{ .r = 255, .g = 255, .b = 255, .a = 115 };
+                theme.surface.fill(pill_rs, dvui.CornerRect.all(dot_h * 0.5), .{ .color = dot_color });
+            }
+            const clicked = interactive and dot_btn.clicked();
+            dot_btn.deinit();
+            if (clicked) {
+                control_clicked = true;
+                const dir: i8 = if (i >= state.index) 1 else -1;
+                advanceCarousel(state, i, dir, now_ns);
+            }
+            dot_x += w + dot_gap;
+        }
+    }
+
+    if (hovered) {
+        const top_btn_sz: f32 = 24.0;
+        const top_margin: f32 = 10.0;
+        if (inner.w >= 140) {
+            const expand_icon = if (@hasDecl(dvui.entypo, "resize_full_screen")) dvui.entypo.resize_full_screen else dvui.entypo.popup;
+            const expand_rect: R = .{
+                .x = @max(0.0, inner.w - top_margin - top_btn_sz),
+                .y = top_margin,
+                .w = top_btn_sz,
+                .h = top_btn_sz,
+            };
+            if (drawCarouselOverlayIconButton(@src(), @as(usize, tile.id) * 4 + 1, expand_rect, home_t.news_expand, fmt("news-carousel-expand-{d}", .{tile.id}), expand_icon, 13.0)) {
+                control_clicked = true;
+                result.open_reader = true;
+                result.selected_feed = current.feed;
+                result.selected_entry_id = current.entry.id;
+            }
+            const refresh_icon = if (@hasDecl(dvui.entypo, "cw")) dvui.entypo.cw else dvui.entypo.cycle;
+            const refresh_rect: R = .{
+                .x = @max(0.0, expand_rect.x - 6.0 - top_btn_sz),
+                .y = top_margin,
+                .w = top_btn_sz,
+                .h = top_btn_sz,
+            };
+            if (drawCarouselOverlayIconButton(@src(), @as(usize, tile.id) * 4 + 2, refresh_rect, home_t.news_refresh, fmt("news-carousel-refresh-{d}", .{tile.id}), refresh_icon, 13.0)) {
+                control_clicked = true;
+                if (manager) |mgr| {
+                    for (feeds) |f| {
+                        if (f.isEnabled(channels)) mgr.refresh(f);
+                    }
+                }
+            }
+        }
+
+        if (slides.len > 1 and inner.w >= 160 and inner.h >= 110) {
+            const arrow_sz: f32 = 30.0;
+            const arrow_y = (inner.h - arrow_sz) * 0.44;
+            const left_rect: R = .{ .x = 10.0, .y = arrow_y, .w = arrow_sz, .h = arrow_sz };
+            const right_rect: R = .{ .x = @max(0.0, inner.w - 10.0 - arrow_sz), .y = arrow_y, .w = arrow_sz, .h = arrow_sz };
+            if (drawCarouselOverlayIconButton(@src(), @as(usize, tile.id) * 4 + 3, left_rect, home_t.news_carousel_prev, fmt("news-carousel-prev-{d}", .{tile.id}), dvui.entypo.chevron_left, 16.0)) {
+                control_clicked = true;
+                const prev_idx = (state.index + slides.len - 1) % slides.len;
+                advanceCarousel(state, prev_idx, -1, now_ns);
+            }
+            if (drawCarouselOverlayIconButton(@src(), @as(usize, tile.id) * 4 + 4, right_rect, home_t.news_carousel_next, fmt("news-carousel-next-{d}", .{tile.id}), dvui.entypo.chevron_right, 16.0)) {
+                control_clicked = true;
+                const next_idx = (state.index + 1) % slides.len;
+                advanceCarousel(state, next_idx, 1, now_ns);
+            }
+        }
+    }
+
+    // Minimal top-left channel badge.
+    if (inner.w >= 140 and inner.h >= 100) {
+        const badge_text = switch (current.feed) {
+            .official_news => home_t.news_badge_official,
+            .java_patch_notes => home_t.news_badge_patch_notes,
+            .zh_minecraft_wiki => home_t.news_badge_zh_wiki,
+        };
+        const badge_font = theme.captionFont();
+        const badge_sz = badge_font.textSize(badge_text);
+        const badge_pad_x: f32 = 8.0;
+        const badge_pad_y: f32 = 3.0;
+        const badge_w = @min(badge_sz.w + badge_pad_x * 2.0, inner.w * 0.48);
+        const badge_h = badge_sz.h + badge_pad_y * 2.0;
+        const badge_box = dvui.box(@src(), .{}, .{
+            .rect = .{ .x = 10.0, .y = 10.0, .w = badge_w, .h = badge_h },
+            .padding = .{ .x = badge_pad_x, .w = badge_pad_x, .y = badge_pad_y, .h = badge_pad_y },
+            .margin = R.all(0),
+            .border = R.all(0),
+            .corners = .all(badge_h * 0.5),
+            .background = false,
+            .role = .none,
+        });
+        const badge_rs = badge_box.data().borderRectScale();
+        const badge_corners = dvui.CornerRect.all(badge_h * 0.5);
+        theme.surface.fill(badge_rs, badge_corners, .{ .color = .{ .r = 14, .g = 16, .b = 20, .a = 105 } });
+        dvui.labelNoFmt(@src(), badge_text, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = badge_font,
+            .color_text = .{ .color = .{ .r = 255, .g = 255, .b = 255, .a = 235 } },
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        badge_box.deinit();
+    }
+
+    // Title overlay at bottom-left above the pagination dots.
+    const title_pad_x: f32 = 14.0;
+    const title_bottom_reserve: f32 = if (show_dots) dots_bottom_pad + dot_h + 8.0 else 12.0;
+    const title_w = @max(40.0, inner.w - title_pad_x * 2.0);
+    const title_font = if (inner.w >= 260 and inner.h >= 150) theme.headingFont() else theme.bodyFont();
+    const max_title_lines: usize = if (inner.h >= 140) 2 else 1;
+    const clamped_title = components.clampLines(current.entry.title, title_font, title_w, max_title_lines);
+    const title_size = title_font.textSize(clamped_title);
+    const title_h = @min(title_size.h + 4.0, inner.h * 0.45);
+    const title_y = @max(8.0, inner.h - title_bottom_reserve - title_h);
+    dvui.labelNoFmt(@src(), clamped_title, .{}, .{
+        .rect = .{ .x = title_pad_x, .y = title_y, .w = title_w, .h = title_h },
+        .font = title_font,
+        .color_text = .{ .color = dvui.Color.white },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+
+    // Full-card click target (runs after overlay controls so their clicks are already handled).
+    var cover_btn: dvui.ButtonWidget = undefined;
+    cover_btn.init(@src(), .{ .draw_focus = false }, .{
+        .id_extra = tile.id,
+        .tag = fmt("news-carousel-open-{d}", .{tile.id}),
+        .rect = .{ .x = 0, .y = 0, .w = inner.w, .h = inner.h },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .border = R.all(0),
+        .background = false,
+        .label = .{ .text = current.entry.title },
+    });
+    cover_btn.processEvents();
+    const cover_clicked = interactive and !control_clicked and cover_btn.clicked();
+    cover_btn.deinit();
+    if (cover_clicked) {
+        result.open_reader = true;
+        result.selected_feed = current.feed;
+        result.selected_entry_id = current.entry.id;
+    }
+
     return result;
 }

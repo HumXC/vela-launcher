@@ -24,6 +24,13 @@ pub const CellMode = enum { square, stretch };
 pub const SpacingPreset = enum { compact, normal, relaxed };
 pub const PaginationVisibility = enum { always, multi_page, hidden };
 
+pub const min_news_carousel_count: u8 = 1;
+pub const max_news_carousel_count: u8 = 12;
+pub const default_news_carousel_count: u8 = 5;
+pub const min_news_carousel_interval_s: u8 = 3;
+pub const max_news_carousel_interval_s: u8 = 15;
+pub const default_news_carousel_interval_s: u8 = 6;
+
 pub const NewsChannels = struct {
     official_news: bool = true,
     java_patch_notes: bool = true,
@@ -77,6 +84,7 @@ pub const Kind = enum {
     tasks,
     notifications,
     news,
+    news_carousel,
     // Feature entry tiles
     instances,
     mods,
@@ -99,7 +107,7 @@ pub fn isPageCombo(kind: Kind) bool {
 }
 
 pub fn isContentContainer(kind: Kind) bool {
-    return kind == .tasks or kind == .notifications or kind == .news;
+    return kind == .tasks or kind == .notifications or kind == .news or kind == .news_carousel;
 }
 
 pub fn isFeature(kind: Kind) bool {
@@ -150,10 +158,24 @@ pub const Tile = struct {
     row_span: u8 = 1,
     quick_launch: ?QuickLaunch = null,
     news_channels: ?NewsChannels = null,
+    news_carousel_count: ?u8 = null,
+    news_carousel_interval_s: ?u8 = null,
 
     pub fn resolvedNewsChannels(self: Tile) NewsChannels {
         const ch = self.news_channels orelse NewsChannels{};
         return if (ch.anyEnabled()) ch else NewsChannels{};
+    }
+
+    pub fn resolvedNewsCarouselCount(self: Tile) u8 {
+        const raw = self.news_carousel_count orelse default_news_carousel_count;
+        return std.math.clamp(raw, min_news_carousel_count, max_news_carousel_count);
+    }
+
+    /// Returns 0 when auto-advance is disabled, otherwise seconds clamped to [3, 15].
+    pub fn resolvedNewsCarouselIntervalSec(self: Tile) u8 {
+        const raw = self.news_carousel_interval_s orelse default_news_carousel_interval_s;
+        if (raw == 0) return 0;
+        return std.math.clamp(raw, min_news_carousel_interval_s, max_news_carousel_interval_s);
     }
 };
 
@@ -221,6 +243,7 @@ pub fn setHomePage(a: Allocator, current: []const Page, page_index: usize) ![]Pa
 
 pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     return switch (kind) {
+        .news_carousel => .{ .col_span = 6, .row_span = 3 },
         .select_game, .tasks, .notifications, .news => .{ .col_span = 4, .row_span = 4 },
         .select_account, .launch_game => .{ .col_span = 4, .row_span = 2 },
         .quick_launch => .{ .col_span = 3, .row_span = 2 },
@@ -910,4 +933,29 @@ test "addTileAt clamps near grid edges to preserve default span before degrading
     try std.testing.expectEqual(@as(u8, 5), tile.row);
     try std.testing.expectEqual(@as(u8, 2), tile.col_span);
     try std.testing.expectEqual(@as(u8, 2), tile.row_span);
+}
+
+test "news_carousel tile metadata and count resolution" {
+    try std.testing.expect(isContentContainer(.news_carousel));
+    try std.testing.expect(!isFeature(.news_carousel));
+    const span = defaultSpan(.news_carousel);
+    try std.testing.expectEqual(@as(u8, 6), span.col_span);
+    try std.testing.expectEqual(@as(u8, 3), span.row_span);
+
+    const default_tile: Tile = .{ .id = 1, .kind = .news_carousel };
+    try std.testing.expectEqual(default_news_carousel_count, default_tile.resolvedNewsCarouselCount());
+
+    const low_tile: Tile = .{ .id = 2, .kind = .news_carousel, .news_carousel_count = 0 };
+    try std.testing.expectEqual(min_news_carousel_count, low_tile.resolvedNewsCarouselCount());
+
+    const high_tile: Tile = .{ .id = 3, .kind = .news_carousel, .news_carousel_count = 99 };
+    try std.testing.expectEqual(max_news_carousel_count, high_tile.resolvedNewsCarouselCount());
+
+    try std.testing.expectEqual(default_news_carousel_interval_s, default_tile.resolvedNewsCarouselIntervalSec());
+    const manual_tile: Tile = .{ .id = 4, .kind = .news_carousel, .news_carousel_interval_s = 0 };
+    try std.testing.expectEqual(@as(u8, 0), manual_tile.resolvedNewsCarouselIntervalSec());
+    const fast_tile: Tile = .{ .id = 5, .kind = .news_carousel, .news_carousel_interval_s = 1 };
+    try std.testing.expectEqual(min_news_carousel_interval_s, fast_tile.resolvedNewsCarouselIntervalSec());
+    const slow_tile: Tile = .{ .id = 6, .kind = .news_carousel, .news_carousel_interval_s = 60 };
+    try std.testing.expectEqual(max_news_carousel_interval_s, slow_tile.resolvedNewsCarouselIntervalSec());
 }

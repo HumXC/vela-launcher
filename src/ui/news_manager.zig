@@ -29,7 +29,7 @@ const max_feed_bytes: usize = 4 * 1024 * 1024;
 const max_article_bytes: usize = 2 * 1024 * 1024;
 const max_thumb_bytes: usize = 4 * 1024 * 1024;
 const max_thumb_cache: usize = max_entries * 2;
-const max_hero_cache: usize = 8;
+const max_hero_cache: usize = 16;
 const max_article_cache: usize = 16;
 const max_concurrent_thumbs: usize = 2;
 const refresh_interval_ns: i96 = 15 * 60 * std.time.ns_per_s;
@@ -106,6 +106,98 @@ pub const FeedSnapshot = struct {
     phase: Phase = .idle,
     entries: []const Entry = &.{},
 };
+
+pub const CarouselEntry = struct {
+    feed: Feed,
+    entry: Entry,
+    feed_index: usize,
+};
+
+fn hasCoverImage(entry: Entry) bool {
+    const url = entry.image_url orelse return false;
+    return url.len > 0;
+}
+
+fn isDuplicatedByZhWiki(patch_entry: Entry, wiki_entries: []const Entry) bool {
+    if (patch_entry.category.len == 0) return false;
+    const prefix = "zh-wiki:";
+    for (wiki_entries) |wiki_entry| {
+        if (!std.mem.startsWith(u8, wiki_entry.id, prefix)) continue;
+        if (std.mem.eql(u8, wiki_entry.id[prefix.len..], patch_entry.category)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn mergeFeedEntries(
+    a: Allocator,
+    snapshots: [3]FeedSnapshot,
+    channels: home_tiles.NewsChannels,
+    max_count: usize,
+) ![]CarouselEntry {
+    if (max_count == 0) return &.{};
+    const feeds = [_]Feed{ .official_news, .java_patch_notes, .zh_minecraft_wiki };
+    const wiki_entries = if (channels.zh_minecraft_wiki)
+        snapshots[@backingInt(Feed.zh_minecraft_wiki)].entries
+    else
+        &.{};
+
+    var list: std.ArrayList(CarouselEntry) = .empty;
+    var has_any_cover = false;
+    for (feeds) |feed| {
+        if (!feed.isEnabled(channels)) continue;
+        const entries = snapshots[@backingInt(feed)].entries;
+        for (entries, 0..) |entry, idx| {
+            if (feed == .java_patch_notes and wiki_entries.len > 0 and isDuplicatedByZhWiki(entry, wiki_entries)) {
+                continue;
+            }
+            if (hasCoverImage(entry)) has_any_cover = true;
+            try list.append(a, .{
+                .feed = feed,
+                .entry = entry,
+                .feed_index = idx,
+            });
+        }
+    }
+    if (list.items.len == 0) return &.{};
+
+    if (has_any_cover) {
+        var write_idx: usize = 0;
+        for (list.items) |item| {
+            if (hasCoverImage(item.entry)) {
+                list.items[write_idx] = item;
+                write_idx += 1;
+            }
+        }
+        list.shrinkRetainingCapacity(write_idx);
+    }
+
+    var all_dated = true;
+    for (list.items) |item| {
+        if (item.entry.date.len == 0) {
+            all_dated = false;
+            break;
+        }
+    }
+
+    const SortCtx = struct {
+        use_dates: bool,
+        fn lessThan(ctx: @This(), lhs: CarouselEntry, rhs: CarouselEntry) bool {
+            if (ctx.use_dates) {
+                const ord = std.mem.order(u8, rhs.entry.date, lhs.entry.date);
+                if (ord != .eq) return ord == .lt;
+            }
+            if (lhs.feed_index != rhs.feed_index) return lhs.feed_index < rhs.feed_index;
+            return @backingInt(lhs.feed) < @backingInt(rhs.feed);
+        }
+    };
+    std.mem.sort(CarouselEntry, list.items, SortCtx{ .use_dates = all_dated }, SortCtx.lessThan);
+    if (list.items.len > max_count) {
+        list.shrinkRetainingCapacity(max_count);
+    }
+    return list.toOwnedSlice(a);
+}
 
 const FeedJob = struct {
     arena: std.heap.ArenaAllocator,
@@ -1448,4 +1540,74 @@ test "parseFeed and parseArticleJson support zh.minecraft.wiki MediaWiki respons
     try std.testing.expectEqualStrings("更改", blocks[1].text);
     try std.testing.expectEqual(BlockKind.bullet, blocks[2].kind);
     try std.testing.expectEqualStrings("支持5GB世界", blocks[2].text);
+}
+
+test "mergeFeedEntries merges enabled channels by date descending and caps count" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const official = [_]Entry{
+        .{ .id = "o1", .title = "Official New", .summary = "", .date = "2026-12-10", .category = "News" },
+        .{ .id = "o2", .title = "Official Old", .summary = "", .date = "2026-12-01", .category = "News" },
+    };
+    const patches = [_]Entry{
+        .{ .id = "p1", .title = "Patch Mid", .summary = "", .date = "2026-12-08", .category = "Java" },
+        .{ .id = "p2", .title = "Patch Newest", .summary = "", .date = "2026-12-11", .category = "Java" },
+    };
+    const wiki = [_]Entry{
+        .{ .id = "w1", .title = "Wiki Ignored", .summary = "", .date = "2026-12-12", .category = "Wiki" },
+    };
+    const snaps: [3]FeedSnapshot = .{
+        .{ .phase = .ready, .entries = &official },
+        .{ .phase = .ready, .entries = &patches },
+        .{ .phase = .ready, .entries = &wiki },
+    };
+    const merged = try mergeFeedEntries(a, snaps, .{
+        .official_news = true,
+        .java_patch_notes = true,
+        .zh_minecraft_wiki = false,
+    }, 3);
+    try std.testing.expectEqual(@as(usize, 3), merged.len);
+    try std.testing.expectEqual(Feed.java_patch_notes, merged[0].feed);
+    try std.testing.expectEqualStrings("p2", merged[0].entry.id);
+    try std.testing.expectEqual(Feed.official_news, merged[1].feed);
+    try std.testing.expectEqualStrings("o1", merged[1].entry.id);
+    try std.testing.expectEqual(Feed.java_patch_notes, merged[2].feed);
+    try std.testing.expectEqualStrings("p1", merged[2].entry.id);
+}
+
+test "mergeFeedEntries deduplicates patch notes against zh_minecraft_wiki and prefers cover images" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const official = [_]Entry{
+        .{ .id = "o1", .title = "No Cover", .summary = "", .date = "2026-12-12", .category = "News", .image_url = null },
+        .{ .id = "o2", .title = "Has Cover", .summary = "", .date = "2026-12-09", .category = "News", .image_url = "https://example.com/o2.jpg" },
+    };
+    const patches = [_]Entry{
+        .{ .id = "p-dup", .title = "Minecraft 1.21.5", .summary = "", .date = "2026-12-11", .category = "1.21.5", .image_url = "https://example.com/v1.jpg" },
+        .{ .id = "p-unique", .title = "Minecraft 1.21.4", .summary = "", .date = "2026-12-08", .category = "1.21.4", .image_url = "https://example.com/v0.jpg" },
+    };
+    const wiki = [_]Entry{
+        .{ .id = "zh-wiki:1.21.5", .title = "Java版 1.21.5", .summary = "", .date = "2026-12-11", .category = "正式版", .image_url = "https://example.com/v1.jpg" },
+    };
+    const snaps: [3]FeedSnapshot = .{
+        .{ .phase = .ready, .entries = &official },
+        .{ .phase = .ready, .entries = &patches },
+        .{ .phase = .ready, .entries = &wiki },
+    };
+    const merged = try mergeFeedEntries(a, snaps, .{
+        .official_news = true,
+        .java_patch_notes = true,
+        .zh_minecraft_wiki = true,
+    }, 5);
+    try std.testing.expectEqual(@as(usize, 3), merged.len);
+    try std.testing.expectEqual(Feed.zh_minecraft_wiki, merged[0].feed);
+    try std.testing.expectEqualStrings("zh-wiki:1.21.5", merged[0].entry.id);
+    try std.testing.expectEqual(Feed.official_news, merged[1].feed);
+    try std.testing.expectEqualStrings("o2", merged[1].entry.id);
+    try std.testing.expectEqual(Feed.java_patch_notes, merged[2].feed);
+    try std.testing.expectEqualStrings("p-unique", merged[2].entry.id);
 }

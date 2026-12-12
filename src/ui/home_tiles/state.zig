@@ -137,33 +137,57 @@ pub const QuickLaunchEditor = struct {
 
 pub const NewsTileEditor = struct {
     open: bool = false,
+    kind: home_tiles.Kind = .news,
     editing_tile_id: ?u32 = null,
     target_page: usize = 0,
     target_col: ?u8 = null,
     target_row: ?u8 = null,
     channels: home_tiles.NewsChannels = .{},
+    carousel_count: u8 = home_tiles.default_news_carousel_count,
+    carousel_autoplay: bool = true,
+    carousel_interval_s: u8 = home_tiles.default_news_carousel_interval_s,
 
-    pub fn openNew(self: *NewsTileEditor, page: usize, col: ?u8, row: ?u8) void {
+    pub fn openNew(self: *NewsTileEditor, kind: home_tiles.Kind, page: usize, col: ?u8, row: ?u8) void {
         self.* = .{
             .open = true,
+            .kind = kind,
             .editing_tile_id = null,
             .target_page = page,
             .target_col = col,
             .target_row = row,
             .channels = .{},
+            .carousel_count = home_tiles.default_news_carousel_count,
+            .carousel_autoplay = true,
+            .carousel_interval_s = home_tiles.default_news_carousel_interval_s,
         };
     }
 
     pub fn openExisting(self: *NewsTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const interval_s = tile.resolvedNewsCarouselIntervalSec();
         self.* = .{
             .open = true,
+            .kind = tile.kind,
             .editing_tile_id = tile.id,
             .target_page = page,
             .target_col = tile.col,
             .target_row = tile.row,
             .channels = tile.resolvedNewsChannels(),
+            .carousel_count = tile.resolvedNewsCarouselCount(),
+            .carousel_autoplay = interval_s > 0,
+            .carousel_interval_s = if (interval_s > 0) interval_s else home_tiles.default_news_carousel_interval_s,
         };
     }
+};
+
+pub const CarouselTileState = struct {
+    tile_id: u32 = 0,
+    index: usize = 0,
+    prev_index: usize = 0,
+    last_advance_ns: i128 = 0,
+    last_frame_ns: i128 = 0,
+    transition_start_ns: i128 = 0,
+    transition_dir: i8 = 1,
+    in_use: bool = false,
 };
 
 pub const DragMode = enum { none, pending_move, moving, resizing };
@@ -271,9 +295,25 @@ pub const Ui = struct {
     news_feed: news_manager.Feed = .official_news,
     news_selected_id: [128]u8 = @splat(0),
     news_selected_id_len: usize = 0,
+    news_scroll_to_selected: bool = false,
+    news_carousels: [8]CarouselTileState = @splat(.{}),
 
     pub fn selectNewsEntry(self: *Ui, id: ?[]const u8) void {
         self.news_selected_id_len = copyOpt(&self.news_selected_id, id);
+    }
+
+    pub fn carouselState(self: *Ui, tile_id: u32) *CarouselTileState {
+        for (&self.news_carousels) |*slot| {
+            if (slot.in_use and slot.tile_id == tile_id) return slot;
+        }
+        for (&self.news_carousels) |*slot| {
+            if (!slot.in_use) {
+                slot.* = .{ .tile_id = tile_id, .in_use = true };
+                return slot;
+            }
+        }
+        self.news_carousels[0] = .{ .tile_id = tile_id, .in_use = true };
+        return &self.news_carousels[0];
     }
 
     pub fn openPagePicker(self: *Ui, picker: ActivePicker, tile_id: u32, origin_rect: dvui.Rect) void {
@@ -404,6 +444,7 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .tasks => .{ .label = i18n.t().tasks.title, .icon = dvui.entypo.cycle },
         .notifications => .{ .label = home_t.tile_notifications, .icon = dvui.entypo.bell },
         .news => .{ .label = home_t.tile_news, .icon = if (@hasDecl(dvui.entypo, "news")) dvui.entypo.news else dvui.entypo.text_document },
+        .news_carousel => .{ .label = home_t.tile_news_carousel, .icon = if (@hasDecl(dvui.entypo, "images")) dvui.entypo.images else if (@hasDecl(dvui.entypo, "image")) dvui.entypo.image else dvui.entypo.text_document },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
@@ -555,6 +596,19 @@ pub fn saveNewsTile(store: *config.Store, editor: *const NewsTileEditor) void {
     const doc = store.snapshot();
     const pages = home_tiles.resolve(doc.home_pages);
     const channels = if (editor.channels.anyEnabled()) editor.channels else home_tiles.NewsChannels{};
+    const carousel_count = std.math.clamp(
+        editor.carousel_count,
+        home_tiles.min_news_carousel_count,
+        home_tiles.max_news_carousel_count,
+    );
+    const carousel_interval_s: u8 = if (editor.carousel_autoplay)
+        std.math.clamp(
+            editor.carousel_interval_s,
+            home_tiles.min_news_carousel_interval_s,
+            home_tiles.max_news_carousel_interval_s,
+        )
+    else
+        0;
 
     if (editor.editing_tile_id) |tile_id| {
         const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
@@ -565,6 +619,10 @@ pub fn saveNewsTile(store: *config.Store, editor: *const NewsTileEditor) void {
                 const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
                 @memcpy(tiles, page.tiles);
                 tiles[i].news_channels = channels;
+                if (tiles[i].kind == .news_carousel) {
+                    tiles[i].news_carousel_count = carousel_count;
+                    tiles[i].news_carousel_interval_s = carousel_interval_s;
+                }
                 next_pages[p].tiles = tiles;
                 persistPages(store, next_pages);
                 return;
@@ -576,7 +634,7 @@ pub fn saveNewsTile(store: *config.Store, editor: *const NewsTileEditor) void {
             arena,
             pages,
             editor.target_page,
-            .news,
+            editor.kind,
             editor.target_col,
             editor.target_row,
             null,
@@ -587,6 +645,10 @@ pub fn saveNewsTile(store: *config.Store, editor: *const NewsTileEditor) void {
             for (mut_tiles) |*tile| {
                 if (tile.id == new_id) {
                     tile.news_channels = channels;
+                    if (editor.kind == .news_carousel) {
+                        tile.news_carousel_count = carousel_count;
+                        tile.news_carousel_interval_s = carousel_interval_s;
+                    }
                     break;
                 }
             }
