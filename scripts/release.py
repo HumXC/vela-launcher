@@ -124,9 +124,20 @@ def current_git_sha(root=ROOT):
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
 
 
-def is_git_dirty(root=ROOT):
-    out = subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True)
-    return bool(out.strip())
+def is_git_dirty(root=ROOT, allowed_paths=()):
+    out = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=root,
+        text=True,
+    )
+    allowed = {str(p).replace("\\", "/") for p in allowed_paths}
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].strip().strip('"').replace("\\", "/")
+        if path not in allowed:
+            return True
+    return False
 
 
 def create_draft(
@@ -324,9 +335,17 @@ def list_note_files_for_tag(tag, notes_dir=NOTES_DIR):
     return [(lang, files[lang]) for lang in ordered_langs]
 
 
+CI_NOTES_LANGS = ("en_us", "zh_cn")
+
+
 def format_ci_notes(tag, notes_dir=NOTES_DIR):
+    all_pairs = dict(list_note_files_for_tag(tag, notes_dir))
+    selected = [(lang, all_pairs[lang]) for lang in CI_NOTES_LANGS if lang in all_pairs]
+    if not selected and all_pairs:
+        first_lang = next(iter(all_pairs))
+        selected = [(first_lang, all_pairs[first_lang])]
     sections = []
-    for _lang, path in list_note_files_for_tag(tag, notes_dir):
+    for _lang, path in selected:
         data = json.loads(path.read_text(encoding="utf-8"))
         body = (data.get("body") or data.get("summary") or "").strip()
         if body:
@@ -527,8 +546,14 @@ def main():
             print(f"Aborted release draft {tag} (removed {len(removed)} changelog file(s)).")
 
         elif args.command == "finalize":
-            if args.commit and not args.allow_dirty and is_git_dirty(ROOT):
-                raise ValueError("Working tree is not clean. Commit or stash changes first (or pass --allow-dirty).")
+            if args.commit and not args.allow_dirty:
+                idx = load_index()
+                draft = find_draft(idx)
+                allowed = [str(INDEX_PATH.relative_to(ROOT))]
+                if draft is not None:
+                    allowed.extend(str(p.relative_to(ROOT)) for _, p in list_note_files_for_tag(draft["tag"]))
+                if is_git_dirty(ROOT, allowed_paths=allowed):
+                    raise ValueError("Working tree has unrelated uncommitted changes. Commit or stash them first (or pass --allow-dirty).")
             entry = finalize_draft(allow_partial=args.allow_partial)
             print(f"Finalized {entry['tag']} -> build.zig.zon={entry['version']}")
             if args.commit:

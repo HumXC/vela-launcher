@@ -2631,6 +2631,7 @@ pub fn drawUpdateTile(
     const StatusKind = enum { checking, failed, up_to_date, available };
     var status_kind: StatusKind = .up_to_date;
     var status_text: []const u8 = home_t.update_up_to_date;
+    var featured_entry: ?update_manifest.ReleaseEntry = null;
 
     if (manager) |mgr| {
         const rels = mgr.releases();
@@ -2651,11 +2652,26 @@ pub fn drawUpdateTile(
                 .update_available => |latest| {
                     status_kind = .available;
                     status_text = fmt("{s} {s}", .{ home_t.update_available, latest.tag });
+                    featured_entry = latest;
                 },
-                .up_to_date => {},
+                .up_to_date => {
+                    for (rels) |entry| {
+                        if (!update_manifest.entryMatchesChannel(entry, ch)) continue;
+                        if (featured_entry) |existing| {
+                            if (update_manifest.compareVersions(entry.version, existing.version) == .gt) {
+                                featured_entry = entry;
+                            }
+                        } else {
+                            featured_entry = entry;
+                        }
+                    }
+                },
             }
         }
     }
+
+    const lang = @tagName(i18n.active());
+    const summary_text: []const u8 = if (featured_entry) |entry| std.mem.trim(u8, entry.summaryFor(lang), " \t\r\n") else "";
 
     const accent_color: dvui.Color = switch (status_kind) {
         .available => theme.colors.accent,
@@ -2712,6 +2728,7 @@ pub fn drawUpdateTile(
 
             const col = dvui.box(@src(), .{ .dir = .vertical }, .{
                 .expand = .horizontal,
+                .max_size_content = .width(0),
                 .gravity_y = 0.5,
                 .padding = R.all(0),
                 .margin = R.all(0),
@@ -2722,6 +2739,8 @@ pub fn drawUpdateTile(
             dvui.labelNoFmt(@src(), fmt("{s} · {s}", .{ home_t.tile_update, ch_label }), .{ .ellipsize = true }, .{
                 .font = theme.captionFont(),
                 .color_text = .{ .color = theme.colors.muted },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
                 .padding = R.all(0),
                 .margin = R.all(0),
                 .background = false,
@@ -2729,10 +2748,23 @@ pub fn drawUpdateTile(
             dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true }, .{
                 .font = theme.bodyFont(),
                 .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else if (status_kind == .failed) theme.colors.danger else theme.colors.foreground },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
                 .padding = R.all(0),
                 .margin = R.all(0),
                 .background = false,
             });
+            if (summary_text.len > 0 and inner.h >= 54) {
+                dvui.labelNoFmt(@src(), summary_text, .{ .ellipsize = true }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
+                    .padding = R.all(0),
+                    .margin = .{ .y = 1 },
+                    .background = false,
+                });
+            }
         },
         .portrait_or_square, .landscape => {
             const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
@@ -2777,8 +2809,9 @@ pub fn drawUpdateTile(
                 });
             }
 
+            const status_font = if (inner.w >= 180) theme.headingFont() else theme.bodyFont();
             dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true }, .{
-                .font = if (inner.w >= 180) theme.headingFont() else theme.bodyFont(),
+                .font = status_font,
                 .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else if (status_kind == .failed) theme.colors.danger else theme.colors.foreground },
                 .max_size_content = .width(inner.w),
                 .padding = R.all(0),
@@ -2794,6 +2827,66 @@ pub fn drawUpdateTile(
                 .margin = R.all(0),
                 .background = false,
             });
+
+            const header_used_h: f32 = 24.0 + status_font.textSize("Ag").h + 4.0 + theme.captionFont().textSize("Ag").h;
+            var rem_h: f32 = inner.h - header_used_h;
+
+            if (summary_text.len > 0 and rem_h >= 24.0) {
+                const summary_font = theme.bodyFont();
+                const summary_line_h = @max(16.0, summary_font.textSize("Ag").h + 2.0);
+                const max_summary_lines: usize = if (rem_h >= summary_line_h * 2.0 + 12.0) 2 else 1;
+                const clamped_summary = components.clampLines(summary_text, summary_font, inner.w, max_summary_lines);
+                dvui.labelNoFmt(@src(), clamped_summary, .{}, .{
+                    .font = summary_font,
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .max_size_content = .width(inner.w),
+                    .padding = R.all(0),
+                    .margin = .{ .y = 6 },
+                    .background = false,
+                });
+                rem_h -= summary_font.textSize(clamped_summary).h + 6.0;
+            }
+
+            if (featured_entry) |entry| {
+                if (manager) |mgr| {
+                    const notes_font = theme.captionFont();
+                    const notes_line_h = @max(14.0, notes_font.textSize("Ag").h + 2.0);
+                    if (inner.w >= 160.0 and rem_h >= notes_line_h * 2.0 + 6.0) {
+                        mgr.ensureNotes(entry, lang);
+                        const notes_snap = mgr.notesFor(entry, lang);
+                        switch (notes_snap.phase) {
+                            .ready => {
+                                if (notes_snap.notes) |n| {
+                                    const raw_body = std.mem.trim(u8, n.body, " \t\r\n");
+                                    if (raw_body.len > 0 and !std.mem.eql(u8, raw_body, summary_text)) {
+                                        const max_notes_lines: usize = @intFromFloat(@max(1.0, @floor((rem_h - 6.0) / notes_line_h)));
+                                        const clamped_notes = components.clampLines(raw_body, notes_font, inner.w, max_notes_lines);
+                                        dvui.labelNoFmt(@src(), clamped_notes, .{}, .{
+                                            .font = notes_font,
+                                            .color_text = .{ .color = theme.colors.muted },
+                                            .max_size_content = .width(inner.w),
+                                            .padding = R.all(0),
+                                            .margin = .{ .y = 6 },
+                                            .background = false,
+                                        });
+                                    }
+                                }
+                            },
+                            .loading => {
+                                dvui.labelNoFmt(@src(), home_t.update_loading_notes, .{ .ellipsize = true }, .{
+                                    .font = notes_font,
+                                    .color_text = .{ .color = theme.colors.muted },
+                                    .max_size_content = .width(inner.w),
+                                    .padding = R.all(0),
+                                    .margin = .{ .y = 6 },
+                                    .background = false,
+                                });
+                            },
+                            else => {},
+                        }
+                    }
+                }
+            }
         },
     }
 

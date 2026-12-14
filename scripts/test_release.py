@@ -162,7 +162,7 @@ class ReleaseValidation(unittest.TestCase):
             )
             self.assertIn("第一条", preview_ci)
             self.assertIn("First item", preview_ci)
-            self.assertIn("最初の項目", preview_ci)
+            self.assertNotIn("最初の項目", preview_ci)
 
             # 4. Finalize updates build.zig.zon and latest.
             fin1 = prep.finalize_draft(

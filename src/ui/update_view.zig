@@ -14,10 +14,7 @@ fn fmt(comptime format: []const u8, args: anytype) []const u8 {
 }
 
 fn activeLangCode() []const u8 {
-    return switch (i18n.active()) {
-        .zh_cn => "zh_cn",
-        .en_us => "en_us",
-    };
+    return @tagName(i18n.active());
 }
 
 pub fn drawBody(
@@ -88,11 +85,23 @@ pub fn drawBody(
         selected_tag_len.* = n;
     }
 
-    const latest_status = mgr.evaluateChannel(channel.*);
-    const latest_tag: ?[]const u8 = switch (latest_status) {
-        .update_available => |e| e.tag,
-        .up_to_date => null,
-    };
+    var latest_entry: ?manifest.ReleaseEntry = null;
+    for (all_releases) |entry| {
+        if (!manifest.entryMatchesChannel(entry, channel.*)) continue;
+        if (latest_entry) |existing| {
+            const ord = manifest.compareVersions(entry.version, existing.version);
+            if (ord == .gt or (ord == .eq and std.mem.order(u8, entry.published_at, existing.published_at) == .gt)) {
+                latest_entry = entry;
+            }
+        } else {
+            latest_entry = entry;
+        }
+    }
+    const latest_tag: ?[]const u8 = if (latest_entry) |e| e.tag else null;
+    const current_is_outdated = if (latest_entry) |le|
+        manifest.compareVersions(le.version, current.version) == .gt
+    else
+        false;
 
     const split = dvui.box(@src(), .{ .dir = .horizontal }, .{
         .expand = .both,
@@ -116,6 +125,7 @@ pub fn drawBody(
 
         const lang = activeLangCode();
         var row_idx: usize = 0;
+        var found_current = false;
         for (all_releases) |entry| {
             if (!manifest.entryMatchesChannel(entry, channel.*)) continue;
             defer row_idx += 1;
@@ -123,6 +133,7 @@ pub fn drawBody(
             const is_latest = if (latest_tag) |lt| std.mem.eql(u8, lt, entry.tag) else false;
             const is_current = (current.release_tag.len > 0 and std.mem.eql(u8, entry.tag, current.release_tag)) or
                 manifest.compareVersions(entry.version, current.version) == .eq;
+            if (is_current) found_current = true;
 
             var btn: dvui.ButtonWidget = undefined;
             btn.init(@src(), .{ .draw_focus = false }, .{
@@ -155,14 +166,25 @@ pub fn drawBody(
                     .margin = R.all(0),
                     .background = false,
                 });
-                dvui.labelNoFmt(@src(), entry.tag, .{}, .{
+                dvui.labelNoFmt(@src(), entry.tag, .{ .ellipsize = true }, .{
                     .font = theme.bodyFont().withWeight(.bold),
                     .color_text = .{ .color = theme.colors.foreground },
+                    .expand = .horizontal,
+                    .max_size_content = .width(0),
                     .padding = R.all(0),
                     .margin = R.all(0),
                     .background = false,
                 });
-                if (is_latest) {
+                if (is_current and is_latest) {
+                    dvui.labelNoFmt(@src(), fmt(" · {s}|{s}", .{ home_t.update_current_badge, home_t.update_latest_badge }), .{}, .{
+                        .font = theme.captionFont(),
+                        .color_text = .{ .color = theme.colors.accent },
+                        .gravity_y = 0.5,
+                        .padding = R.all(0),
+                        .margin = R.all(0),
+                        .background = false,
+                    });
+                } else if (is_latest) {
                     dvui.labelNoFmt(@src(), fmt(" · {s}", .{home_t.update_latest_badge}), .{}, .{
                         .font = theme.captionFont(),
                         .color_text = .{ .color = theme.colors.accent },
@@ -174,7 +196,7 @@ pub fn drawBody(
                 } else if (is_current) {
                     dvui.labelNoFmt(@src(), fmt(" · {s}", .{home_t.update_current_badge}), .{}, .{
                         .font = theme.captionFont(),
-                        .color_text = .{ .color = theme.colors.muted },
+                        .color_text = .{ .color = if (current_is_outdated) theme.colors.warning else theme.colors.muted },
                         .gravity_y = 0.5,
                         .padding = R.all(0),
                         .margin = R.all(0),
@@ -214,9 +236,58 @@ pub fn drawBody(
                 selected_tag_len.* = n;
             }
         }
+
+        if (!found_current) {
+            const cur_tag = if (current.release_tag.len > 0) current.release_tag else fmt("v{s}", .{current.version});
+            const cur_card = theme.surface.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .padding = .{ .x = 10, .w = 10, .y = 8, .h = 8 },
+                .margin = .{ .x = 0, .w = 0, .y = 0, .h = 6 },
+                .border = R.all(1),
+                .corners = .all(theme.controlRadius()),
+                .background = true,
+                .color_fill = .{ .color = theme.colors.sidebar },
+                .color_border = .{ .color = theme.colors.outline },
+            });
+            defer cur_card.deinit();
+
+            const top_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .horizontal,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), cur_tag, .{ .ellipsize = true }, .{
+                .font = theme.bodyFont().withWeight(.bold),
+                .color_text = .{ .color = theme.colors.foreground },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), fmt(" · {s}", .{home_t.update_current_badge}), .{}, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = if (current_is_outdated) theme.colors.warning else theme.colors.muted },
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            top_row.deinit();
+
+            const cur_ch_label = if (current.channel == .stable) home_t.update_channel_stable else home_t.update_channel_dev;
+            dvui.labelNoFmt(@src(), cur_ch_label, .{}, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .padding = .{ .x = 0, .w = 0, .y = 2, .h = 0 },
+                .margin = R.all(0),
+                .background = false,
+            });
+        }
     }
 
-    // Right detail pane: release header, View / Update buttons, and changelog body.
+    // Right detail pane: clickable release title link, optional Update button, and changelog body.
     {
         const detail = dvui.box(@src(), .{ .dir = .vertical }, .{
             .expand = .both,
@@ -226,7 +297,7 @@ pub fn drawBody(
         });
         defer detail.deinit();
 
-        // Release title + action buttons ("查看" and optional "更新").
+        // Release title link + optional "更新" button.
         {
             const hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{
                 .expand = .horizontal,
@@ -242,13 +313,17 @@ pub fn drawBody(
                 .margin = R.all(0),
                 .background = false,
             });
-            dvui.labelNoFmt(@src(), active_entry.tag, .{}, .{
-                .font = theme.titleFont(),
-                .color_text = .{ .color = theme.colors.foreground },
+            if (dvui.labelClick(@src(), "{s}", .{active_entry.tag}, .{}, .{
+                .tag = "update-title-link",
+                .font = theme.titleFont().withUnderline(.{}),
+                .color_text = .{ .color = theme.colors.accent },
                 .padding = R.all(0),
                 .margin = R.all(0),
-                .background = false,
-            });
+            }) and interactive) {
+                if (manifest.releasePageUrl(dvui.currentWindow().arena(), active_entry.tag)) |url| {
+                    _ = dvui.openURL(.{ .url = url });
+                } else |_| {}
+            }
             const ch_label = if (active_entry.channel == .stable) home_t.update_channel_stable else home_t.update_channel_dev;
             const date_str = if (active_entry.published_at.len >= 10) active_entry.published_at[0..10] else active_entry.published_at;
             const short_sha = if (active_entry.commit.len >= 7) active_entry.commit[0..7] else active_entry.commit;
@@ -264,17 +339,6 @@ pub fn drawBody(
                 .background = false,
             });
             title_col.deinit();
-
-            // "查看" button: opens official GitHub release page directly in browser.
-            if (components.button(@src(), home_t.update_view_github, .{
-                .enabled = interactive,
-                .placement = .footer,
-                .tag = "update-view-github",
-            })) {
-                if (manifest.releasePageUrl(dvui.currentWindow().arena(), active_entry.tag)) |url| {
-                    _ = dvui.openURL(.{ .url = url });
-                } else |_| {}
-            }
 
             // "更新" button: hidden when disable_update_install is enabled (e.g. NixOS).
             if (!disable_update_install) {

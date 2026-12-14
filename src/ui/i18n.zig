@@ -126,7 +126,6 @@ pub const Home = struct {
     update_view_title: []const u8,
     update_current_version: []const u8,
     update_empty: []const u8,
-    update_view_github: []const u8,
     update_install: []const u8,
     update_cancel_install: []const u8,
     update_downloading: []const u8,
