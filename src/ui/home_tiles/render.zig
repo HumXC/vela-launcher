@@ -108,6 +108,7 @@ pub fn drawAccountTile(
 
     const shape = classifyShape(tile, rect);
     const pad = tilePadding(shape, rect);
+    const cfg = tile.resolvedSelectAccount();
 
     var btn: dvui.ButtonWidget = undefined;
     btn.init(@src(), .{ .draw_focus = false, .grayed = !enabled }, .{
@@ -116,34 +117,55 @@ pub fn drawAccountTile(
         .rect = rect,
         .padding = R.all(pad),
         .margin = R.all(0),
-        .border = R.all(1),
+        .border = R.all(if (cfg.show_background) 1 else 0),
         .corners = .all(theme.cardRadius()),
-        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
-        .color_border = .{ .color = theme.colors.control_outline },
+        .background = cfg.show_background,
+        .color_fill = .{ .color = if (cfg.show_background) theme.panelColor(theme.colors.surface) else dvui.Color.transparent },
+        .color_border = .{ .color = if (cfg.show_background) theme.colors.control_outline else dvui.Color.transparent },
         .label = .{ .text = name },
     });
     defer btn.deinit();
-    components.buttonState(&btn, enabled, true);
-
+    if (cfg.show_background) {
+        components.buttonState(&btn, enabled, true);
+    } else {
+        components.buttonEvents(&btn, enabled);
+    }
+    const gx: f32 = switch (cfg.align_x) {
+        .left => 0.0,
+        .center => 0.5,
+        .right => 1.0,
+    };
     const inner = btn.data().contentRect();
     switch (shape) {
         .micro => {
-            const sz = std.math.clamp(@min(inner.w, inner.h) * 0.88, 24.0, 56.0);
-            drawAvatarSized(account, avatars, sz);
+            if (cfg.show_avatar) {
+                const sz = std.math.clamp(@min(inner.w, inner.h) * 0.88, 24.0, 56.0);
+                drawAvatarSized(account, avatars, sz);
+            } else {
+                dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_x = gx, .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .expand = .both,
+                    .max_size_content = .width(inner.w),
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            }
         },
         .portrait_or_square => {
             const av_sz = std.math.clamp(@min(inner.w * 0.52, inner.h * 0.46), 36.0, 92.0);
             const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
-                .gravity_x = 0.5,
+                .expand = .horizontal,
                 .gravity_y = 0.5,
                 .padding = R.all(0),
                 .margin = R.all(0),
                 .background = false,
             });
             defer stack.deinit();
-            {
+            if (cfg.show_avatar) {
                 const av_wrap = dvui.box(@src(), .{}, .{
-                    .gravity_x = 0.5,
+                    .gravity_x = gx,
                     .min_size_content = dvui.Size.all(av_sz),
                     .max_size_content = .size(dvui.Size.all(av_sz)),
                     .padding = R.all(0),
@@ -153,20 +175,21 @@ pub fn drawAccountTile(
                 defer av_wrap.deinit();
                 drawAvatarSized(account, avatars, av_sz);
             }
-            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_x = 0.5 }, .{
+            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_x = gx }, .{
                 .font = if (inner.w >= 170 and inner.h >= 160) theme.titleFont() else theme.headingFont(),
                 .color_text = .{ .color = theme.colors.foreground },
-                .gravity_x = 0.5,
+                .gravity_x = gx,
                 .max_size_content = .width(inner.w),
                 .padding = R.all(0),
                 .margin = R.all(0),
                 .background = false,
             });
-            if (inner.h >= 108) {
-                dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true, .align_x = 0.5 }, .{
+            const min_sub_h: f32 = if (cfg.show_avatar) 108.0 else 40.0;
+            if (cfg.show_account_type and inner.h >= min_sub_h) {
+                dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true, .align_x = gx }, .{
                     .font = theme.captionFont(),
                     .color_text = .{ .color = theme.colors.muted },
-                    .gravity_x = 0.5,
+                    .gravity_x = gx,
                     .max_size_content = .width(inner.w),
                     .padding = R.all(0),
                     .margin = .{ .y = 3 },
@@ -180,54 +203,87 @@ pub fn drawAccountTile(
             else
                 std.math.clamp(@min(inner.h * 0.72, inner.w * 0.34), 44.0, 88.0);
             const lead_x = horizontalInset(shape, rect);
+            const gap_x: f32 = if (shape == .strip) 10 else 14;
             const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-                .expand = .horizontal,
+                .expand = if (cfg.align_x == .center and cfg.show_avatar) .none else .horizontal,
+                .gravity_x = gx,
                 .gravity_y = 0.5,
-                .padding = .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
+                .padding = if (cfg.align_x == .center)
+                    .{ .x = lead_x * 0.5, .w = lead_x * 0.5, .y = 0, .h = 0 }
+                else if (cfg.align_x == .right)
+                    .{ .x = lead_x * 0.35, .w = lead_x, .y = 0, .h = 0 }
+                else
+                    .{ .x = lead_x, .w = lead_x * 0.35, .y = 0, .h = 0 },
                 .margin = R.all(0),
                 .background = false,
             });
             defer row.deinit();
-            {
+
+            const avatar_on_right = cfg.show_avatar and cfg.align_x == .right;
+            if (cfg.show_avatar and !avatar_on_right) {
                 const av_wrap = dvui.box(@src(), .{}, .{
                     .min_size_content = dvui.Size.all(av_sz),
                     .max_size_content = .size(dvui.Size.all(av_sz)),
                     .gravity_y = 0.5,
                     .padding = R.all(0),
-                    .margin = .{ .w = if (shape == .strip) 10 else 14 },
+                    .margin = .{ .w = gap_x },
                     .background = false,
                 });
                 defer av_wrap.deinit();
                 drawAvatarSized(account, avatars, av_sz);
             }
+
+            const center_with_avatar = cfg.align_x == .center and cfg.show_avatar;
+            const text_align_x: f32 = if (center_with_avatar) 0.0 else gx;
+            const text_max_w: f32 = if (center_with_avatar)
+                @max(40.0, inner.w - av_sz - gap_x - lead_x)
+            else
+                0.0;
             const text_col = dvui.box(@src(), .{ .dir = .vertical }, .{
-                .expand = .horizontal,
-                .max_size_content = .width(0),
+                .expand = if (center_with_avatar) .none else .horizontal,
+                .max_size_content = .width(text_max_w),
                 .gravity_y = 0.5,
                 .padding = R.all(0),
                 .margin = R.all(0),
                 .background = false,
             });
-            defer text_col.deinit();
-            dvui.labelNoFmt(@src(), name, .{ .ellipsize = true }, .{
-                .font = if (shape == .landscape and inner.h >= 92) theme.titleFont() else theme.headingFont(),
-                .color_text = .{ .color = theme.colors.foreground },
-                .expand = .horizontal,
-                .max_size_content = .width(0),
-                .padding = R.all(0),
-                .margin = R.all(0),
-                .background = false,
-            });
-            if (inner.h >= 40) {
-                dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true }, .{
-                    .font = if (shape == .landscape and inner.h >= 116) theme.bodyFont() else theme.captionFont(),
-                    .color_text = .{ .color = theme.colors.muted },
-                    .expand = .horizontal,
-                    .max_size_content = .width(0),
+            {
+                defer text_col.deinit();
+                dvui.labelNoFmt(@src(), name, .{ .ellipsize = true, .align_x = text_align_x }, .{
+                    .font = if (shape == .landscape and inner.h >= 92) theme.titleFont() else theme.headingFont(),
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .expand = if (center_with_avatar) .none else .horizontal,
+                    .gravity_x = text_align_x,
+                    .max_size_content = .width(text_max_w),
                     .padding = R.all(0),
-                    .margin = .{ .y = if (shape == .landscape) 4 else 2 },
+                    .margin = R.all(0),
                     .background = false,
                 });
+                if (cfg.show_account_type and inner.h >= 40) {
+                    dvui.labelNoFmt(@src(), sub, .{ .ellipsize = true, .align_x = text_align_x }, .{
+                        .font = if (shape == .landscape and inner.h >= 116) theme.bodyFont() else theme.captionFont(),
+                        .color_text = .{ .color = theme.colors.muted },
+                        .expand = if (center_with_avatar) .none else .horizontal,
+                        .gravity_x = text_align_x,
+                        .max_size_content = .width(text_max_w),
+                        .padding = R.all(0),
+                        .margin = .{ .y = if (shape == .landscape) 4 else 2 },
+                        .background = false,
+                    });
+                }
+            }
+
+            if (avatar_on_right) {
+                const av_wrap = dvui.box(@src(), .{}, .{
+                    .min_size_content = dvui.Size.all(av_sz),
+                    .max_size_content = .size(dvui.Size.all(av_sz)),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .x = gap_x },
+                    .background = false,
+                });
+                defer av_wrap.deinit();
+                drawAvatarSized(account, avatars, av_sz);
             }
         },
     }

@@ -78,6 +78,23 @@ pub fn drawResizeHandleGrip(tile_phys: dvui.Rect.Physical, active: bool) void {
     dvui.Path.stroke(.{ .points = &.{ p2_a, p2_b } }, .{ .thickness = 1.5 * s, .color = .{ .color = col } });
 }
 
+pub fn drawMoveHandleGrip(tile_phys: dvui.Rect.Physical, active: bool) void {
+    const scale = dvui.windowRectScale();
+    const s = scale.s;
+    var col = if (active) theme.colors.accent else theme.colors.muted;
+    col.a = if (active) 240 else 170;
+    const x0 = tile_phys.x + 7.0 * s;
+    const y0 = tile_phys.y + 7.0 * s;
+    const line_w = 10.0 * s;
+    for (0..3) |i| {
+        const y = y0 + @as(f32, @floatFromInt(i)) * 3.5 * s;
+        dvui.Path.stroke(
+            .{ .points = &.{ .{ .x = x0, .y = y }, .{ .x = x0 + line_w, .y = y } } },
+            .{ .thickness = 1.5 * s, .color = .{ .color = col } },
+        );
+    }
+}
+
 pub fn processTileDragInput(
     ui: *Ui,
     ctx: Context,
@@ -90,7 +107,7 @@ pub fn processTileDragInput(
     editable: bool,
 ) void {
     ui.drag.suppress_click_tile_id = null;
-    if (!editable or ui.active_picker != .none or ui.ql_editor.open or components.isScrollbarDragging()) {
+    if (!editable or ui.active_picker != .none or ui.anyEditorOpen() or components.isScrollbarDragging()) {
         ui.drag.reset();
         return;
     }
@@ -143,6 +160,22 @@ pub fn processTileDragInput(
                             .preview = home_tiles.previewResizeGrid(page.tiles, tile, tile.col_span, tile.row_span, grid),
                         };
                     } else {
+                        // For 3D Skin tiles, normal left-drag rotates the character; move the tile via
+                        // the top-left 24x24 move grip or Alt+drag.
+                        if (tile.kind == .skin_3d) {
+                            const grip_sz: f32 = 24.0;
+                            const grip_nat: R = .{
+                                .x = r_nat.x,
+                                .y = r_nat.y,
+                                .w = @min(grip_sz, r_nat.w),
+                                .h = @min(grip_sz, r_nat.h),
+                            };
+                            const grip_phys = scale.rectToPhysical(grip_nat);
+                            if (!grip_phys.contains(p_phys) and !event.evt.mouse.mod.alt()) {
+                                break;
+                            }
+                            event.handle(@src(), dvui.parentGet().data());
+                        }
                         // Do not consume press yet so normal clicks still fire cleanly.
                         ui.drag = .{
                             .mode = .pending_move,

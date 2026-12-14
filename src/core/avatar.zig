@@ -18,6 +18,11 @@ pub const Transport = struct {
     get: *const fn (*anyopaque, Allocator, []const u8, *const Cancellation) anyerror!Response,
 };
 
+pub const SkinModel = enum {
+    classic,
+    slim,
+};
+
 pub const Result = union(enum) {
     /// Complete PNG bytes, owned by the caller. Decode/crop in the UI layer.
     skin: []u8,
@@ -32,6 +37,20 @@ pub const Result = union(enum) {
             else => {},
         }
         self.* = .not_found;
+    }
+};
+
+pub const FullResult = struct {
+    skin: ?[]u8 = null,
+    cape: ?[]u8 = null,
+    model: SkinModel = .classic,
+    default_uuid: ?[32]u8 = null,
+    not_found: bool = false,
+
+    pub fn deinit(self: *FullResult, a: Allocator) void {
+        if (self.skin) |b| a.free(b);
+        if (self.cape) |b| a.free(b);
+        self.* = .{};
     }
 };
 
@@ -79,6 +98,13 @@ pub fn defaultIndex(uuid: []const u8) usize {
     return @intCast(@mod(signed_hash, 9));
 }
 
+/// Default arm model for bundled default skins.
+/// All 9 bundled default skin PNGs (steve..efe) are classic 4px wide-arm textures.
+pub fn defaultModel(uuid: []const u8) SkinModel {
+    _ = uuid;
+    return .classic;
+}
+
 pub fn resolve(
     a: Allocator,
     transport: Transport,
@@ -86,6 +112,29 @@ pub fn resolve(
     online_uuid: ?[]const u8,
     cancel: *const Cancellation,
 ) !Result {
+    var full = try resolveFull(a, transport, name, online_uuid, false, cancel);
+    errdefer full.deinit(a);
+    if (full.not_found) return .not_found;
+    if (full.skin) |skin_bytes| {
+        full.skin = null;
+        full.deinit(a);
+        return .{ .skin = skin_bytes };
+    }
+    if (full.default_uuid) |u| {
+        full.deinit(a);
+        return .{ .default_uuid = u };
+    }
+    return .not_found;
+}
+
+pub fn resolveFull(
+    a: Allocator,
+    transport: Transport,
+    name: []const u8,
+    online_uuid: ?[]const u8,
+    include_cape: bool,
+    cancel: *const Cancellation,
+) !FullResult {
     try checkpoint(cancel);
     var uuid: [32]u8 = undefined;
     if (online_uuid) |online| {
@@ -96,7 +145,7 @@ pub fn resolve(
         const url = try std.fmt.bufPrint(&url_buffer, "{s}{s}", .{ name_endpoint, name });
         const response = try fetch(a, transport, url, json_limit, cancel);
         defer a.free(response.body);
-        if (response.status == 204 or response.status == 404) return .not_found;
+        if (response.status == 204 or response.status == 404) return .{ .not_found = true };
         if (response.status != 200) return error.NameLookupUnavailable;
         const parsed = try parseJson(a, response.body);
         defer parsed.deinit();
@@ -128,7 +177,7 @@ pub fn resolve(
         }
     }
     try checkpoint(cancel);
-    const base64 = encoded orelse return .{ .default_uuid = uuid };
+    const base64 = encoded orelse return .{ .default_uuid = uuid, .model = defaultModel(&uuid) };
     if (base64.len == 0 or base64.len > json_limit) return error.InvalidTextures;
     const decoder = std.base64.standard.Decoder;
     const decoded_len = decoder.calcSizeForSlice(base64) catch return error.InvalidTextures;
@@ -146,18 +195,63 @@ pub fn resolve(
     }
     const textures = try field(textures_profile.value, "textures");
     if (textures != .object) return error.InvalidTextures;
-    const skin = textures.object.get("SKIN") orelse return .{ .default_uuid = uuid };
-    const raw_url = try stringField(skin, "url");
-    const texture_hash = try validateTextureUrl(raw_url);
-    var skin_url_buffer: [128]u8 = undefined;
-    // Even the legacy official HTTP URL is fetched only using HTTPS.
-    const skin_url = try std.fmt.bufPrint(&skin_url_buffer, "{s}{s}", .{ texture_endpoint, texture_hash });
-    const skin_response = try fetch(a, transport, skin_url, skin_limit, cancel);
-    errdefer a.free(skin_response.body);
-    if (skin_response.status != 200) return error.SkinUnavailable;
-    try validateSkin(skin_response.body);
-    try checkpoint(cancel);
-    return .{ .skin = skin_response.body };
+
+    var out: FullResult = .{ .default_uuid = uuid, .model = defaultModel(&uuid) };
+    errdefer out.deinit(a);
+
+    if (textures.object.get("SKIN")) |skin| {
+        const raw_url = try stringField(skin, "url");
+        const texture_hash = try validateTextureUrl(raw_url);
+        if (skin == .object) {
+            if (skin.object.get("metadata")) |meta| {
+                if (meta == .object) {
+                    if (meta.object.get("model")) |m| {
+                        if (m == .string and std.ascii.eqlIgnoreCase(m.string, "slim")) {
+                            out.model = .slim;
+                        } else {
+                            out.model = .classic;
+                        }
+                    } else {
+                        out.model = .classic;
+                    }
+                }
+            } else {
+                out.model = .classic;
+            }
+        }
+        var skin_url_buffer: [128]u8 = undefined;
+        // Even the legacy official HTTP URL is fetched only using HTTPS.
+        const skin_url = try std.fmt.bufPrint(&skin_url_buffer, "{s}{s}", .{ texture_endpoint, texture_hash });
+        const skin_response = try fetch(a, transport, skin_url, skin_limit, cancel);
+        errdefer a.free(skin_response.body);
+        if (skin_response.status != 200) return error.SkinUnavailable;
+        try validateSkin(skin_response.body);
+        try checkpoint(cancel);
+        out.skin = skin_response.body;
+    }
+
+    if (include_cape) {
+        if (textures.object.get("CAPE")) |cape| {
+            if (stringField(cape, "url")) |raw_cape_url| {
+                if (validateTextureUrl(raw_cape_url)) |cape_hash| {
+                    var cape_url_buffer: [128]u8 = undefined;
+                    if (std.fmt.bufPrint(&cape_url_buffer, "{s}{s}", .{ texture_endpoint, cape_hash })) |cape_url| {
+                        if (fetch(a, transport, cape_url, skin_limit, cancel)) |cape_res| {
+                            if (cape_res.status == 200) {
+                                if (validateSkin(cape_res.body)) |_| {
+                                    out.cape = cape_res.body;
+                                } else |_| a.free(cape_res.body);
+                            } else {
+                                a.free(cape_res.body);
+                            }
+                        } else |_| {}
+                    } else |_| {}
+                } else |_| {}
+            } else |_| {}
+        }
+    }
+
+    return out;
 }
 
 fn checkpoint(cancel: *const Cancellation) !void {

@@ -326,6 +326,12 @@ pub fn textEntryDraw(entry: *dvui.TextEntryWidget, paint_fill: bool) void {
             fill(data.backgroundRectScale(), insetCorners(data.options.cornersGet(), border.x, border.y), fill_color);
         }
     }
+    // Suppress spurious scroll-to-cursor from empty IME TEXT_EDITING events
+    // (e.g. SDL3/Wayland re-emitting an empty edit when scrolling moves the
+    // focused text input rect) so outer scroll containers do not bounce back.
+    if (!entry.text_changed) {
+        entry.textLayout.scroll_to_cursor_next_frame = false;
+    }
     var win_theme = dvui.themeGet();
     const prev_focus = win_theme.focus;
     win_theme.focus = dvui.Color.transparent;

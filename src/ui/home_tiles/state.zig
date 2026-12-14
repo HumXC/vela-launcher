@@ -22,6 +22,8 @@ const tasks_view = @import("../tasks_view.zig");
 const i18n = @import("../i18n.zig");
 const state = @import("../model.zig");
 const media = @import("media.zig");
+const skin_3d = @import("../skin_3d.zig");
+const skin_media = @import("../skin_media.zig");
 
 pub const LaunchTarget = struct {
     account_id: ?[]const u8 = null,
@@ -201,6 +203,7 @@ pub const TextTileEditor = struct {
     custom_font_family_len: usize = 0,
     align_x: home_tiles.TextAlignX = .center,
     align_y: home_tiles.TextAlignY = .center,
+    show_background: bool = true,
 
     pub fn openNew(self: *TextTileEditor, page: usize, col: ?u8, row: ?u8) void {
         self.* = .{
@@ -224,6 +227,7 @@ pub const TextTileEditor = struct {
             .font_family = cfg.font_family,
             .align_x = cfg.align_x,
             .align_y = cfg.align_y,
+            .show_background = cfg.show_background,
         };
         self.text_len = copyOpt(&self.text_buf, cfg.text);
         self.custom_font_family_len = copyOpt(&self.custom_font_family_buf, cfg.custom_font_family);
@@ -450,10 +454,128 @@ pub const ScreenshotShowcaseEditor = struct {
     }
 };
 
+pub const Skin3dTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    source: home_tiles.SkinSource = .page_account,
+    account_buf: [256]u8 = @splat(0),
+    account_len: usize = 0,
+    custom_skin_buf: [4096]u8 = @splat(0),
+    custom_skin_len: usize = 0,
+    custom_model: home_tiles.SkinModel = .classic,
+    show_cape: bool = true,
+    custom_cape_buf: [4096]u8 = @splat(0),
+    custom_cape_len: usize = 0,
+    animation: home_tiles.SkinAnimation = .idle,
+    auto_reset: bool = true,
+    follow_mouse: bool = true,
+    background: home_tiles.SkinBackground = .panel,
+    bg_color_buf: [32]u8 = @splat(0),
+    bg_color_len: usize = 0,
+    bg_image_buf: [4096]u8 = @splat(0),
+    bg_image_len: usize = 0,
+    bg_image_fit: home_tiles.ImageFit = .cover,
+
+    pub fn openNew(self: *Skin3dTileEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+        self.bg_color_len = copyOpt(&self.bg_color_buf, "#1E2430");
+    }
+
+    pub fn openExisting(self: *Skin3dTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedSkin3d();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .source = cfg.source,
+            .custom_model = cfg.custom_model,
+            .show_cape = cfg.show_cape,
+            .animation = cfg.animation,
+            .auto_reset = cfg.auto_reset,
+            .follow_mouse = cfg.follow_mouse,
+            .background = cfg.background,
+            .bg_image_fit = cfg.background_image_fit,
+        };
+        self.account_len = copyOpt(&self.account_buf, cfg.account_id);
+        self.custom_skin_len = copyOpt(&self.custom_skin_buf, cfg.custom_skin_path);
+        self.custom_cape_len = copyOpt(&self.custom_cape_buf, cfg.custom_cape_path);
+        self.bg_color_len = copyOpt(&self.bg_color_buf, cfg.background_color orelse "#1E2430");
+        self.bg_image_len = copyOpt(&self.bg_image_buf, cfg.background_image_path);
+    }
+
+    pub fn accountId(self: *const Skin3dTileEditor) ?[]const u8 {
+        return if (self.account_len > 0) self.account_buf[0..self.account_len] else null;
+    }
+
+    pub fn customSkinPath(self: *const Skin3dTileEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.custom_skin_buf[0..self.custom_skin_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+
+    pub fn customCapePath(self: *const Skin3dTileEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.custom_cape_buf[0..self.custom_cape_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+
+    pub fn bgColor(self: *const Skin3dTileEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.bg_color_buf[0..self.bg_color_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+
+    pub fn bgImagePath(self: *const Skin3dTileEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.bg_image_buf[0..self.bg_image_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+};
+
+pub const SelectAccountTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    show_avatar: bool = true,
+    show_account_type: bool = true,
+    align_x: home_tiles.TextAlignX = .left,
+    show_background: bool = true,
+
+    pub fn openExisting(self: *SelectAccountTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedSelectAccount();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .show_avatar = cfg.show_avatar,
+            .show_account_type = cfg.show_account_type,
+            .align_x = cfg.align_x,
+            .show_background = cfg.show_background,
+        };
+    }
+};
+
+pub const Skin3dTileSlot = struct {
+    tile_id: u32 = 0,
+    in_use: bool = false,
+    last_used: u64 = 0,
+    view: skin_3d.ViewState = .{},
+};
+
 pub const PickerPurpose = enum {
     none,
     image_file,
     folder_path,
+    skin_3d_skin_file,
+    skin_3d_cape_file,
+    skin_3d_bg_image,
 };
 
 pub const CarouselTileState = struct {
@@ -569,6 +691,9 @@ pub const Ui = struct {
     recent_editor: RecentPlayTileEditor = .{},
     folder_editor: FolderShortcutEditor = .{},
     screenshot_editor: ScreenshotShowcaseEditor = .{},
+    skin_3d_editor: Skin3dTileEditor = .{},
+    account_tile_editor: SelectAccountTileEditor = .{},
+    confirm_remove_page: ?usize = null,
     picker_ticket: ?file_picker.Ticket = null,
     picker_purpose: PickerPurpose = .none,
     drag: TileDrag = .{},
@@ -581,6 +706,8 @@ pub const Ui = struct {
     news_selected_id_len: usize = 0,
     news_scroll_to_selected: bool = false,
     news_carousels: [8]CarouselTileState = @splat(.{}),
+    skin_3d_states: [8]Skin3dTileSlot = @splat(.{}),
+    skin_3d_clock: u64 = 0,
     update_channel: update_manifest.Channel = .stable,
     update_selected_tag: [128]u8 = @splat(0),
     update_selected_tag_len: usize = 0,
@@ -612,7 +739,35 @@ pub const Ui = struct {
             self.note_editor.open or
             self.recent_editor.open or
             self.folder_editor.open or
-            self.screenshot_editor.open;
+            self.screenshot_editor.open or
+            self.skin_3d_editor.open or
+            self.account_tile_editor.open or
+            self.confirm_remove_page != null;
+    }
+
+    pub fn skin3dState(self: *Ui, tile_id: u32) *skin_3d.ViewState {
+        self.skin_3d_clock +%= 1;
+        for (&self.skin_3d_states) |*slot| {
+            if (slot.in_use and slot.tile_id == tile_id) {
+                slot.last_used = self.skin_3d_clock;
+                return &slot.view;
+            }
+        }
+        var lru_idx: usize = 0;
+        var lru_used: u64 = std.math.maxInt(u64);
+        for (&self.skin_3d_states, 0..) |*slot, i| {
+            if (!slot.in_use) {
+                slot.* = .{ .tile_id = tile_id, .in_use = true, .last_used = self.skin_3d_clock };
+                return &slot.view;
+            }
+            if (slot.last_used < lru_used) {
+                lru_used = slot.last_used;
+                lru_idx = i;
+            }
+        }
+        self.skin_3d_states[lru_idx].view.releaseTargets();
+        self.skin_3d_states[lru_idx] = .{ .tile_id = tile_id, .in_use = true, .last_used = self.skin_3d_clock };
+        return &self.skin_3d_states[lru_idx].view;
     }
 
     pub fn selectNewsEntry(self: *Ui, id: ?[]const u8) void {
@@ -770,6 +925,7 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .recent_play => .{ .label = home_t.tile_recent_play, .icon = if (@hasDecl(dvui.entypo, "back_in_time")) dvui.entypo.back_in_time else dvui.entypo.controller_play },
         .folder_shortcut => .{ .label = home_t.tile_folder_shortcut, .icon = dvui.entypo.folder },
         .screenshot_showcase => .{ .label = home_t.tile_screenshot_showcase, .icon = if (@hasDecl(dvui.entypo, "camera")) dvui.entypo.camera else dvui.entypo.images },
+        .skin_3d => .{ .label = home_t.tile_skin_3d, .icon = if (@hasDecl(dvui.entypo, "man")) dvui.entypo.man else dvui.entypo.user },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
@@ -1015,7 +1171,7 @@ pub fn saveTextTile(store: *config.Store, editor: *const TextTileEditor) void {
         .font_path = null,
         .align_x = editor.align_x,
         .align_y = editor.align_y,
-        .show_background = true,
+        .show_background = editor.show_background,
     };
     if (editor.editing_tile_id) |tile_id| {
         const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
@@ -1260,6 +1416,88 @@ pub fn saveScreenshotShowcaseTile(store: *config.Store, editor: *const Screensho
             }
         }
         persistPages(store, next_pages);
+    }
+}
+
+pub fn saveSkin3dTile(store: *config.Store, editor: *const Skin3dTileEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const cfg: home_tiles.Skin3dTile = .{
+        .source = editor.source,
+        .account_id = if (editor.source == .account) editor.accountId() else null,
+        .custom_skin_path = if (editor.source == .custom_file) editor.customSkinPath() else null,
+        .custom_model = editor.custom_model,
+        .show_cape = editor.show_cape,
+        .custom_cape_path = if (editor.show_cape) editor.customCapePath() else null,
+        .animation = editor.animation,
+        .auto_reset = editor.auto_reset,
+        .follow_mouse = editor.follow_mouse,
+        .background = editor.background,
+        .background_color = if (editor.background == .solid) editor.bgColor() else null,
+        .background_image_path = if (editor.background == .image) editor.bgImagePath() else null,
+        .background_image_fit = editor.bg_image_fit,
+    };
+    if (cfg.background_image_path) |p| media.invalidateTileImage(p);
+    if (cfg.custom_skin_path) |p| skin_media.invalidateLocalFile(p, false);
+    if (cfg.custom_cape_path) |p| skin_media.invalidateLocalFile(p, true);
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const old_cfg = tile.resolvedSkin3d();
+                if (old_cfg.background_image_path) |old_path| media.invalidateTileImage(old_path);
+                if (old_cfg.custom_skin_path) |old_path| skin_media.invalidateLocalFile(old_path, false);
+                if (old_cfg.custom_cape_path) |old_path| skin_media.invalidateLocalFile(old_path, true);
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].skin_3d = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .skin_3d, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.skin_3d = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveSelectAccountTile(store: *config.Store, editor: *const SelectAccountTileEditor) void {
+    const tile_id = editor.editing_tile_id orelse return;
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const cfg: home_tiles.SelectAccountTile = .{
+        .show_avatar = editor.show_avatar,
+        .show_account_type = editor.show_account_type,
+        .align_x = editor.align_x,
+        .show_background = editor.show_background,
+    };
+    const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+    @memcpy(next_pages, pages);
+    for (pages, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, i| {
+            if (tile.id != tile_id) continue;
+            const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+            @memcpy(tiles, page.tiles);
+            tiles[i].select_account = cfg;
+            next_pages[p].tiles = tiles;
+            persistPages(store, next_pages);
+            return;
+        }
     }
 }
 

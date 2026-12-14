@@ -72,9 +72,9 @@ const CacheEntry = struct {
         };
     }
 
-    fn release(self: *CacheEntry) void {
+    fn release(self: *CacheEntry, invalidate_gpu: bool) void {
         for (self.mips[0..self.mip_count]) |*mip| {
-            if (self.state == .ready and mip.pixels.len > 0) {
+            if (invalidate_gpu and self.state == .ready and mip.pixels.len > 0) {
                 dvui.textureInvalidateCache(mip.source().hash());
             }
             if (mip.pixels.len > 0) {
@@ -241,8 +241,8 @@ pub fn shutdown() void {
     }
     res_count = 0;
     unlockQueue();
-    for (&thumb_cache) |*entry| entry.release();
-    for (&preview_cache) |*entry| entry.release();
+    for (&thumb_cache) |*entry| entry.release(false);
+    for (&preview_cache) |*entry| entry.release(false);
 }
 
 fn cacheSlice(tier: Tier) []CacheEntry {
@@ -276,7 +276,7 @@ pub fn poll() bool {
         var matched = false;
         for (cache) |*entry| {
             if (entry.state != .empty and std.mem.eql(u8, &entry.hash, &res.hash)) {
-                entry.release();
+                entry.release(true);
                 entry.hash = res.hash;
                 entry.last_use = cache_clock;
                 if (res.ok) {
@@ -370,7 +370,7 @@ pub fn requestImage(io: ?std.Io, path: []const u8, tier: Tier) ?Image {
     unlockQueue();
 
     const slot = &cache[free_idx orelse oldest_idx];
-    slot.release();
+    slot.release(true);
     slot.hash = hash;
     slot.state = .pending;
     slot.last_use = cache_clock;
@@ -385,13 +385,13 @@ pub fn invalidatePath(path: []const u8) void {
     std.crypto.hash.sha2.Sha256.hash(path, &hash, .{});
     for (&thumb_cache) |*entry| {
         if (entry.state != .empty and std.mem.eql(u8, &entry.hash, &hash)) {
-            entry.release();
+            entry.release(true);
             break;
         }
     }
     for (&preview_cache) |*entry| {
         if (entry.state != .empty and std.mem.eql(u8, &entry.hash, &hash)) {
-            entry.release();
+            entry.release(true);
             break;
         }
     }

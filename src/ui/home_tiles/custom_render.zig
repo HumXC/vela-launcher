@@ -11,6 +11,8 @@ const server_manager = @import("../../application/server_manager.zig");
 const screenshots_core = @import("../../core/screenshots.zig");
 const screenshots_manager = @import("../../application/screenshots_manager.zig");
 const screenshots_media = @import("../screenshots_media.zig");
+const skin_media = @import("../skin_media.zig");
+const skin_3d = @import("../skin_3d.zig");
 const components = @import("../components.zig");
 const toast = @import("../toast.zig");
 const theme = @import("../theme.zig");
@@ -51,18 +53,29 @@ pub fn drawTextTile(tile: home_tiles.Tile, rect: R, io: ?std.Io, allow_click: bo
     const is_empty = std.mem.trim(u8, cfg.text, " \t\r\n").len == 0;
     const pad: f32 = if (rect.w < 100 or rect.h < 64) 6.0 else 12.0;
 
-    const card = theme.panel(@src(), .{ .dir = .vertical }, .{
-        .id_extra = tile.id,
-        .tag = fmt("home-tile-{d}", .{tile.id}),
-        .rect = rect,
-        .padding = R.all(pad),
-        .margin = R.all(0),
-        .border = R.all(1),
-        .corners = .all(theme.cardRadius()),
-        .background = true,
-        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
-        .color_border = .{ .color = theme.colors.control_outline },
-    });
+    const card = if (cfg.show_background)
+        theme.panel(@src(), .{ .dir = .vertical }, .{
+            .id_extra = tile.id,
+            .tag = fmt("home-tile-{d}", .{tile.id}),
+            .rect = rect,
+            .padding = R.all(pad),
+            .margin = R.all(0),
+            .border = R.all(1),
+            .corners = .all(theme.cardRadius()),
+            .background = true,
+            .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+            .color_border = .{ .color = theme.colors.control_outline },
+        })
+    else
+        dvui.box(@src(), .{ .dir = .vertical }, .{
+            .id_extra = tile.id,
+            .tag = fmt("home-tile-{d}", .{tile.id}),
+            .rect = rect,
+            .padding = R.all(pad),
+            .margin = R.all(0),
+            .border = R.all(0),
+            .background = false,
+        });
     defer card.deinit();
 
     const inner = card.data().contentRect();
@@ -1296,5 +1309,172 @@ pub fn drawScreenshotOverlayBody(
             .expand = .both,
             .background = false,
         });
+    }
+}
+
+fn parseHexColor(raw: ?[]const u8) dvui.Color {
+    const fallback = theme.panelColor(theme.colors.surface);
+    const s = std.mem.trim(u8, raw orelse return fallback, " \t\r\n");
+    const hex = if (std.mem.startsWith(u8, s, "#")) s[1..] else s;
+    if (hex.len == 6) {
+        const r = std.fmt.parseInt(u8, hex[0..2], 16) catch return fallback;
+        const g = std.fmt.parseInt(u8, hex[2..4], 16) catch return fallback;
+        const b = std.fmt.parseInt(u8, hex[4..6], 16) catch return fallback;
+        return .{ .r = r, .g = g, .b = b, .a = 255 };
+    }
+    if (hex.len == 8) {
+        const r = std.fmt.parseInt(u8, hex[0..2], 16) catch return fallback;
+        const g = std.fmt.parseInt(u8, hex[2..4], 16) catch return fallback;
+        const b = std.fmt.parseInt(u8, hex[4..6], 16) catch return fallback;
+        const a = std.fmt.parseInt(u8, hex[6..8], 16) catch return fallback;
+        return .{ .r = r, .g = g, .b = b, .a = a };
+    }
+    return fallback;
+}
+
+/// Renders an interactive 3D Minecraft skin + cape showcase Home tile.
+pub fn drawSkin3dTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    doc: *const config.Document,
+    page_target: LaunchTarget,
+    view_state: *skin_3d.ViewState,
+    io: ?std.Io,
+    allow_drag: bool,
+) void {
+    _ = skin_media.poll();
+    const cfg = tile.resolvedSkin3d();
+
+    var skin_tex: skin_media.SkinTexture = skin_media.defaultSkin("default");
+    var cape_tex: ?skin_media.SkinTexture = null;
+    var model: home_tiles.SkinModel = .classic;
+
+    switch (cfg.source) {
+        .page_account => {
+            const acc = findAccount(doc, page_target.account_id) orelse findAccount(doc, doc.selected_account);
+            if (acc) |a| {
+                const bundle = skin_media.requestAccount(io, a);
+                skin_tex = bundle.skin;
+                cape_tex = bundle.cape;
+                model = switch (bundle.model) {
+                    .classic => .classic,
+                    .slim => .slim,
+                };
+            }
+        },
+        .account => {
+            if (findAccount(doc, cfg.account_id)) |a| {
+                const bundle = skin_media.requestAccount(io, a);
+                skin_tex = bundle.skin;
+                cape_tex = bundle.cape;
+                model = switch (bundle.model) {
+                    .classic => .classic,
+                    .slim => .slim,
+                };
+            }
+        },
+        .custom_file => {
+            model = cfg.custom_model;
+            if (cfg.custom_skin_path) |p| {
+                if (skin_media.requestLocalFile(io, p, false)) |local_skin| {
+                    skin_tex = local_skin;
+                }
+            }
+        },
+    }
+
+    if (cfg.show_cape) {
+        if (cfg.custom_cape_path) |cp| {
+            if (skin_media.requestLocalFile(io, cp, true)) |local_cape| {
+                cape_tex = local_cape;
+            }
+        }
+    } else {
+        cape_tex = null;
+    }
+
+    const render_params: skin_3d.RenderParams = .{
+        .skin = skin_tex,
+        .cape = cape_tex,
+        .model = switch (model) {
+            .classic => .classic,
+            .slim => .slim,
+        },
+        .animation = cfg.animation,
+        .auto_reset = cfg.auto_reset,
+        .follow_mouse = cfg.follow_mouse,
+        .allow_drag = allow_drag,
+    };
+
+    switch (cfg.background) {
+        .panel => {
+            const card = theme.panel(@src(), .{}, .{
+                .id_extra = tile.id,
+                .tag = fmt("home-tile-{d}", .{tile.id}),
+                .rect = rect,
+                .padding = R.all(4),
+                .margin = R.all(0),
+                .border = R.all(1),
+                .corners = .all(theme.cardRadius()),
+                .background = true,
+                .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+                .color_border = .{ .color = theme.colors.control_outline },
+            });
+            defer card.deinit();
+            skin_3d.draw(card.data(), card.data().contentRectScale(), view_state, render_params);
+        },
+        .transparent => {
+            const card = dvui.box(@src(), .{}, .{
+                .id_extra = tile.id,
+                .tag = fmt("home-tile-{d}", .{tile.id}),
+                .rect = rect,
+                .padding = R.all(4),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer card.deinit();
+            skin_3d.draw(card.data(), card.data().contentRectScale(), view_state, render_params);
+        },
+        .solid => {
+            const bg_col = parseHexColor(cfg.background_color);
+            const card = theme.surface.box(@src(), .{}, .{
+                .id_extra = tile.id,
+                .tag = fmt("home-tile-{d}", .{tile.id}),
+                .rect = rect,
+                .padding = R.all(4),
+                .margin = R.all(0),
+                .border = R.all(1),
+                .corners = .all(theme.cardRadius()),
+                .background = true,
+                .color_fill = .{ .color = bg_col },
+                .color_border = .{ .color = theme.colors.control_outline },
+            });
+            defer card.deinit();
+            skin_3d.draw(card.data(), card.data().contentRectScale(), view_state, render_params);
+        },
+        .image => {
+            const card = theme.panel(@src(), .{}, .{
+                .id_extra = tile.id,
+                .tag = fmt("home-tile-{d}", .{tile.id}),
+                .rect = rect,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .border = R.all(1),
+                .corners = .all(theme.cardRadius()),
+                .background = true,
+                .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+                .color_border = .{ .color = theme.colors.control_outline },
+            });
+            defer card.deinit();
+            const content_rs = card.data().contentRectScale();
+            if (io) |active_io| {
+                if (cfg.background_image_path) |p| {
+                    if (media.loadTileImage(active_io, p)) |img| {
+                        img.render(content_rs, cfg.background_image_fit == .cover, @max(0.0, theme.cardRadius() - 1.0));
+                    }
+                }
+            }
+            skin_3d.draw(card.data(), content_rs, view_state, render_params);
+        },
     }
 }

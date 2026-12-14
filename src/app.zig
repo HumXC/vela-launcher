@@ -48,6 +48,7 @@ const worlds_view = @import("ui/worlds_view.zig");
 const screenshots_manager = @import("application/screenshots_manager.zig");
 const screenshots_view = @import("ui/screenshots_view.zig");
 const screenshots_media = @import("ui/screenshots_media.zig");
+const skin_media = @import("ui/skin_media.zig");
 const favorites = @import("core/favorites.zig");
 const favorites_view = @import("ui/favorites_view.zig");
 const game_presets = @import("core/game_presets.zig");
@@ -458,6 +459,7 @@ const AppState = struct {
         errdefer if (self.cf_credentials) |*controller| controller.deinit();
         self.avatars = try avatar_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache, .{}, true);
         errdefer self.avatars.deinit();
+        skin_media.setCacheRoot(self.paths.cache);
         self.news = try news_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache);
         errdefer self.news.deinit();
         self.update = try update_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache);
@@ -614,6 +616,7 @@ const AppState = struct {
         self.world_manager.deinit();
         self.worlds_ui.deinit();
         screenshots_media.shutdown();
+        skin_media.shutdown();
         self.screenshots_ui.deinit();
         self.screenshots.deinit();
         self.java_download.deinit();

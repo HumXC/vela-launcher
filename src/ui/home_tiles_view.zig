@@ -48,6 +48,7 @@ const tileRectFor = drag.tileRectFor;
 const drawGridGuides = drag.drawGridGuides;
 const drawSnapPreview = drag.drawSnapPreview;
 const drawResizeHandleGrip = drag.drawResizeHandleGrip;
+const drawMoveHandleGrip = drag.drawMoveHandleGrip;
 const processTileDragInput = drag.processTileDragInput;
 const drawTileContextMenu = menus.drawTileContextMenu;
 const drawBlankAreaContextMenu = menus.drawBlankAreaContextMenu;
@@ -404,6 +405,18 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                         },
                     }
                 },
+                .skin_3d => {
+                    const active_io = if (dvui.App.main_init) |mi| mi.io else null;
+                    custom_render.drawSkin3dTile(
+                        tile,
+                        tile_rect,
+                        ctx.store.snapshot(),
+                        page_target,
+                        ui.skin3dState(tile.id),
+                        active_io,
+                        grid_interactive and !ui.drag.isDragging(),
+                    );
+                },
                 else => {
                     if (drawFeatureTile(tile, tile_rect) and allow_click) {
                         triggerFeatureNavigation(ctx.model, ctx.pending, tile.kind);
@@ -425,6 +438,20 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                 if (handle_hovered and !ui.drag.isDragging()) dvui.cursorSet(.arrow_nw_se);
                 if (hovered or (is_active_drag and ui.drag.mode == .resizing)) {
                     drawResizeHandleGrip(tile_phys, handle_hovered or (is_active_drag and ui.drag.mode == .resizing));
+                }
+                if (tile.kind == .skin_3d) {
+                    const grip_sz: f32 = 24.0;
+                    const grip_nat: R = .{
+                        .x = tile_nat.x,
+                        .y = tile_nat.y,
+                        .w = @min(grip_sz, tile_nat.w),
+                        .h = @min(grip_sz, tile_nat.h),
+                    };
+                    const grip_hovered = scale.rectToPhysical(grip_nat).contains(mouse_phys);
+                    if (grip_hovered and !ui.drag.isDragging()) dvui.cursorSet(.arrow_all);
+                    if (hovered or (is_active_drag and ui.drag.mode == .moving)) {
+                        drawMoveHandleGrip(tile_phys, grip_hovered or (is_active_drag and ui.drag.mode == .moving));
+                    }
                 }
             }
 
@@ -501,5 +528,8 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     custom_editors.drawRecentPlayTileEditorModal(ui, ctx);
     custom_editors.drawFolderShortcutEditorModal(ui, ctx);
     custom_editors.drawScreenshotShowcaseEditorModal(ui, ctx);
+    custom_editors.drawSkin3dTileEditorModal(ui, ctx);
+    custom_editors.drawSelectAccountTileEditorModal(ui, ctx);
+    menus.drawRemovePageConfirmModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

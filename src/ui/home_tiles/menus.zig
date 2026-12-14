@@ -73,6 +73,7 @@ const custom_tile_kinds = [_]home_tiles.Kind{
     .recent_play,
     .folder_shortcut,
     .screenshot_showcase,
+    .skin_3d,
 };
 
 pub fn drawBlankAreaContextMenu(
@@ -139,8 +140,9 @@ pub fn drawBlankAreaContextMenu(
     const idx_other_group = idx_custom_group + 1;
     const idx_set_home = idx_other_group + 1;
     const idx_new_page = idx_set_home + 1;
+    const idx_remove_page = idx_new_page + 1;
 
-    var items: [idx_new_page + 1]components.ContextMenuItem = undefined;
+    var items: [idx_remove_page + 1]components.ContextMenuItem = undefined;
     for (combo_tile_kinds, 0..) |kind, i| {
         const meta = featureMeta(kind);
         const blocked = home_tiles.pageHasKind(page, kind);
@@ -196,6 +198,13 @@ pub fn drawBlankAreaContextMenu(
         .children = &new_page_children,
     };
 
+    items[idx_remove_page] = .{
+        .label = home_t.remove_page,
+        .icon = dvui.entypo.trash,
+        .enabled = ctx.allow_mutations and pages.len > 1,
+        .destructive = true,
+    };
+
     const res = components.contextMenuEx(@src(), 700, target_phys, &items);
     const picked = res.picked orelse return;
     if (!ctx.allow_mutations) return;
@@ -238,6 +247,14 @@ pub fn drawBlankAreaContextMenu(
             const next_pages = home_tiles.insertEmptyPage(arena, pages, cur + 1) catch return;
             persistPages(ctx.store, next_pages);
             ui.goToPage(cur + 1, next_pages.len);
+        }
+        return;
+    }
+
+    if (picked == idx_remove_page) {
+        if (pages.len > 1) {
+            ui.confirm_remove_page = ui.current_page;
+            dvui.refresh(null, @src(), null);
         }
         return;
     }
@@ -291,6 +308,10 @@ pub fn drawBlankAreaContextMenu(
         },
         .screenshot_showcase => {
             ui.screenshot_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        .skin_3d => {
+            ui.skin_3d_editor.openNew(ui.current_page, pref_col, pref_row);
             return;
         },
         else => {},
@@ -1282,7 +1303,7 @@ pub fn drawTileContextMenu(
     var items_buf: [6]components.ContextMenuItem = undefined;
     var count: usize = 0;
     const is_editable_tile = switch (tile.kind) {
-        .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase => true,
+        .select_account, .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase, .skin_3d => true,
         else => false,
     };
     const edit_idx: ?usize = if (is_editable_tile) blk: {
@@ -1360,6 +1381,7 @@ pub fn drawTileContextMenu(
 
     if (edit_idx != null and picked == edit_idx.?) {
         switch (tile.kind) {
+            .select_account => ui.account_tile_editor.openExisting(ui.current_page, tile),
             .news, .news_carousel => ui.news_editor.openExisting(ui.current_page, tile),
             .quick_launch => ui.ql_editor.openExisting(ui.current_page, tile),
             .text => ui.text_editor.openExisting(ui.current_page, tile),
@@ -1368,6 +1390,7 @@ pub fn drawTileContextMenu(
             .recent_play => ui.recent_editor.openExisting(ui.current_page, tile),
             .folder_shortcut => ui.folder_editor.openExisting(ui.current_page, tile),
             .screenshot_showcase => ui.screenshot_editor.openExisting(ui.current_page, tile),
+            .skin_3d => ui.skin_3d_editor.openExisting(ui.current_page, tile),
             else => {},
         }
     } else if (update_channel_idx != null and picked == update_channel_idx.?) {
@@ -1395,4 +1418,49 @@ pub fn drawTileContextMenu(
         } else |_| {}
     }
     return false;
+}
+
+pub fn drawRemovePageConfirmModal(ui: *Ui, ctx: Context) void {
+    const page_idx = ui.confirm_remove_page orelse return;
+    const home_t = i18n.t().home;
+    const doc = ctx.store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    if (pages.len <= 1 or page_idx >= pages.len) {
+        ui.confirm_remove_page = null;
+        return;
+    }
+
+    var open = true;
+    const window = components.modalWithClose(@src(), home_t.remove_page_title, 420, &open);
+    defer window.deinit();
+
+    const action = components.modalFormActions(@src(), .{
+        .save_label = home_t.remove_page,
+        .save_enabled = ctx.allow_mutations and pages.len > 1,
+    });
+
+    dvui.labelNoFmt(@src(), home_t.remove_page_confirm, .{}, .{
+        .font = theme.bodyFont(),
+        .color_text = .{ .color = theme.colors.foreground },
+        .margin = .{ .h = theme.spacing.field_gap },
+        .background = false,
+    });
+
+    switch (action) {
+        .save => {
+            const arena = dvui.currentWindow().arena();
+            if (home_tiles.removePage(arena, pages, page_idx)) |next_pages| {
+                persistPages(ctx.store, next_pages);
+                if (ui.current_page >= next_pages.len) {
+                    ui.current_page = next_pages.len - 1;
+                }
+            } else |_| {}
+            ui.confirm_remove_page = null;
+            dvui.refresh(null, @src(), null);
+        },
+        .cancel => ui.confirm_remove_page = null,
+        .none => {
+            if (!open) ui.confirm_remove_page = null;
+        },
+    }
 }

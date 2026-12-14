@@ -48,6 +48,18 @@ pub fn pollFilePicker(ui: *Ui, ctx: Context) void {
             @memset(&ui.folder_editor.custom_path_buf, 0);
             ui.folder_editor.custom_path_len = copyOpt(&ui.folder_editor.custom_path_buf, selected);
         },
+        .skin_3d_skin_file => {
+            @memset(&ui.skin_3d_editor.custom_skin_buf, 0);
+            ui.skin_3d_editor.custom_skin_len = copyOpt(&ui.skin_3d_editor.custom_skin_buf, selected);
+        },
+        .skin_3d_cape_file => {
+            @memset(&ui.skin_3d_editor.custom_cape_buf, 0);
+            ui.skin_3d_editor.custom_cape_len = copyOpt(&ui.skin_3d_editor.custom_cape_buf, selected);
+        },
+        .skin_3d_bg_image => {
+            @memset(&ui.skin_3d_editor.bg_image_buf, 0);
+            ui.skin_3d_editor.bg_image_len = copyOpt(&ui.skin_3d_editor.bg_image_buf, selected);
+        },
         .none => {},
     }
     dvui.refresh(null, @src(), null);
@@ -260,6 +272,10 @@ pub fn drawTextTileEditorModal(ui: *Ui, ctx: Context) void {
     })) {
         ui.text_editor.align_y = @enumFromInt(align_v_idx);
     }
+
+    _ = components.toggle(@src(), &ui.text_editor.show_background, home_t.tile_show_background, .{
+        .enabled = ctx.allow_mutations,
+    });
 
     switch (footer_action) {
         .save => {
@@ -767,6 +783,355 @@ pub fn drawScreenshotShowcaseEditorModal(ui: *Ui, ctx: Context) void {
         .cancel => ui.screenshot_editor.open = false,
         .none => {
             if (!open) ui.screenshot_editor.open = false;
+        },
+    }
+}
+
+const png_extensions: []const u8 = "png";
+
+fn drawFilePickGroup(
+    src: std.builtin.SourceLocation,
+    ui: *Ui,
+    ctx: Context,
+    label: []const u8,
+    choose_label: []const u8,
+    clear_label: []const u8,
+    current_path: ?[]const u8,
+    purpose: tiles_state.PickerPurpose,
+    extensions: []const u8,
+    choose_tag: []const u8,
+    clear_tag: []const u8,
+    buf: []u8,
+    len_ptr: *usize,
+) void {
+    const group = dvui.box(src, .{ .dir = .vertical }, .{
+        .expand = .horizontal,
+        .padding = R.all(0),
+        .margin = .{ .h = theme.spacing.field_gap },
+        .background = false,
+    });
+    defer group.deinit();
+
+    components.fieldLabel(@src(), label);
+    const pick_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .expand = .horizontal,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+    });
+    {
+        defer pick_row.deinit();
+        if (components.button(@src(), choose_label, .{
+            .enabled = ctx.allow_mutations and ctx.picker != null and ui.picker_ticket == null,
+            .placement = .footer,
+            .tag = choose_tag,
+            .min_width = 0,
+        })) {
+            if (ctx.picker) |picker| {
+                if (picker.request(.{
+                    .kind = .file,
+                    .title = choose_label,
+                    .extensions = extensions,
+                })) |ticket| {
+                    ui.picker_ticket = ticket;
+                    ui.picker_purpose = purpose;
+                } else |_| {}
+            }
+        }
+        if (current_path != null) {
+            _ = dvui.spacer(@src(), .{ .min_size_content = .width(8) });
+            if (components.button(@src(), clear_label, .{
+                .enabled = ctx.allow_mutations,
+                .placement = .footer,
+                .tag = clear_tag,
+                .min_width = 0,
+            })) {
+                @memset(buf, 0);
+                len_ptr.* = 0;
+            }
+        }
+    }
+    if (current_path) |p| {
+        dvui.labelNoFmt(@src(), p, .{ .ellipsize = true }, .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .expand = .horizontal,
+            .margin = .{ .y = 4 },
+            .background = false,
+        });
+    }
+}
+
+pub fn drawSkin3dTileEditorModal(ui: *Ui, ctx: Context) void {
+    if (!ui.skin_3d_editor.open) return;
+    const home_t = i18n.t().home;
+    const doc = ctx.store.snapshot();
+    const prev_pages_len = home_tiles.resolve(doc.home_pages).len;
+    var open = ui.skin_3d_editor.open;
+    const window = components.modalWithClose(@src(), home_t.skin_3d_editor_title, 520, &open);
+    defer window.deinit();
+
+    if (ui.skin_3d_editor.source == .account and ui.skin_3d_editor.accountId() == null and doc.accounts.len > 0) {
+        ui.skin_3d_editor.account_len = copyOpt(&ui.skin_3d_editor.account_buf, doc.accounts[0].id);
+    }
+
+    const can_save = ctx.allow_mutations and switch (ui.skin_3d_editor.source) {
+        .page_account => true,
+        .account => ui.skin_3d_editor.accountId() != null,
+        .custom_file => ui.skin_3d_editor.customSkinPath() != null,
+    };
+    const footer_action = components.modalFormActions(@src(), .{
+        .save_enabled = can_save,
+    });
+
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+
+    // 1. Skin source
+    const source_labels = [_][]const u8{
+        home_t.skin_3d_source_page_account,
+        home_t.skin_3d_source_account,
+        home_t.skin_3d_source_custom_file,
+    };
+    var source_idx: usize = @intFromEnum(ui.skin_3d_editor.source);
+    components.fieldLabel(@src(), home_t.skin_3d_source);
+    if (components.dropdown(@src(), home_t.skin_3d_source, &source_labels, .{ .choice = &source_idx }, .{}, .{
+        .tag = "skin3d-tile-source",
+        .margin = .{ .h = theme.spacing.field_gap },
+    })) {
+        ui.skin_3d_editor.source = @enumFromInt(source_idx);
+    }
+
+    switch (ui.skin_3d_editor.source) {
+        .page_account => {},
+        .account => {
+            if (doc.accounts.len > 0) {
+                const arena = dvui.currentWindow().arena();
+                if (arena.alloc([]const u8, doc.accounts.len) catch null) |acc_labels| {
+                    var acc_idx: usize = 0;
+                    for (doc.accounts, 0..) |acc, i| {
+                        acc_labels[i] = acc.name;
+                        if (ui.skin_3d_editor.accountId()) |cur_id| {
+                            if (std.mem.eql(u8, cur_id, acc.id)) acc_idx = i;
+                        }
+                    }
+                    components.fieldLabel(@src(), home_t.skin_3d_account);
+                    if (components.dropdown(@src(), home_t.skin_3d_account, acc_labels, .{ .choice = &acc_idx }, .{}, .{
+                        .tag = "skin3d-tile-account",
+                        .margin = .{ .h = theme.spacing.field_gap },
+                    })) {
+                        @memset(&ui.skin_3d_editor.account_buf, 0);
+                        ui.skin_3d_editor.account_len = copyOpt(&ui.skin_3d_editor.account_buf, doc.accounts[acc_idx].id);
+                    }
+                }
+            } else {
+                dvui.labelNoFmt(@src(), home_t.skin_3d_no_accounts, .{}, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .margin = .{ .h = theme.spacing.field_gap },
+                    .background = false,
+                });
+            }
+        },
+        .custom_file => {
+            drawFilePickGroup(
+                @src(),
+                ui,
+                ctx,
+                home_t.skin_3d_custom_skin_file,
+                home_t.skin_3d_choose_skin_file,
+                home_t.image_clear_file,
+                ui.skin_3d_editor.customSkinPath(),
+                .skin_3d_skin_file,
+                png_extensions,
+                "skin3d-choose-skin",
+                "skin3d-clear-skin",
+                &ui.skin_3d_editor.custom_skin_buf,
+                &ui.skin_3d_editor.custom_skin_len,
+            );
+            const model_labels = [_][]const u8{
+                home_t.skin_3d_model_classic,
+                home_t.skin_3d_model_slim,
+            };
+            var model_idx: usize = @intFromEnum(ui.skin_3d_editor.custom_model);
+            components.fieldLabel(@src(), home_t.skin_3d_model);
+            if (components.dropdown(@src(), home_t.skin_3d_model, &model_labels, .{ .choice = &model_idx }, .{}, .{
+                .tag = "skin3d-tile-model",
+                .margin = .{ .h = theme.spacing.field_gap },
+            })) {
+                ui.skin_3d_editor.custom_model = @enumFromInt(model_idx);
+            }
+        },
+    }
+
+    // 2. Cape
+    _ = components.toggle(@src(), &ui.skin_3d_editor.show_cape, home_t.skin_3d_show_cape, .{
+        .enabled = ctx.allow_mutations,
+    });
+    if (ui.skin_3d_editor.show_cape) {
+        drawFilePickGroup(
+            @src(),
+            ui,
+            ctx,
+            home_t.skin_3d_custom_cape_file,
+            home_t.skin_3d_choose_cape_file,
+            home_t.image_clear_file,
+            ui.skin_3d_editor.customCapePath(),
+            .skin_3d_cape_file,
+            png_extensions,
+            "skin3d-choose-cape",
+            "skin3d-clear-cape",
+            &ui.skin_3d_editor.custom_cape_buf,
+            &ui.skin_3d_editor.custom_cape_len,
+        );
+    }
+
+    // 3. Animation & Auto-reset
+    const anim_labels = [_][]const u8{
+        home_t.skin_3d_anim_none,
+        home_t.skin_3d_anim_idle,
+        home_t.skin_3d_anim_walk,
+        home_t.skin_3d_anim_wave,
+    };
+    var anim_idx: usize = @intFromEnum(ui.skin_3d_editor.animation);
+    components.fieldLabel(@src(), home_t.skin_3d_animation);
+    if (components.dropdown(@src(), home_t.skin_3d_animation, &anim_labels, .{ .choice = &anim_idx }, .{}, .{
+        .tag = "skin3d-tile-anim",
+        .margin = .{ .h = theme.spacing.field_gap },
+    })) {
+        ui.skin_3d_editor.animation = @enumFromInt(anim_idx);
+    }
+
+    _ = components.toggle(@src(), &ui.skin_3d_editor.auto_reset, home_t.skin_3d_auto_reset, .{
+        .enabled = ctx.allow_mutations,
+    });
+    _ = components.toggle(@src(), &ui.skin_3d_editor.follow_mouse, home_t.skin_3d_follow_mouse, .{
+        .enabled = ctx.allow_mutations,
+    });
+
+    // 4. Background
+    const bg_labels = [_][]const u8{
+        home_t.skin_3d_bg_panel,
+        home_t.skin_3d_bg_transparent,
+        home_t.skin_3d_bg_solid,
+        home_t.skin_3d_bg_image,
+    };
+    var bg_idx: usize = @intFromEnum(ui.skin_3d_editor.background);
+    components.fieldLabel(@src(), home_t.skin_3d_background);
+    if (components.dropdown(@src(), home_t.skin_3d_background, &bg_labels, .{ .choice = &bg_idx }, .{}, .{
+        .tag = "skin3d-tile-bg",
+        .margin = .{ .h = theme.spacing.field_gap },
+    })) {
+        ui.skin_3d_editor.background = @enumFromInt(bg_idx);
+    }
+
+    switch (ui.skin_3d_editor.background) {
+        .panel, .transparent => {},
+        .solid => {
+            _ = components.field(@src(), home_t.skin_3d_bg_color, &ui.skin_3d_editor.bg_color_buf, .{
+                .tag = "skin3d-bg-color",
+                .gap_after = theme.spacing.field_gap,
+            });
+            ui.skin_3d_editor.bg_color_len = std.mem.indexOfScalar(u8, &ui.skin_3d_editor.bg_color_buf, 0) orelse ui.skin_3d_editor.bg_color_buf.len;
+        },
+        .image => {
+            drawFilePickGroup(
+                @src(),
+                ui,
+                ctx,
+                home_t.skin_3d_bg_image_file,
+                home_t.skin_3d_choose_bg_image,
+                home_t.image_clear_file,
+                ui.skin_3d_editor.bgImagePath(),
+                .skin_3d_bg_image,
+                media.image_extensions,
+                "skin3d-choose-bg-img",
+                "skin3d-clear-bg-img",
+                &ui.skin_3d_editor.bg_image_buf,
+                &ui.skin_3d_editor.bg_image_len,
+            );
+            const fit_labels = [_][]const u8{
+                home_t.image_fit_cover,
+                home_t.image_fit_contain,
+            };
+            var fit_idx: usize = @intFromEnum(ui.skin_3d_editor.bg_image_fit);
+            components.fieldLabel(@src(), home_t.image_fit_label);
+            if (components.dropdown(@src(), home_t.image_fit_label, &fit_labels, .{ .choice = &fit_idx }, .{}, .{
+                .tag = "skin3d-bg-fit",
+                .margin = .{ .h = theme.spacing.field_gap },
+            })) {
+                ui.skin_3d_editor.bg_image_fit = @enumFromInt(fit_idx);
+            }
+        },
+    }
+
+    switch (footer_action) {
+        .save => {
+            discardPicker(ui, ctx);
+            tiles_state.saveSkin3dTile(ctx.store, &ui.skin_3d_editor);
+            ui.skin_3d_editor.open = false;
+            const next_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
+            if (next_pages_len > prev_pages_len) ui.goToPage(next_pages_len - 1, next_pages_len);
+        },
+        .cancel => {
+            discardPicker(ui, ctx);
+            ui.skin_3d_editor.open = false;
+        },
+        .none => {
+            if (!open) {
+                discardPicker(ui, ctx);
+                ui.skin_3d_editor.open = false;
+            }
+        },
+    }
+}
+
+pub fn drawSelectAccountTileEditorModal(ui: *Ui, ctx: Context) void {
+    if (!ui.account_tile_editor.open) return;
+    const home_t = i18n.t().home;
+    var open = ui.account_tile_editor.open;
+    const window = components.modalWithClose(@src(), home_t.account_tile_editor_title, 440, &open);
+    defer window.deinit();
+
+    const footer_action = components.modalFormActions(@src(), .{
+        .save_enabled = ctx.allow_mutations,
+    });
+
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+
+    _ = components.toggle(@src(), &ui.account_tile_editor.show_avatar, home_t.account_tile_show_avatar, .{
+        .enabled = ctx.allow_mutations,
+    });
+    _ = components.toggle(@src(), &ui.account_tile_editor.show_account_type, home_t.account_tile_show_type, .{
+        .enabled = ctx.allow_mutations,
+    });
+    _ = components.toggle(@src(), &ui.account_tile_editor.show_background, home_t.tile_show_background, .{
+        .enabled = ctx.allow_mutations,
+    });
+
+    const align_labels = [_][]const u8{
+        home_t.text_align_left,
+        home_t.text_align_center,
+        home_t.text_align_right,
+    };
+    var align_idx: usize = @intFromEnum(ui.account_tile_editor.align_x);
+    components.fieldLabel(@src(), home_t.account_tile_align);
+    if (components.dropdown(@src(), home_t.account_tile_align, &align_labels, .{ .choice = &align_idx }, .{}, .{
+        .tag = "account-tile-align",
+        .margin = .{ .h = theme.spacing.field_gap },
+    })) {
+        ui.account_tile_editor.align_x = @enumFromInt(align_idx);
+    }
+
+    switch (footer_action) {
+        .save => {
+            tiles_state.saveSelectAccountTile(ctx.store, &ui.account_tile_editor);
+            ui.account_tile_editor.open = false;
+        },
+        .cancel => ui.account_tile_editor.open = false,
+        .none => {
+            if (!open) ui.account_tile_editor.open = false;
         },
     }
 }

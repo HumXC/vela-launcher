@@ -340,15 +340,17 @@ pub fn drawBody(
             });
             title_col.deinit();
 
-            // "更新" button: hidden when disable_update_install is enabled (e.g. NixOS).
-            if (!disable_update_install) {
+            // "更新" button: only shown for releases strictly newer than the current build
+            // (and hidden when disable_update_install is enabled, e.g. NixOS).
+            const active_is_current = (current.release_tag.len > 0 and std.mem.eql(u8, active_entry.tag, current.release_tag)) or
+                manifest.compareVersions(active_entry.version, current.version) == .eq;
+            const active_is_newer = !active_is_current and manifest.compareVersions(active_entry.version, current.version) == .gt;
+            if (!disable_update_install and active_is_newer) {
                 const install_snap = mgr.installSnapshot();
                 const installing = mgr.install_job != null;
-                const active_is_current = (current.release_tag.len > 0 and std.mem.eql(u8, active_entry.tag, current.release_tag)) or
-                    manifest.compareVersions(active_entry.version, current.version) == .eq;
                 if (components.button(@src(), home_t.update_install, .{
                     .primary = true,
-                    .enabled = interactive and !installing and install_snap.phase != .restart_required and !active_is_current,
+                    .enabled = interactive and !installing and install_snap.phase != .restart_required,
                     .placement = .footer,
                     .tag = "update-install-btn",
                 })) {

@@ -94,6 +94,7 @@ pub const Kind = enum {
     recent_play,
     folder_shortcut,
     screenshot_showcase,
+    skin_3d,
     // Feature entry tiles
     instances,
     mods,
@@ -122,7 +123,7 @@ pub fn isContentContainer(kind: Kind) bool {
 
 pub fn isCustomTile(kind: Kind) bool {
     return switch (kind) {
-        .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase => true,
+        .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase, .skin_3d => true,
         else => false,
     };
 }
@@ -197,7 +198,7 @@ pub const TextTile = struct {
     font_path: ?[]const u8 = null,
     align_x: TextAlignX = .center,
     align_y: TextAlignY = .center,
-    /// Kept for backward-compatible config deserialization; cards always render with border.
+    /// Whether to render the card background and border.
     show_background: bool = true,
 };
 
@@ -274,6 +275,54 @@ pub const ScreenshotShowcaseTile = struct {
     show_caption: bool = true,
 };
 
+pub const SkinSource = enum {
+    page_account,
+    account,
+    custom_file,
+};
+
+pub const SkinModel = enum {
+    classic,
+    slim,
+};
+
+pub const SkinAnimation = enum {
+    none,
+    idle,
+    walk,
+    wave,
+};
+
+pub const SkinBackground = enum {
+    panel,
+    transparent,
+    solid,
+    image,
+};
+
+pub const Skin3dTile = struct {
+    source: SkinSource = .page_account,
+    account_id: ?[]const u8 = null,
+    custom_skin_path: ?[]const u8 = null,
+    custom_model: SkinModel = .classic,
+    show_cape: bool = true,
+    custom_cape_path: ?[]const u8 = null,
+    animation: SkinAnimation = .idle,
+    auto_reset: bool = true,
+    follow_mouse: bool = true,
+    background: SkinBackground = .panel,
+    background_color: ?[]const u8 = null,
+    background_image_path: ?[]const u8 = null,
+    background_image_fit: ImageFit = .cover,
+};
+
+pub const SelectAccountTile = struct {
+    show_avatar: bool = true,
+    show_account_type: bool = true,
+    align_x: TextAlignX = .left,
+    show_background: bool = true,
+};
+
 pub const Tile = struct {
     id: u32,
     kind: Kind,
@@ -292,6 +341,8 @@ pub const Tile = struct {
     recent_play: ?RecentPlayTile = null,
     folder_shortcut: ?FolderShortcutTile = null,
     screenshot_showcase: ?ScreenshotShowcaseTile = null,
+    skin_3d: ?Skin3dTile = null,
+    select_account: ?SelectAccountTile = null,
 
     pub fn resolvedTextTile(self: Tile) TextTile {
         var cfg = self.text_tile orelse TextTile{};
@@ -327,6 +378,14 @@ pub const Tile = struct {
             cfg.interval_s = std.math.clamp(cfg.interval_s, min_screenshot_showcase_interval_s, max_screenshot_showcase_interval_s);
         }
         return cfg;
+    }
+
+    pub fn resolvedSkin3d(self: Tile) Skin3dTile {
+        return self.skin_3d orelse Skin3dTile{};
+    }
+
+    pub fn resolvedSelectAccount(self: Tile) SelectAccountTile {
+        return self.select_account orelse SelectAccountTile{};
     }
 
     pub fn resolvedUpdateChannel(self: Tile) UpdateChannel {
@@ -418,6 +477,7 @@ pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
         .news_carousel => .{ .col_span = 6, .row_span = 3 },
         .select_game, .tasks, .notifications, .news => .{ .col_span = 4, .row_span = 4 },
         .image, .note, .screenshot_showcase => .{ .col_span = 4, .row_span = 3 },
+        .skin_3d => .{ .col_span = 2, .row_span = 3 },
         .select_account, .launch_game, .text, .recent_play => .{ .col_span = 4, .row_span = 2 },
         .quick_launch => .{ .col_span = 3, .row_span = 2 },
         else => .{ .col_span = 2, .row_span = 2 },
@@ -500,6 +560,8 @@ pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
             if (tile.kind != .recent_play and tile.recent_play != null) return error.InvalidHomeTile;
             if (tile.kind != .folder_shortcut and tile.folder_shortcut != null) return error.InvalidHomeTile;
             if (tile.kind != .screenshot_showcase and tile.screenshot_showcase != null) return error.InvalidHomeTile;
+            if (tile.kind != .skin_3d and tile.skin_3d != null) return error.InvalidHomeTile;
+            if (tile.kind != .select_account and tile.select_account != null) return error.InvalidHomeTile;
             if (tile.text_tile) |t| {
                 if (t.text.len > 2048 or !std.unicode.utf8ValidateSlice(t.text)) return error.InvalidHomeTile;
                 if (t.custom_font_family) |cf| if (cf.len > 256 or !std.unicode.utf8ValidateSlice(cf)) return error.InvalidHomeTile;
@@ -519,6 +581,13 @@ pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
             }
             if (tile.screenshot_showcase) |ss| {
                 if (ss.instance_id) |id| if (id.len > 256 or !std.unicode.utf8ValidateSlice(id)) return error.InvalidHomeTile;
+            }
+            if (tile.skin_3d) |s3d| {
+                if (s3d.account_id) |id| if (id.len > 256 or !std.unicode.utf8ValidateSlice(id)) return error.InvalidHomeTile;
+                if (s3d.custom_skin_path) |p| if (p.len > 4096 or !std.unicode.utf8ValidateSlice(p)) return error.InvalidHomeTile;
+                if (s3d.custom_cape_path) |p| if (p.len > 4096 or !std.unicode.utf8ValidateSlice(p)) return error.InvalidHomeTile;
+                if (s3d.background_color) |c| if (c.len > 32 or !std.unicode.utf8ValidateSlice(c)) return error.InvalidHomeTile;
+                if (s3d.background_image_path) |p| if (p.len > 4096 or !std.unicode.utf8ValidateSlice(p)) return error.InvalidHomeTile;
             }
             switch (tile.kind) {
                 .select_account => {
@@ -774,6 +843,18 @@ pub fn insertEmptyPage(a: Allocator, current: []const Page, index: usize) ![]Pag
     @memcpy(new_pages[0..pos], current[0..pos]);
     new_pages[pos] = .{};
     @memcpy(new_pages[pos + 1 ..], current[pos..]);
+    return new_pages;
+}
+
+pub fn removePage(a: Allocator, current: []const Page, page_index: usize) ![]Page {
+    if (current.len <= 1 or page_index >= current.len) return error.InvalidHomePage;
+    const removed_was_home = current[page_index].is_home;
+    const new_pages = try a.alloc(Page, current.len - 1);
+    @memcpy(new_pages[0..page_index], current[0..page_index]);
+    @memcpy(new_pages[page_index..], current[page_index + 1 ..]);
+    if (removed_was_home) {
+        new_pages[0].is_home = true;
+    }
     return new_pages;
 }
 
