@@ -245,7 +245,7 @@ fn pruneDir(a: Allocator, io: Io, dir: Dir, protected: ?[]const u8, count_limit:
         if (!isCacheName(item.name)) continue;
         if (protected) |name| if (std.mem.eql(u8, name, item.name)) continue;
         const stat = dir.statFile(io, item.name, .{ .follow_symlinks = false }) catch |err| switch (err) {
-            error.FileNotFound => continue,
+            error.FileNotFound, error.AccessDenied => continue,
             else => return err,
         };
         if (stat.kind != .file) continue;
@@ -258,6 +258,9 @@ fn pruneDir(a: Allocator, io: Io, dir: Dir, protected: ?[]const u8, count_limit:
         if (count <= count_limit and total <= byte_limit) break;
         dir.deleteFile(io, &item.name) catch |err| switch (err) {
             error.FileNotFound => {},
+            // On Windows, a concurrent reader or AV scanner may hold a handle to an
+            // eviction candidate; skip it and continue evicting unlocked entries.
+            error.AccessDenied, error.FileBusy => continue,
             else => return err,
         };
         count -= 1;
