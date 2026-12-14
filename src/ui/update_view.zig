@@ -344,7 +344,7 @@ pub fn drawBody(
 
 fn drawInstallBanner(mgr: *update_manager.Manager, snap: update_manager.InstallSnapshot, interactive: bool) void {
     const home_t = i18n.t().home;
-    const banner = dvui.box(@src(), .{ .dir = .horizontal }, .{
+    const banner = theme.surface.box(@src(), .{ .dir = .horizontal }, .{
         .expand = .horizontal,
         .padding = .{ .x = 12, .w = 12, .y = 8, .h = 8 },
         .margin = .{ .x = 0, .w = 0, .y = 0, .h = 10 },
