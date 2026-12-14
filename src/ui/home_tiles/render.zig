@@ -2421,7 +2421,7 @@ pub fn drawNewsCarouselTile(
     }
 
     const now_ns = dvui.frameTimeNS();
-    const bg_rs = card.data().contentRectScale();
+    const bg_rs = theme.surface.innerFillRect(card.data().borderRectScale(), card.data().contentRectScale(), card.data().options.cornersGet(), card.data().options.borderGet());
     const mouse_phys = dvui.currentWindow().mouse_pt;
     const hovered = interactive and bg_rs.r.contains(mouse_phys);
     const interval_ns: i128 = @as(i128, interval_sec) * std.time.ns_per_s;

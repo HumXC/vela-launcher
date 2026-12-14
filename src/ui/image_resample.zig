@@ -273,7 +273,8 @@ pub fn sourceForSize(mips: []const MipLevel, draw_w: f32, draw_h: f32) dvui.Imag
 }
 
 pub fn renderMipImage(mips: []const MipLevel, width: u32, height: u32, rs: dvui.RectScale, cover: bool, corner_r: f32) void {
-    const phys = rs.r;
+    const draw_rs: dvui.RectScale = if (corner_r > 0) rs else .{ .r = theme.surface.snapPhysicalRect(rs.r), .s = rs.s };
+    const phys = draw_rs.r;
     if (mips.len == 0 or phys.w < 2 or phys.h < 2 or width == 0 or height == 0) return;
     const prev_clip = dvui.clip(phys);
     defer dvui.clipSet(prev_clip);
@@ -295,7 +296,7 @@ pub fn renderMipImage(mips: []const MipLevel, width: u32, height: u32, rs: dvui.
             const v_span = img_aspect / box_aspect;
             break :blk .{ .x = 0.0, .y = (1.0 - v_span) * 0.5, .w = 1.0, .h = v_span };
         } else .{ .x = 0.0, .y = 0.0, .w = 1.0, .h = 1.0 };
-        theme.surface.renderImage(src, rs, .{
+        theme.surface.renderImage(src, draw_rs, .{
             .uv = uv,
             .corners = .all(corner_r),
         }) catch {};

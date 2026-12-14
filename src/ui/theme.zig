@@ -110,9 +110,10 @@ fn hasBackdrop(data: *dvui.WidgetData) bool {
 /// Material fill only; the owner paints its border/focus exactly once.
 pub fn panelFill(data: *dvui.WidgetData, state: dvui.Options) void {
     if (!data.visible()) return;
-    const region = data.backgroundRectScale();
     const border = data.options.borderGet();
-    const corners = surface.insetCorners(data.options.cornersGet(), border.x, border.y);
+    const outer_corners = data.options.cornersGet();
+    const region = surface.innerFillRect(data.borderRectScale(), data.backgroundRectScale(), outer_corners, border);
+    const corners = surface.insetCorners(outer_corners, border.x, border.y);
     const color = state.color_fill orelse data.options.color(.fill);
     if (!hasBackdrop(data)) {
         surface.fill(region, corners, color);
@@ -141,8 +142,9 @@ pub fn panelFill(data: *dvui.WidgetData, state: dvui.Options) void {
 pub fn controlBackdrop(data: *dvui.WidgetData) void {
     if (backdrop_suppressed > 0 or dvui.subwindowCurrentId() != dvui.currentWindow().data().id) return;
     if (backdrop_image == null or backdrop_settings.panel_blur == 0 or backdrop_settings.panel_opacity == 100 or backdrop_settings.background_mode != .image or !data.visible()) return;
-    const region = data.backgroundRectScale();
+    const border = data.options.borderGet();
     const corners = data.options.cornersGet();
+    const region = surface.innerFillRect(data.borderRectScale(), data.backgroundRectScale(), corners, border);
     var material = surface.Material.start(region, corners) orelse return;
     defer material.finish();
     var settings = backdrop_settings;
@@ -158,8 +160,10 @@ pub fn drawEntry(entry: *dvui.TextEntryWidget, standalone: bool) void {
     var painted_fill = false;
     if (standalone and data.visible() and backdrop_suppressed == 0 and dvui.subwindowCurrentId() == dvui.currentWindow().data().id and backdrop_image != null and backdrop_settings.panel_blur > 0 and backdrop_settings.panel_opacity < 100 and backdrop_settings.background_mode == .image) {
         const border = data.options.borderGet();
-        const inner_corners = surface.insetCorners(data.options.cornersGet(), border.x, border.y);
-        if (surface.Material.start(data.backgroundRectScale(), inner_corners)) |material_value| {
+        const outer_corners = data.options.cornersGet();
+        const inner_corners = surface.insetCorners(outer_corners, border.x, border.y);
+        const inner_rs = surface.innerFillRect(data.borderRectScale(), data.backgroundRectScale(), outer_corners, border);
+        if (surface.Material.start(inner_rs, inner_corners)) |material_value| {
             var material = material_value;
             defer material.finish();
             var settings = backdrop_settings;
@@ -206,7 +210,8 @@ pub fn floatingPanelBackgroundCached(data: *dvui.WidgetData, corners: dvui.Corne
 
 fn floatingPanelBackgroundInternal(data: *dvui.WidgetData, corners: dvui.CornerRect, border_color: dvui.Color, allow_live_blur: bool, cache: ?BackdropCache) void {
     const region = data.borderRectScale();
-    const inner_region = dvui.RectScale{ .r = region.r.insetAll(region.s), .s = region.s };
+    const raw_inner = dvui.RectScale{ .r = region.r.insetAll(region.s), .s = region.s };
+    const inner_region = surface.innerFillRect(region, raw_inner, corners, .all(1));
     const inner_corners = surface.insetCorners(corners, 1, 1);
     const color = dvui.ColorOrGradient{ .color = panelColor(colors.surface) };
     if (allow_live_blur and popupBlurActive() and canCaptureBackdrop(inner_region)) {
@@ -254,8 +259,8 @@ pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
     const fill_color = state.color_fill orelse data.options.color(.fill);
     const border_color = data.options.color(.border);
     const has_bg = data.options.background orelse false;
+    const inner_rs = surface.innerFillRect(outer_rs, data.backgroundRectScale(), outer_corners, border);
     if (has_bg and hasBackdrop(data)) {
-        const inner_rs = data.backgroundRectScale();
         const inner_corners = surface.insetCorners(outer_corners, border.x, border.y);
         if (material_suppressed > 0) {
             var settings = backdrop_settings;
@@ -281,10 +286,10 @@ pub fn panelBackground(data: *dvui.WidgetData, state: dvui.Options) void {
     if (has_bg) {
         if (border_width > 0 and fill_color.toColor().a == 255) {
             surface.fill(outer_rs, outer_corners, border_color);
-            surface.fill(data.backgroundRectScale(), surface.insetCorners(outer_corners, border.x, border.y), fill_color);
+            surface.fill(inner_rs, surface.insetCorners(outer_corners, border.x, border.y), fill_color);
             return;
         }
-        surface.fill(data.backgroundRectScale(), surface.insetCorners(outer_corners, border.x, border.y), fill_color);
+        surface.fill(inner_rs, surface.insetCorners(outer_corners, border.x, border.y), fill_color);
     }
     if (border_width > 0) surface.outline(data, border_width, border_color);
 }

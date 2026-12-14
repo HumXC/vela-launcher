@@ -17,11 +17,15 @@ pub fn tileRectFor(col: u8, row: u8, col_span: u8, row_span: u8, cell_w: f32, ce
     const row_f: f32 = @floatFromInt(row);
     const cs_f: f32 = @floatFromInt(col_span);
     const rs_f: f32 = @floatFromInt(row_span);
+    const x0 = @round(col_f * (cell_w + gap));
+    const y0 = @round(row_f * (cell_h + gap));
+    const x1 = @round((col_f + cs_f) * (cell_w + gap) - gap);
+    const y1 = @round((row_f + rs_f) * (cell_h + gap) - gap);
     return .{
-        .x = col_f * (cell_w + gap) + slide_px,
-        .y = row_f * (cell_h + gap),
-        .w = cs_f * cell_w + (cs_f - 1) * gap,
-        .h = rs_f * cell_h + (rs_f - 1) * gap,
+        .x = x0 + slide_px,
+        .y = y0,
+        .w = @max(0, x1 - x0),
+        .h = @max(0, y1 - y0),
     };
 }
 

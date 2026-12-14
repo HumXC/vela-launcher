@@ -171,7 +171,8 @@ pub fn drawImageTile(tile: home_tiles.Tile, rect: R, io: ?std.Io, allow_click: b
         null;
 
     if (loaded) |img| {
-        img.render(card.data().contentRectScale(), cfg.fit == .cover, @max(0.0, theme.cardRadius() - 1.0));
+        const img_rs = theme.surface.innerFillRect(card.data().borderRectScale(), card.data().contentRectScale(), card.data().options.cornersGet(), card.data().options.borderGet());
+        img.render(img_rs, cfg.fit == .cover, @max(0.0, theme.cardRadius() - 1.0));
         return false;
     }
 
@@ -982,7 +983,7 @@ pub fn drawScreenshotShowcaseTile(
     }
 
     const active = entries[carousel.index];
-    const rs = card.data().contentRectScale();
+    const rs = theme.surface.innerFillRect(card.data().borderRectScale(), card.data().contentRectScale(), card.data().options.cornersGet(), card.data().options.borderGet());
     const corner_r = @max(0.0, theme.cardRadius() - 1.0);
     const use_preview_tier = rs.r.w > 460 or rs.r.h > 460;
     const loaded = if (use_preview_tier)
@@ -1466,7 +1467,7 @@ pub fn drawSkin3dTile(
                 .color_border = .{ .color = theme.colors.control_outline },
             });
             defer card.deinit();
-            const content_rs = card.data().contentRectScale();
+            const content_rs = theme.surface.innerFillRect(card.data().borderRectScale(), card.data().contentRectScale(), card.data().options.cornersGet(), card.data().options.borderGet());
             if (io) |active_io| {
                 if (cfg.background_image_path) |p| {
                     if (media.loadTileImage(active_io, p)) |img| {

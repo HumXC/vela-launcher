@@ -46,6 +46,46 @@ fn fringe(corners: dvui.CornerRect) f32 {
     return if (corners.tl.radius() > 0 or corners.tr.radius() > 0 or corners.bl.radius() > 0 or corners.br.radius() > 0) edge_fade else 0;
 }
 
+pub fn snapPhysicalRect(r: dvui.Rect.Physical) dvui.Rect.Physical {
+    const rx = @round(r.x);
+    const ry = @round(r.y);
+    const rx2 = @round(r.x + r.w);
+    const ry2 = @round(r.y + r.h);
+    return .{
+        .x = rx,
+        .y = ry,
+        .w = @max(0, rx2 - rx),
+        .h = @max(0, ry2 - ry),
+    };
+}
+
+fn snapSharpStrokeWidth(width_phys: f32) f32 {
+    if (width_phys <= 0) return 0;
+    return @max(1.0, @round(width_phys));
+}
+
+/// Aligns an inner fill/material rect to the exact integer pixel interior of a
+/// sharp-cornered (`fringe == 0`) outline so translucent fills, blurred backdrops,
+/// and full-bleed tile images meet the border without sub-pixel side seams.
+pub fn innerFillRect(outer_rs: dvui.RectScale, inner_rs: dvui.RectScale, corners: dvui.CornerRect, border: dvui.Rect) dvui.RectScale {
+    const resolved = corners.finalize(null);
+    if (fringe(resolved) > 0) return inner_rs;
+    const snapped = snapPhysicalRect(outer_rs.r);
+    const tx = snapSharpStrokeWidth(border.x * outer_rs.s);
+    const ty = snapSharpStrokeWidth(border.y * outer_rs.s);
+    const tw = snapSharpStrokeWidth(border.w * outer_rs.s);
+    const th = snapSharpStrokeWidth(border.h * outer_rs.s);
+    return .{
+        .r = .{
+            .x = snapped.x + tx,
+            .y = snapped.y + ty,
+            .w = @max(0, snapped.w - tx - tw),
+            .h = @max(0, snapped.h - ty - th),
+        },
+        .s = inner_rs.s,
+    };
+}
+
 pub fn insetCorners(corners_in: dvui.CornerRect, dx: f32, dy: f32) dvui.CornerRect {
     var corners = corners_in.finalize(null);
     inline for (.{ "tl", "tr", "br", "bl" }) |field| {
@@ -61,8 +101,9 @@ pub fn fill(region: dvui.RectScale, corners: dvui.CornerRect, color: dvui.ColorO
     const fade = fringe(resolved);
     const previous_snap = dvui.snapToPixels();
     defer _ = dvui.snapToPixelsSet(previous_snap);
-    if (fade > 0) _ = dvui.snapToPixelsSet(false);
-    region.r.fill(resolved.scale(region.s, dvui.CornerRect.Physical), .{ .color = color.scale(region.s), .fade = fade });
+    _ = dvui.snapToPixelsSet(false);
+    const rect = if (fade > 0) region.r else snapPhysicalRect(region.r);
+    rect.fill(resolved.scale(region.s, dvui.CornerRect.Physical), .{ .color = color.scale(region.s), .fade = fade });
 }
 
 pub fn renderImage(source: dvui.ImageSource, region: dvui.RectScale, options: dvui.RenderTextureOptions) !void {
@@ -71,8 +112,9 @@ pub fn renderImage(source: dvui.ImageSource, region: dvui.RectScale, options: dv
     resolved.fade = fringe(resolved.corners);
     const previous_snap = dvui.snapToPixels();
     defer _ = dvui.snapToPixelsSet(previous_snap);
-    if (resolved.fade > 0) _ = dvui.snapToPixelsSet(false);
-    try dvui.renderImage(source, region, resolved);
+    _ = dvui.snapToPixelsSet(false);
+    const draw_region: dvui.RectScale = if (resolved.fade > 0) region else .{ .r = snapPhysicalRect(region.r), .s = region.s };
+    try dvui.renderImage(source, draw_region, resolved);
 }
 
 const max_ring_half: usize = 48;
@@ -181,8 +223,10 @@ fn drawUniformOutlineAA(r: dvui.Rect.Physical, radius_phys: f32, width_phys: f32
     const clamped_r = @min(@min(radius_phys, rw / 2), rh / 2);
     if (clamped_r <= 0.5) {
         const edge = dvui.ColorOrGradient{ .color = color };
-        const t = @min(width_phys, @min(rw, rh) / 2);
+        const t = @min(snapSharpStrokeWidth(width_phys), @min(rw, rh) / 2);
         if (t <= 0) return true;
+        const previous_snap = dvui.snapToPixelsSet(false);
+        defer _ = dvui.snapToPixelsSet(previous_snap);
         (dvui.Rect.Physical{ .x = rx, .y = ry, .w = rw, .h = t }).fill(.{}, .{ .color = edge });
         (dvui.Rect.Physical{ .x = rx, .y = ry2 - t, .w = rw, .h = t }).fill(.{}, .{ .color = edge });
         if (rh > 2 * t) {
@@ -263,12 +307,13 @@ pub fn boxBackground(data: *dvui.WidgetData) void {
     const border_color = data.options.color(.border);
     const has_bg = data.options.background orelse false;
     if (has_bg and fill_color.toColor().a > 0) {
+        const inner_rs = innerFillRect(outer_rs, data.backgroundRectScale(), outer_corners, border);
         if (border_width > 0 and fill_color.toColor().a == 255) {
             fill(outer_rs, outer_corners, border_color);
-            fill(data.backgroundRectScale(), insetCorners(outer_corners, border.x, border.y), fill_color);
+            fill(inner_rs, insetCorners(outer_corners, border.x, border.y), fill_color);
             return;
         }
-        fill(data.backgroundRectScale(), insetCorners(outer_corners, border.x, border.y), fill_color);
+        fill(inner_rs, insetCorners(outer_corners, border.x, border.y), fill_color);
     }
     if (border_width > 0) outline(data, border_width, border_color);
 }
@@ -286,7 +331,9 @@ pub fn buttonFill(button: *dvui.ButtonWidget) void {
     if (data.options.backgroundGet()) {
         const fill_color = button.style().color_fill orelse data.options.color(.fill);
         if (fill_color.toColor().a > 0) {
-            fill(data.backgroundRectScale(), insetCorners(data.options.cornersGet(), border.x, border.y), fill_color);
+            const outer_corners = data.options.cornersGet();
+            const inner_rs = innerFillRect(data.borderRectScale(), data.backgroundRectScale(), outer_corners, border);
+            fill(inner_rs, insetCorners(outer_corners, border.x, border.y), fill_color);
         }
     }
 }
@@ -323,7 +370,9 @@ pub fn textEntryDraw(entry: *dvui.TextEntryWidget, paint_fill: bool) void {
     if (paint_fill and data.visible()) {
         const fill_color = data.options.color(.fill);
         if (fill_color.toColor().a > 0) {
-            fill(data.backgroundRectScale(), insetCorners(data.options.cornersGet(), border.x, border.y), fill_color);
+            const outer_corners = data.options.cornersGet();
+            const inner_rs = innerFillRect(data.borderRectScale(), data.backgroundRectScale(), outer_corners, border);
+            fill(inner_rs, insetCorners(outer_corners, border.x, border.y), fill_color);
         }
     }
     // Suppress spurious scroll-to-cursor from empty IME TEXT_EDITING events
