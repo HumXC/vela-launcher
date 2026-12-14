@@ -37,6 +37,7 @@ const drawTasksTile = render.drawTasksTile;
 const drawNotificationsTile = render.drawNotificationsTile;
 const drawNewsTile = render.drawNewsTile;
 const drawNewsCarouselTile = render.drawNewsCarouselTile;
+const drawUpdateTile = render.drawUpdateTile;
 const drawFeatureTile = render.drawFeatureTile;
 const tileRectFor = drag.tileRectFor;
 const drawGridGuides = drag.drawGridGuides;
@@ -310,6 +311,17 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                         ui.selectNewsEntry(res.selected_entry_id);
                         ui.news_scroll_to_selected = res.selected_entry_id != null;
                         ui.openPagePicker(.page_news, tile.id, tile_in_root);
+                    }
+                },
+                .update => {
+                    const tile_ch = tile.resolvedUpdateChannel();
+                    if (drawUpdateTile(tile, tile_rect, ctx.update, tile_ch, allow_click) and allow_click) {
+                        ui.update_channel = switch (tile_ch) {
+                            .stable => .stable,
+                            .dev => .dev,
+                        };
+                        ui.update_selected_tag_len = 0;
+                        ui.openPagePicker(.page_update, tile.id, tile_in_root);
                     }
                 },
                 else => {

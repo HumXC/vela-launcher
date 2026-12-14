@@ -11,6 +11,8 @@ const server_manager = @import("../../application/server_manager.zig");
 const avatar_manager = @import("../avatar_manager.zig");
 const avatar_image = @import("../avatar_image.zig");
 const news_manager = @import("../news_manager.zig");
+const update_manifest = @import("../../core/update_manifest.zig");
+const update_manager = @import("../../application/update_manager.zig");
 const game_selection_view = @import("../game_selection_view.zig");
 const tasks_view = @import("../tasks_view.zig");
 const toast = @import("../toast.zig");
@@ -2603,4 +2605,197 @@ pub fn drawNewsCarouselTile(
     }
 
     return result;
+}
+
+pub fn drawUpdateTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    manager: ?*update_manager.Manager,
+    tile_channel: home_tiles.UpdateChannel,
+    enabled: bool,
+) bool {
+    if (manager) |mgr| mgr.ensureIndex();
+
+    const home_t = i18n.t().home;
+    const ch: update_manifest.Channel = switch (tile_channel) {
+        .stable => .stable,
+        .dev => .dev,
+    };
+    const ch_label = switch (tile_channel) {
+        .stable => home_t.update_channel_stable,
+        .dev => home_t.update_channel_dev,
+    };
+    const current = update_manifest.currentBuild();
+    const cur_ver = if (current.release_tag.len > 0) current.release_tag else fmt("v{s}", .{current.version});
+
+    const StatusKind = enum { checking, failed, up_to_date, available };
+    var status_kind: StatusKind = .up_to_date;
+    var status_text: []const u8 = home_t.update_up_to_date;
+
+    if (manager) |mgr| {
+        const rels = mgr.releases();
+        if (rels.len == 0) {
+            switch (mgr.index_phase) {
+                .loading => {
+                    status_kind = .checking;
+                    status_text = home_t.update_checking;
+                },
+                .failed => {
+                    status_kind = .failed;
+                    status_text = home_t.update_failed;
+                },
+                else => {},
+            }
+        } else {
+            switch (mgr.evaluateChannel(ch)) {
+                .update_available => |latest| {
+                    status_kind = .available;
+                    status_text = fmt("{s} {s}", .{ home_t.update_available, latest.tag });
+                },
+                .up_to_date => {},
+            }
+        }
+    }
+
+    const accent_color: dvui.Color = switch (status_kind) {
+        .available => theme.colors.accent,
+        .failed => theme.colors.danger,
+        .checking, .up_to_date => theme.colors.muted,
+    };
+    const icon = featureMeta(.update).icon;
+    const shape = classifyShape(tile, rect);
+    const pad = tilePadding(shape, rect);
+
+    var btn: dvui.ButtonWidget = undefined;
+    btn.init(@src(), .{ .draw_focus = false, .grayed = !enabled }, .{
+        .id_extra = tile.id,
+        .tag = fmt("home-tile-{d}", .{tile.id}),
+        .rect = rect,
+        .padding = R.all(pad),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = if (status_kind == .available) theme.colors.accent else theme.colors.control_outline },
+        .label = .{ .text = home_t.tile_update },
+    });
+    defer btn.deinit();
+    components.buttonState(&btn, enabled, true);
+
+    const inner = btn.data().contentRect();
+    switch (shape) {
+        .micro => {
+            const icon_sz = std.math.clamp(@min(inner.w, inner.h) * 0.56, 18.0, 34.0);
+            components.fixedIcon(@src(), "update", icon, icon_sz, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else theme.colors.foreground },
+                .background = false,
+            });
+        },
+        .strip => {
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+
+            const icon_sz = std.math.clamp(inner.h * 0.45, 18.0, 26.0);
+            components.fixedIcon(@src(), "update", icon, icon_sz, .{
+                .gravity_y = 0.5,
+                .margin = .{ .w = 10 },
+                .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else theme.colors.foreground },
+                .background = false,
+            });
+
+            const col = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer col.deinit();
+
+            dvui.labelNoFmt(@src(), fmt("{s} · {s}", .{ home_t.tile_update, ch_label }), .{ .ellipsize = true }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true }, .{
+                .font = theme.bodyFont(),
+                .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else if (status_kind == .failed) theme.colors.danger else theme.colors.foreground },
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        },
+        .portrait_or_square, .landscape => {
+            const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer stack.deinit();
+
+            {
+                const hdr = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                    .expand = .horizontal,
+                    .padding = R.all(0),
+                    .margin = .{ .h = 6 },
+                    .background = false,
+                });
+                defer hdr.deinit();
+
+                components.fixedIcon(@src(), "update", icon, 18.0, .{
+                    .gravity_y = 0.5,
+                    .margin = .{ .w = 6 },
+                    .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else theme.colors.foreground },
+                    .background = false,
+                });
+                dvui.labelNoFmt(@src(), home_t.tile_update, .{ .ellipsize = true }, .{
+                    .font = theme.bodyFont(),
+                    .color_text = .{ .color = theme.colors.foreground },
+                    .expand = .horizontal,
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+                dvui.labelNoFmt(@src(), ch_label, .{}, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = accent_color },
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = R.all(0),
+                    .background = false,
+                });
+            }
+
+            dvui.labelNoFmt(@src(), status_text, .{ .ellipsize = true }, .{
+                .font = if (inner.w >= 180) theme.headingFont() else theme.bodyFont(),
+                .color_text = .{ .color = if (status_kind == .available) theme.colors.accent else if (status_kind == .failed) theme.colors.danger else theme.colors.foreground },
+                .max_size_content = .width(inner.w),
+                .padding = R.all(0),
+                .margin = .{ .h = 4 },
+                .background = false,
+            });
+
+            dvui.labelNoFmt(@src(), cur_ver, .{ .ellipsize = true }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .max_size_content = .width(inner.w),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        },
+    }
+
+    return btn.clicked();
 }

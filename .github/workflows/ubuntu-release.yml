@@ -35,24 +35,63 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      channel: ${{ steps.version.outputs.channel }}
+      should_build: ${{ steps.version.outputs.should_build }}
+      should_release: ${{ steps.version.outputs.should_release }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Validate release version
+      - name: Resolve release target
         id: version
         env:
+          GH_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          REQUESTED_PUBLISH: ${{ inputs.publish }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
+          should_build=false
+          should_release=false
+          channel=dev
+          tag=""
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
             tag=$(python3 scripts/package-release.py "$REQUESTED_VERSION" --validate-only)
-          else
+            should_build=true
+            if [[ "$REQUESTED_PUBLISH" == "true" ]]; then should_release=true; fi
+            if [[ "$tag" != *-* ]]; then channel=stable; fi
+          elif [[ "$EVENT_NAME" == pull_request ]]; then
             tag="v0.0.0-ci.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+            should_build=true
+            should_release=false
+          elif [[ "$EVENT_NAME" == push ]] && [[ -f releases/index.json ]]; then
+            read -r latest_tag latest_version latest_channel zon_version < <(python3 - << 'PY'
+import json, re
+from pathlib import Path
+data = json.load(open("releases/index.json", encoding="utf-8"))
+rels = data.get("releases") or []
+zon_match = re.search(r'\.version\s*=\s*"([^"]+)"', Path("build.zig.zon").read_text(encoding="utf-8"))
+zon_ver = zon_match.group(1) if zon_match else ""
+if rels:
+    print(rels[0].get("tag", ""), rels[0].get("version", ""), rels[0].get("channel", "dev"), zon_ver)
+PY
+)
+            if [[ -n "$latest_tag" ]] && [[ "$latest_version" == "$zon_version" ]]; then
+              tag=$(python3 scripts/package-release.py "$latest_tag" --validate-only)
+              channel="${latest_channel:-dev}"
+              count=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
+                --jq "map(select(.ref == \"refs/tags/$tag\")) | length")
+              if [[ "$count" == "0" ]]; then
+                should_build=true
+                should_release=true
+              fi
+            fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
+          echo "should_release=$should_release" >> "$GITHUB_OUTPUT"
       - name: Reject existing release tags
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: steps.version.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
@@ -65,6 +104,7 @@ jobs:
 
   build:
     name: ${{ matrix.platform }} / ${{ matrix.arch }}
+    if: needs.prepare.outputs.should_build == 'true'
     needs: prepare
     strategy:
       fail-fast: false
@@ -147,7 +187,7 @@ jobs:
           if [[ "$PLATFORM" == macos ]]; then
             sdk_args+=("-Dmacos-sdk=$(xcrun --sdk macosx --show-sdk-path)")
           fi
-          zig build compile-app -Doptimize=ReleaseSmall -Dtarget="$TARGET" -Dcpu=baseline -j2 "${sdk_args[@]}"
+          zig build compile-app -Doptimize=ReleaseSmall -Dtarget="$TARGET" -Dcpu=baseline -Drelease-tag="$RELEASE_TAG" -j2 "${sdk_args[@]}"
           if [[ "$PLATFORM" == linux ]]; then
             strip --strip-unneeded zig-out/bin/vela
           elif [[ "$PLATFORM" == macos ]]; then
@@ -168,52 +208,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish-latest:
-    name: Publish rolling latest Release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [prepare, build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Verify complete release and checksums
-        working-directory: dist
-        run: |
-          for platform in linux windows macos; do
-            extension=tar.gz
-            if [[ "$platform" == windows ]]; then extension=zip; fi
-            for arch in x86_64 aarch64; do
-              archive="vela-$RELEASE_TAG-$platform-$arch.$extension"
-              test -f "$archive"
-              test -f "$archive.sha256"
-            done
-          done
-          sha256sum --check --strict ./*.sha256
-      - name: Replace rolling latest release
-        run: |
-          if gh release view latest >/dev/null 2>&1; then
-            gh release delete latest --yes --cleanup-tag
-          else
-            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest" >/dev/null 2>&1 || true
-          fi
-          short_sha="${GITHUB_SHA:0:7}"
-          gh release create latest dist/*.tar.gz dist/*.zip dist/*.sha256 \
-            --target "$GITHUB_SHA" \
-            --title "Vela Latest ($short_sha)" \
-            --notes "Automated multiplatform build for commit \`$GITHUB_SHA\`."
-
   release:
     name: Publish GitHub Release
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: needs.prepare.outputs.should_release == 'true'
     needs: [prepare, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -223,7 +220,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           path: dist
@@ -247,8 +248,15 @@ jobs:
             --jq "map(select(.ref == \"refs/tags/$RELEASE_TAG\")) | length")
           test "$count" = 0
           flags=()
-          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          if [[ "$RELEASE_CHANNEL" == "dev" || "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          notes_file=$(mktemp)
+          python3 scripts/release.py ci-notes "$RELEASE_TAG" > "$notes_file"
+          if [[ -s "$notes_file" ]]; then
+            flags+=(--notes-file "$notes_file")
+          else
+            flags+=(--generate-notes)
+          fi
           gh release create "$RELEASE_TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 \
             --target "$GITHUB_SHA" --title "Vela $RELEASE_TAG" \
-            --generate-notes --draft "${flags[@]}"
+            --draft "${flags[@]}"
           gh release edit "$RELEASE_TAG" --draft=false

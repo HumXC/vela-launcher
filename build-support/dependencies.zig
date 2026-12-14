@@ -24,9 +24,10 @@ pub const Core = struct {
     compression: *std.Build.Module,
     linux: ?*std.Build.Module,
     cache_hash: *std.Build.Module,
+    build_options: *std.Build.Module,
     server_icon_native: *std.Build.Step.Compile,
 
-    pub fn init(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) Core {
+    pub fn init(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, build_options: *std.Build.Module) Core {
         return .{
             .b = b,
             .target = target,
@@ -36,6 +37,7 @@ pub const Core = struct {
             .compression = b.createModule(.{ .root_source_file = b.path("src/core/worlds_gzip.zig"), .target = target, .optimize = optimize }),
             .linux = if (target.result.os.tag == .linux) linux_c.create(b, target, optimize) else null,
             .cache_hash = createCacheHash(b, target),
+            .build_options = build_options,
             .server_icon_native = createServerIcon(b, target, optimize),
         };
     }
@@ -50,6 +52,7 @@ pub const Core = struct {
                 .{ .name = "nbt", .module = self.nbt_dep.module("nbt") },
                 .{ .name = "nbt_compression", .module = self.compression },
                 .{ .name = "cache_hash", .module = self.cache_hash },
+                .{ .name = "build_options", .module = self.build_options },
             },
         });
         if (self.linux) |bindings| module.addImport("linux_c", bindings);

@@ -30,6 +30,8 @@ const worlds = @import("core/worlds.zig");
 const instance_leases = @import("core/instance_leases.zig");
 const avatar_manager = @import("ui/avatar_manager.zig");
 const news_manager = @import("ui/news_manager.zig");
+const update_manifest = @import("core/update_manifest.zig");
+const update_manager = @import("application/update_manager.zig");
 const accounts_manager = @import("application/accounts_manager.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const instances_manager = @import("application/instances_manager.zig");
@@ -104,6 +106,7 @@ const AppState = struct {
     leases: instance_leases.Coordinator = undefined,
     avatars: avatar_manager.Manager = undefined,
     news: news_manager.Manager = undefined,
+    update: update_manager.Manager = undefined,
     accounts: accounts_manager.Manager = undefined,
     accounts_ui: accounts_view.Ui = undefined,
     instance_manager: instances_manager.Manager = undefined,
@@ -180,6 +183,7 @@ const AppState = struct {
             .worlds_ui = &self.worlds_ui,
             .avatars = &self.avatars,
             .news = &self.news,
+            .update = &self.update,
             .accounts = &self.accounts,
             .accounts_ui = &self.accounts_ui,
             .instances = &self.instance_manager,
@@ -211,6 +215,7 @@ const AppState = struct {
         if (self.favorites_ui.presentationBusy()) count += 1;
         if (self.avatars.isBusy()) count += 1;
         if (self.news.isBusy()) count += 1;
+        if (self.update.isBusy()) count += 1;
         if (self.picker.isBusy()) count += 1;
         return count;
     }
@@ -221,6 +226,7 @@ const AppState = struct {
         if (self.favorites_ui.presentationBusy()) count += 1;
         if (self.avatars.isBusy()) count += 1;
         if (self.news.isBusy()) count += 1;
+        if (self.update.isBusy()) count += 1;
         if (self.picker.isBusy()) count += 1;
         return count;
     }
@@ -439,6 +445,18 @@ const AppState = struct {
         errdefer self.avatars.deinit();
         self.news = try news_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache);
         errdefer self.news.deinit();
+        self.update = try update_manager.Manager.init(main_init.gpa, main_init.io, self.paths.cache);
+        errdefer self.update.deinit();
+        self.update.setMirror(
+            self.configuration.snapshot().settings.github_mirror,
+            self.configuration.snapshot().settings.github_mirror_custom,
+        );
+        if (self.configuration.snapshot().settings.auto_check_update) {
+            self.update.requestStartupCheck(switch (self.configuration.snapshot().settings.update_channel) {
+                .stable => .stable,
+                .dev => .dev,
+            });
+        }
         self.servers = server_manager.Manager.init(main_init.gpa, main_init.io);
         errdefer self.servers.deinit();
         try self.servers.setIconCacheRoot(self.paths.cache);
@@ -569,6 +587,7 @@ const AppState = struct {
         self.java_download_ui.deinit();
         self.avatars.deinit();
         self.news.deinit();
+        self.update.deinit();
         self.servers.deinit();
         self.servers_ui.deinit();
         self.accounts_ui.deinit();
@@ -622,6 +641,8 @@ const AppState = struct {
             self.finishSettingsForExit();
             self.news.cancelAll();
             _ = self.news.tick();
+            self.update.cancelAll();
+            self.update.tick();
             self.runtime().finishShutdown();
             self.packs.tickPresentation(self.creationServices(), false);
             self.favorites_ui.tickPresentation(.{ .cache_root = self.paths.cache }, false);
@@ -671,6 +692,10 @@ const AppState = struct {
         }
         @import("core/download_mirror.zig").setDefault(self.configuration.snapshot().settings.download_mirror);
         @import("core/download_mirror.zig").setDefaultContent(self.configuration.snapshot().settings.content_mirror);
+        self.update.setMirror(
+            self.configuration.snapshot().settings.github_mirror,
+            self.configuration.snapshot().settings.github_mirror_custom,
+        );
         try self.download_budget.setLimit(self.configuration.snapshot().settings.download_connections);
         try self.library.setDownloadConnections(self.configuration.snapshot().settings.download_connections);
         if (!self.ordinary_creation.ownership().pinned) {
@@ -937,4 +962,7 @@ test {
     _ = worlds;
     _ = worlds_manager;
     _ = worlds_view;
+    _ = update_manifest;
+    _ = update_manager;
+    _ = @import("ui/update_view.zig");
 }

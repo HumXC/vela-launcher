@@ -12,6 +12,8 @@ const server_manager = @import("../../application/server_manager.zig");
 const worlds_manager = @import("../../application/worlds_manager.zig");
 const avatar_manager = @import("../avatar_manager.zig");
 const news_manager = @import("../news_manager.zig");
+const update_manifest = @import("../../core/update_manifest.zig");
+const update_manager = @import("../../application/update_manager.zig");
 const accounts_view = @import("../accounts_view.zig");
 const tasks_view = @import("../tasks_view.zig");
 const i18n = @import("../i18n.zig");
@@ -59,6 +61,7 @@ pub const ActivePicker = union(enum) {
     page_game: usize,
     page_world: usize,
     page_news,
+    page_update,
     ql_account,
     ql_game,
     ql_world,
@@ -296,6 +299,9 @@ pub const Ui = struct {
     news_selected_id_len: usize = 0,
     news_scroll_to_selected: bool = false,
     news_carousels: [8]CarouselTileState = @splat(.{}),
+    update_channel: update_manifest.Channel = .stable,
+    update_selected_tag: [128]u8 = @splat(0),
+    update_selected_tag_len: usize = 0,
 
     pub fn selectNewsEntry(self: *Ui, id: ?[]const u8) void {
         self.news_selected_id_len = copyOpt(&self.news_selected_id, id);
@@ -322,7 +328,7 @@ pub const Ui = struct {
 
     pub fn closePagePicker(self: *Ui) void {
         switch (self.active_picker) {
-            .page_account, .page_game, .page_world, .page_news => self.active_picker = .none,
+            .page_account, .page_game, .page_world, .page_news, .page_update => self.active_picker = .none,
             else => {},
         }
         self.picker_transition.close();
@@ -368,6 +374,7 @@ pub const Context = struct {
     tasks: ?*task_registry.Registry = null,
     task_action_out: ?*?tasks_view.DrawerAction = null,
     news: ?*news_manager.Manager = null,
+    update: ?*update_manager.Manager = null,
     allow_mutations: bool,
     launch_disabled: bool,
     selection_enabled: bool,
@@ -444,6 +451,7 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .notifications => .{ .label = home_t.tile_notifications, .icon = dvui.entypo.bell },
         .news => .{ .label = home_t.tile_news, .icon = if (@hasDecl(dvui.entypo, "news")) dvui.entypo.news else dvui.entypo.text_document },
         .news_carousel => .{ .label = home_t.tile_news_carousel, .icon = if (@hasDecl(dvui.entypo, "images")) dvui.entypo.images else if (@hasDecl(dvui.entypo, "image")) dvui.entypo.image else dvui.entypo.text_document },
+        .update => .{ .label = home_t.tile_update, .icon = if (@hasDecl(dvui.entypo, "arrow_with_circle_down")) dvui.entypo.arrow_with_circle_down else dvui.entypo.download },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
@@ -653,6 +661,25 @@ pub fn saveNewsTile(store: *config.Store, editor: *const NewsTileEditor) void {
             }
         }
         persistPages(store, next_pages);
+    }
+}
+
+pub fn setUpdateTileChannel(store: *config.Store, tile_id: u32, channel: home_tiles.UpdateChannel) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+    @memcpy(next_pages, pages);
+    for (pages, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, i| {
+            if (tile.id != tile_id) continue;
+            const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+            @memcpy(tiles, page.tiles);
+            tiles[i].update_channel = channel;
+            next_pages[p].tiles = tiles;
+            persistPages(store, next_pages);
+            return;
+        }
     }
 }
 

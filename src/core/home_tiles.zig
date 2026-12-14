@@ -23,6 +23,7 @@ pub const GridSize = struct {
 pub const CellMode = enum { square, stretch };
 pub const SpacingPreset = enum { compact, normal, relaxed };
 pub const PaginationVisibility = enum { always, multi_page, hidden };
+pub const UpdateChannel = enum { stable, dev };
 
 pub const min_news_carousel_count: u8 = 1;
 pub const max_news_carousel_count: u8 = 12;
@@ -85,6 +86,7 @@ pub const Kind = enum {
     notifications,
     news,
     news_carousel,
+    update,
     // Feature entry tiles
     instances,
     mods,
@@ -107,7 +109,7 @@ pub fn isPageCombo(kind: Kind) bool {
 }
 
 pub fn isContentContainer(kind: Kind) bool {
-    return kind == .tasks or kind == .notifications or kind == .news or kind == .news_carousel;
+    return kind == .tasks or kind == .notifications or kind == .news or kind == .news_carousel or kind == .update;
 }
 
 pub fn isFeature(kind: Kind) bool {
@@ -160,6 +162,11 @@ pub const Tile = struct {
     news_channels: ?NewsChannels = null,
     news_carousel_count: ?u8 = null,
     news_carousel_interval_s: ?u8 = null,
+    update_channel: ?UpdateChannel = null,
+
+    pub fn resolvedUpdateChannel(self: Tile) UpdateChannel {
+        return self.update_channel orelse .stable;
+    }
 
     pub fn resolvedNewsChannels(self: Tile) NewsChannels {
         const ch = self.news_channels orelse NewsChannels{};

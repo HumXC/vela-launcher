@@ -9,6 +9,8 @@ const game_selection_view = @import("../game_selection_view.zig");
 const worlds_view = @import("../worlds_view.zig");
 const news_reader_view = @import("../news_reader_view.zig");
 const news_manager = @import("../news_manager.zig");
+const update_manifest = @import("../../core/update_manifest.zig");
+const update_view = @import("../update_view.zig");
 const components = @import("../components.zig");
 const theme = @import("../theme.zig");
 const i18n = @import("../i18n.zig");
@@ -30,6 +32,7 @@ const persistPages = tiles_state.persistPages;
 const updatePageBinding = tiles_state.updatePageBinding;
 const saveQuickLaunchTile = tiles_state.saveQuickLaunchTile;
 const saveNewsTile = tiles_state.saveNewsTile;
+const setUpdateTileChannel = tiles_state.setUpdateTileChannel;
 
 const combo_tile_kinds = [_]home_tiles.Kind{
     .select_account,
@@ -52,6 +55,7 @@ const other_feature_tile_kinds = [_]home_tiles.Kind{
     .notifications,
     .news,
     .news_carousel,
+    .update,
     .logs,
     .settings,
     .appearance,
@@ -690,6 +694,11 @@ pub fn drawStandalonePagePicker(
         .page_game => i18n.t().game_selection.title,
         .page_world => i18n.t().worlds.choose_world,
         .page_news => i18n.t().home.tile_news,
+        .page_update => blk: {
+            const current = update_manifest.currentBuild();
+            const ver_label = if (current.release_tag.len > 0) current.release_tag else fmt("v{s}", .{current.version});
+            break :blk fmt("{s} · {s}", .{ i18n.t().home.update_view_title, ver_label });
+        },
         else => return,
     };
     const panel_tag: []const u8 = switch (picker) {
@@ -697,6 +706,7 @@ pub fn drawStandalonePagePicker(
         .page_game => "game-picker-overlay",
         .page_world => "world-picker-overlay",
         .page_news => "news-reader-overlay",
+        .page_update => "update-view-overlay",
         else => return,
     };
     const id_extra: usize = switch (picker) {
@@ -704,6 +714,7 @@ pub fn drawStandalonePagePicker(
         .page_game => 102,
         .page_world => 103,
         .page_news => 104,
+        .page_update => 105,
         else => return,
     };
     const allow_dismiss = switch (picker) {
@@ -840,6 +851,37 @@ pub fn drawStandalonePagePicker(
                     .role = .none,
                 });
                 sep.deinit();
+            } else if (picker == .page_update and ui.picker_transition.opening) {
+                const home_t = i18n.t().home;
+                if (drawReaderFeedPill(@src(), 21, home_t.update_channel_stable, ui.update_channel == .stable)) {
+                    ui.update_channel = .stable;
+                    ui.update_selected_tag_len = 0;
+                }
+                if (drawReaderFeedPill(@src(), 22, home_t.update_channel_dev, ui.update_channel == .dev)) {
+                    ui.update_channel = .dev;
+                    ui.update_selected_tag_len = 0;
+                }
+                const refresh_icon = if (@hasDecl(dvui.entypo, "cw")) dvui.entypo.cw else dvui.entypo.cycle;
+                const loading = if (ctx.update) |mgr| mgr.index_phase == .loading else false;
+                if (components.iconButton(@src(), home_t.update_refresh, refresh_icon, .{
+                    .variant = .ghost,
+                    .enabled = !loading,
+                    .id_extra = 23,
+                    .tag = "update-refresh",
+                })) {
+                    if (ctx.update) |mgr| mgr.refreshIndex();
+                }
+                const sep = dvui.box(@src(), .{}, .{
+                    .min_size_content = .{ .w = 1, .h = 16 },
+                    .max_size_content = .size(.{ .w = 1, .h = 16 }),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .x = 6, .w = 6 },
+                    .background = true,
+                    .color_fill = .{ .color = theme.colors.outline },
+                    .role = .none,
+                });
+                sep.deinit();
             }
             if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
                 .variant = .ghost,
@@ -946,6 +988,16 @@ pub fn drawStandalonePagePicker(
                 interactive,
             );
         },
+        .page_update => {
+            update_view.drawBody(
+                ctx.update,
+                &ui.update_channel,
+                &ui.update_selected_tag,
+                &ui.update_selected_tag_len,
+                doc.settings.effectiveDisableUpdateInstall(),
+                interactive,
+            );
+        },
         else => {},
     }
 }
@@ -998,7 +1050,7 @@ pub fn drawOverlays(ui: *Ui, ctx: Context) void {
     const doc = ctx.store.snapshot();
     var open = true;
     switch (ui.active_picker) {
-        .none, .page_account, .page_game, .page_world, .page_news => return,
+        .none, .page_account, .page_game, .page_world, .page_news, .page_update => return,
         .ql_account => {
             if (picker_overlays.drawAccountPicker(
                 &open,
@@ -1090,7 +1142,7 @@ pub fn drawTileContextMenu(
     const next_exists = ui.current_page + 1 < pages.len;
     const can_next = ctx.allow_mutations and (ui.current_page + 1 < home_tiles.max_pages) and !(next_exists and home_tiles.isPageCombo(tile.kind) and home_tiles.pageHasKind(pages[ui.current_page + 1], tile.kind));
 
-    var items_buf: [4]components.ContextMenuItem = undefined;
+    var items_buf: [6]components.ContextMenuItem = undefined;
     var count: usize = 0;
     const edit_idx: ?usize = if (tile.kind == .quick_launch or tile.kind == .news or tile.kind == .news_carousel) blk: {
         const idx = count;
@@ -1107,12 +1159,38 @@ pub fn drawTileContextMenu(
         break :blk idx;
     } else null;
 
+    const update_channel_idx: ?usize = if (tile.kind == .update) blk: {
+        const idx = count;
+        const next_label = if (tile.resolvedUpdateChannel() == .stable)
+            home_t.update_channel_dev
+        else
+            home_t.update_channel_stable;
+        items_buf[count] = .{
+            .label = fmt("{s}: {s}", .{ home_t.update_switch_channel, next_label }),
+            .icon = dvui.entypo.cog,
+            .enabled = ctx.allow_mutations,
+        };
+        count += 1;
+        break :blk idx;
+    } else null;
+
+    const update_refresh_idx: ?usize = if (tile.kind == .update) blk: {
+        const idx = count;
+        items_buf[count] = .{
+            .label = home_t.update_refresh,
+            .icon = dvui.entypo.cycle,
+            .enabled = ctx.update != null,
+        };
+        count += 1;
+        break :blk idx;
+    } else null;
+
     const prev_idx = count;
     items_buf[count] = .{
         .label = home_t.move_prev_page,
         .icon = dvui.entypo.chevron_small_left,
         .enabled = can_prev,
-        .separator_before = edit_idx != null,
+        .separator_before = edit_idx != null or update_channel_idx != null,
     };
     count += 1;
 
@@ -1144,6 +1222,11 @@ pub fn drawTileContextMenu(
         } else {
             ui.ql_editor.openExisting(ui.current_page, tile);
         }
+    } else if (update_channel_idx != null and picked == update_channel_idx.?) {
+        const next_ch: home_tiles.UpdateChannel = if (tile.resolvedUpdateChannel() == .stable) .dev else .stable;
+        setUpdateTileChannel(ctx.store, tile.id, next_ch);
+    } else if (update_refresh_idx != null and picked == update_refresh_idx.?) {
+        if (ctx.update) |mgr| mgr.refreshIndex();
     } else if (picked == prev_idx and can_prev) {
         if (home_tiles.moveTileToPageGrid(arena, pages, tile.id, ui.current_page - 1, ctx.store.snapshot().settings.home.gridSize())) |next_pages| {
             persistPages(ctx.store, next_pages);

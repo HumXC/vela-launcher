@@ -16,6 +16,8 @@ const max_memory_mb = 1024 * 1024;
 pub const Language = enum { system, zh_cn, en_us };
 pub const DownloadMirror = @import("download_mirror.zig").Mode;
 pub const ContentMirror = @import("download_mirror.zig").ContentMode;
+pub const GithubMirror = @import("download_mirror.zig").GithubMode;
+pub const UpdateChannel = home_tiles.UpdateChannel;
 pub const GameLaunchBehavior = enum { hide_launcher, keep_open };
 pub const GameExitBehavior = enum { restore_launcher, exit_launcher };
 pub const Loader = enum { vanilla, fabric, forge, neoforge, quilt };
@@ -64,12 +66,21 @@ pub const Settings = struct {
     download_connections: u16 = 8,
     download_mirror: DownloadMirror = .official,
     content_mirror: ContentMirror = .official,
+    github_mirror: GithubMirror = .official,
+    github_mirror_custom: []const u8 = "",
+    auto_check_update: bool = true,
+    update_channel: UpdateChannel = .stable,
+    disable_update_install: ?bool = null,
     microsoft_client_id: []const u8 = "",
     curseforge_enabled: bool = false,
     curseforge_credential_ref: ?[]const u8 = null,
     curseforge_terms_approved: bool = false,
     resource_list_view: bool = false,
     home: home_tiles.Settings = .{},
+
+    pub fn effectiveDisableUpdateInstall(self: Settings) bool {
+        return self.disable_update_install orelse @import("build_options").disable_update_install_default;
+    }
 };
 pub const Document = struct {
     schema_version: u32 = 1,
@@ -145,6 +156,7 @@ fn validate(doc: Document) !void {
     if (!validMemory(doc.settings.default_memory_mb)) return error.InvalidMemory;
     if (doc.settings.download_connections == 0 or doc.settings.download_connections > 64) return error.InvalidDownloadConnections;
     if (!validText(doc.settings.microsoft_client_id, 4096, true)) return error.InvalidClientId;
+    if (!validText(doc.settings.github_mirror_custom, 512, true) or !@import("download_mirror.zig").validCustomGithubPrefix(doc.settings.github_mirror_custom)) return error.InvalidGithubMirror;
     if (doc.settings.curseforge_credential_ref) |ref| {
         if (!credentials.validateReference(ref)) return error.InvalidCredentialRef;
     }

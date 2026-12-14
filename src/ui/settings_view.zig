@@ -16,7 +16,7 @@ const R = dvui.Rect;
 const max_auto_retries: u8 = 3;
 const auto_retry_delay_ns: i128 = 1_500 * std.time.ns_per_ms;
 
-const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language, download_mirror, content_mirror, home_grid_cols, home_grid_rows, home_cell_mode, home_tile_gap, home_outer_margin, home_lock_layout, home_wheel_paging, home_wheel_invert, home_pagination };
+const Field = enum { memory, connections, client_id, game_launch, game_exit, cf_enabled, cf_terms, language, download_mirror, content_mirror, github_mirror, github_mirror_custom, auto_check_update, update_channel, disable_update_install, home_grid_cols, home_grid_rows, home_cell_mode, home_tile_gap, home_outer_margin, home_lock_layout, home_wheel_paging, home_wheel_invert, home_pagination };
 const field_count = @typeInfo(Field).@"enum".field_names.len;
 const EditState = struct { dirty: bool = false, due: i128 = 0, failure: ?anyerror = null };
 fn now() i128 {
@@ -47,6 +47,11 @@ pub const Ui = struct {
     language: config.Language,
     download_mirror: config.DownloadMirror,
     content_mirror: config.ContentMirror,
+    github_mirror: config.GithubMirror,
+    github_mirror_custom: std.ArrayList(u8) = .empty,
+    auto_check_update: bool,
+    update_channel: config.UpdateChannel,
+    disable_update_install: bool,
     home_cols_buffer: [12]u8 = @splat(0),
     home_rows_buffer: [12]u8 = @splat(0),
     home_cell_mode: config.home_tiles.CellMode,
@@ -84,6 +89,10 @@ pub const Ui = struct {
             .language = initial_settings.language,
             .download_mirror = initial_settings.download_mirror,
             .content_mirror = initial_settings.content_mirror,
+            .github_mirror = initial_settings.github_mirror,
+            .auto_check_update = initial_settings.auto_check_update,
+            .update_channel = initial_settings.update_channel,
+            .disable_update_install = initial_settings.effectiveDisableUpdateInstall(),
             .home_cell_mode = initial_settings.home.cell_mode,
             .home_tile_gap = initial_settings.home.tile_gap,
             .home_outer_margin = initial_settings.home.outer_margin,
@@ -95,6 +104,8 @@ pub const Ui = struct {
         };
         errdefer self.client_id.deinit(a);
         try self.client_id.appendSlice(a, initial_settings.microsoft_client_id);
+        errdefer self.github_mirror_custom.deinit(a);
+        try self.github_mirror_custom.appendSlice(a, initial_settings.github_mirror_custom);
         _ = try std.fmt.bufPrint(&self.memory_buffer, "{d}", .{initial_settings.default_memory_mb});
         _ = try std.fmt.bufPrint(&self.connections_buffer, "{d}", .{initial_settings.download_connections});
         _ = try std.fmt.bufPrint(&self.home_cols_buffer, "{d}", .{initial_settings.home.grid_cols});
@@ -107,6 +118,8 @@ pub const Ui = struct {
         self.proxy.deinit();
         self.client_id.deinit(self.a);
         self.client_id = .empty;
+        self.github_mirror_custom.deinit(self.a);
+        self.github_mirror_custom = .empty;
         self.edits = @splat(.{});
         self.failure = null;
         self.auto_retry_count = 0;
@@ -190,11 +203,22 @@ pub const Ui = struct {
         if (home_cols < config.home_tiles.min_grid_cols or home_cols > config.home_tiles.max_grid_cols) return error.InvalidHomeGridCols;
         const home_rows = std.fmt.parseInt(u8, home_rows_text, 10) catch return error.InvalidHomeGridRows;
         if (home_rows < config.home_tiles.min_grid_rows or home_rows > config.home_tiles.max_grid_rows) return error.InvalidHomeGridRows;
+        const github_custom_raw = std.mem.trim(u8, self.github_mirror_custom.items, " \t\r\n");
+        const github_custom_valid = github_custom_raw.len == 0 or @import("../core/download_mirror.zig").validCustomGithubPrefix(github_custom_raw);
+        if (self.github_mirror == .custom and !github_custom_valid) {
+            return error.InvalidGithubMirrorCustom;
+        }
+        const github_custom = if (github_custom_valid) github_custom_raw else "";
         return .{
             .default_memory_mb = memory,
             .download_connections = connections,
             .download_mirror = self.download_mirror,
             .content_mirror = self.content_mirror,
+            .github_mirror = self.github_mirror,
+            .github_mirror_custom = github_custom,
+            .auto_check_update = self.auto_check_update,
+            .update_channel = self.update_channel,
+            .disable_update_install = self.disable_update_install,
             .microsoft_client_id = client_id,
             .game_launch_behavior = self.game_launch_behavior,
             .game_exit_behavior = self.game_exit_behavior,
@@ -224,6 +248,7 @@ fn failureText(failure: anyerror) []const u8 {
         error.InvalidClientId => s.invalid_client_id,
         error.InvalidHomeGridCols => s.invalid_home_grid_cols,
         error.InvalidHomeGridRows => s.invalid_home_grid_rows,
+        error.InvalidGithubMirrorCustom => s.github_mirror_hint,
         else => error_text.common(failure) orelse s.save_failed,
     };
 }
@@ -567,6 +592,92 @@ fn drawPage(ui: *Ui, controller: ?*credential_controller.Controller, settings: c
             }
         }
         {
+            const panel = components.formPanel(@src(), .{ .tag = "settings-github-mirror" });
+            defer panel.deinit();
+            components.fieldLabel(@src(), s.github_mirror);
+            {
+                const row1 = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0) });
+                defer row1.deinit();
+                if (components.button(@src(), s.github_mirror_official, .{ .primary = ui.github_mirror == .official, .placement = .footer })) {
+                    ui.github_mirror = .official;
+                    ui.edited(.github_mirror, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), "ghfast.top", .{ .primary = ui.github_mirror == .ghfast, .placement = .footer })) {
+                    ui.github_mirror = .ghfast;
+                    ui.edited(.github_mirror, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), "gh-proxy.com", .{ .primary = ui.github_mirror == .ghproxy, .placement = .footer })) {
+                    ui.github_mirror = .ghproxy;
+                    ui.edited(.github_mirror, false);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+            {
+                const row2 = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .padding = R.all(0), .margin = R.all(0) });
+                defer row2.deinit();
+                if (components.button(@src(), "gh.llkk.cc", .{ .primary = ui.github_mirror == .gh_llkk, .placement = .footer })) {
+                    ui.github_mirror = .gh_llkk;
+                    ui.edited(.github_mirror, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), "hk.gh-proxy.org", .{ .primary = ui.github_mirror == .hk_ghproxy, .placement = .footer })) {
+                    ui.github_mirror = .hk_ghproxy;
+                    ui.edited(.github_mirror, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.github_mirror_custom, .{ .primary = ui.github_mirror == .custom, .placement = .footer })) {
+                    ui.github_mirror = .custom;
+                    ui.edited(.github_mirror, false);
+                }
+            }
+            if (ui.github_mirror == .custom) {
+                _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+                const row = fieldRow(@src());
+                defer row.deinit();
+                var entry: dvui.TextEntryWidget = undefined;
+                entry.init(@src(), .{
+                    .placeholder = s.github_mirror_custom_placeholder,
+                    .text = .{ .array_list = .{ .backing = &ui.github_mirror_custom, .allocator = ui.a, .limit = 512 } },
+                }, components.entryOptions(s.github_mirror_custom, .{ .gap_after = 0 }));
+                entry.processEvents();
+                entry.draw();
+                if (entry.text_changed) ui.edited(.github_mirror_custom, true);
+                entry.deinit();
+                drawFieldReset(ui, .github_mirror_custom);
+                drawFieldStatus(ui, .github_mirror_custom);
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.row_gap) });
+            components.text(@src(), s.github_mirror_hint, theme.colors.muted);
+        }
+        {
+            const panel = components.formPanel(@src(), .{ .tag = "settings-updates" });
+            defer panel.deinit();
+            if (components.toggle(@src(), &ui.auto_check_update, s.auto_check_update, .{})) {
+                ui.edited(.auto_check_update, false);
+            }
+            components.fieldLabel(@src(), s.update_channel);
+            {
+                const modes = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .max_size_content = .width(360), .padding = R.all(0), .margin = R.all(0) });
+                defer modes.deinit();
+                if (components.button(@src(), s.update_channel_stable, .{ .primary = ui.update_channel == .stable, .placement = .footer })) {
+                    ui.update_channel = .stable;
+                    ui.edited(.update_channel, false);
+                }
+                _ = dvui.spacer(@src(), .{ .min_size_content = .width(theme.spacing.action_gap) });
+                if (components.button(@src(), s.update_channel_dev, .{ .primary = ui.update_channel == .dev, .placement = .footer })) {
+                    ui.update_channel = .dev;
+                    ui.edited(.update_channel, false);
+                }
+            }
+            _ = dvui.spacer(@src(), .{ .min_size_content = .height(theme.spacing.field_gap) });
+            if (components.toggle(@src(), &ui.disable_update_install, s.disable_update_install, .{ .gap_after = theme.spacing.row_gap })) {
+                ui.edited(.disable_update_install, false);
+            }
+            components.text(@src(), s.disable_update_install_hint, theme.colors.muted);
+        }
+        {
             const panel = components.formPanel(@src(), .{ .tag = "settings-game-launch" });
             defer panel.deinit();
             components.fieldLabel(@src(), s.after_launch);
@@ -749,6 +860,32 @@ fn mergeField(ui: *const Ui, field: Field, value: *config.Settings) !bool {
             if (value.content_mirror == ui.content_mirror) return false;
             value.content_mirror = ui.content_mirror;
         },
+        .github_mirror => {
+            if (value.github_mirror == ui.github_mirror) return false;
+            value.github_mirror = ui.github_mirror;
+        },
+        .github_mirror_custom => {
+            const trimmed = std.mem.trim(u8, ui.github_mirror_custom.items, " \t\r\n");
+            const valid = trimmed.len == 0 or @import("../core/download_mirror.zig").validCustomGithubPrefix(trimmed);
+            if (!valid) {
+                if (ui.github_mirror == .custom) return error.InvalidGithubMirrorCustom;
+                return false;
+            }
+            if (std.mem.eql(u8, value.github_mirror_custom, trimmed)) return false;
+            value.github_mirror_custom = trimmed;
+        },
+        .auto_check_update => {
+            if (value.auto_check_update == ui.auto_check_update) return false;
+            value.auto_check_update = ui.auto_check_update;
+        },
+        .update_channel => {
+            if (value.update_channel == ui.update_channel) return false;
+            value.update_channel = ui.update_channel;
+        },
+        .disable_update_install => {
+            if (value.effectiveDisableUpdateInstall() == ui.disable_update_install and value.disable_update_install != null) return false;
+            value.disable_update_install = ui.disable_update_install;
+        },
         .home_grid_cols => {
             const parsed = std.fmt.parseInt(u8, std.mem.trim(u8, std.mem.sliceTo(&ui.home_cols_buffer, 0), " "), 10) catch return error.InvalidHomeGridCols;
             if (parsed < config.home_tiles.min_grid_cols or parsed > config.home_tiles.max_grid_cols) return error.InvalidHomeGridCols;
@@ -816,6 +953,16 @@ fn restoreField(ui: *Ui, field: Field, value: config.Settings) !void {
         .language => ui.language = value.language,
         .download_mirror => ui.download_mirror = value.download_mirror,
         .content_mirror => ui.content_mirror = value.content_mirror,
+        .github_mirror => ui.github_mirror = value.github_mirror,
+        .github_mirror_custom => if (!std.mem.eql(u8, ui.github_mirror_custom.items, value.github_mirror_custom)) {
+            var text: std.ArrayList(u8) = .empty;
+            try text.appendSlice(ui.a, value.github_mirror_custom);
+            ui.github_mirror_custom.deinit(ui.a);
+            ui.github_mirror_custom = text;
+        },
+        .auto_check_update => ui.auto_check_update = value.auto_check_update,
+        .update_channel => ui.update_channel = value.update_channel,
+        .disable_update_install => ui.disable_update_install = value.effectiveDisableUpdateInstall(),
         .home_grid_cols => {
             @memset(&ui.home_cols_buffer, 0);
             _ = try std.fmt.bufPrint(&ui.home_cols_buffer, "{d}", .{value.home.grid_cols});

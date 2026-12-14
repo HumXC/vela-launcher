@@ -6,6 +6,13 @@ const linux_c = @import("build-support/linux_c.zig");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const release_tag = b.option([]const u8, "release-tag", "Release tag injected at build time (e.g. v0.2.0 or v0.2.0-dev.20261213.1)") orelse "";
+    const disable_update_install = b.option(bool, "disable-update-install", "Default value for disabling in-app update installation (true for NixOS/packaged builds)") orelse false;
+    const build_options_step = b.addOptions();
+    build_options_step.addOption([]const u8, "version", @import("build.zig.zon").version);
+    build_options_step.addOption([]const u8, "release_tag", release_tag);
+    build_options_step.addOption(bool, "disable_update_install_default", disable_update_install);
+    const build_options = build_options_step.createModule();
     const test_allocations = b.createModule(.{ .root_source_file = b.path("src/test_allocations.zig") });
     const java_process_fixture_install = if (b.graph.host.result.os.tag == .linux and
         target.result.os.tag == .linux and target.result.cpu.arch == b.graph.host.result.cpu.arch)
@@ -36,7 +43,7 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .linux) @import("build-support/sdl_wayland.zig").apply(b, dvui);
     @import("build-support/sdl_software.zig").apply(b, dvui);
     @import("build-support/webp.zig").link(b, target, optimize, dvui);
-    const core = dependencies.Core.init(b, target, optimize);
+    const core = dependencies.Core.init(b, target, optimize, build_options);
     const cache_hash_tests = b.addTest(.{ .root_module = core.cache_hash });
     b.step("test-cache-hash", "Test optimized digest kernels against standard SHA").dependOn(&b.addRunArtifact(cache_hash_tests).step);
     const curl_dep = core.curl_dep;
@@ -140,6 +147,7 @@ pub fn build(b: *std.Build) void {
                 .imports = &.{
                     .{ .name = "curl", .module = curl_bindings },
                     .{ .name = "cache_hash", .module = b.createModule(.{ .root_source_file = b.path("src/core/cache_hash.zig"), .target = platform, .optimize = optimize }) },
+                    .{ .name = "build_options", .module = build_options },
                     .{ .name = "nbt", .module = platform_nbt.module("nbt") },
                     .{ .name = "nbt_compression", .module = b.createModule(.{ .root_source_file = b.path("src/core/worlds_gzip.zig"), .target = platform, .optimize = optimize }) },
                 },
@@ -384,6 +392,9 @@ pub fn build(b: *std.Build) void {
     }) |test_compile| {
         test_compile.root_module.addImport("test_allocations", test_allocations);
         test_compile.root_module.addImport("cache_hash", core.cache_hash);
+        if (!test_compile.root_module.import_table.contains("build_options")) {
+            test_compile.root_module.addImport("build_options", build_options);
+        }
         test_compile.root_module.linkLibrary(core.server_icon_native);
         dependencies.linkNetworkPlatform(test_compile.root_module, target);
     }

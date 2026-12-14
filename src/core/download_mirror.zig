@@ -18,8 +18,21 @@ pub const ContentMode = enum {
     mcim,
 };
 
+pub const GithubMode = enum {
+    official,
+    ghfast,
+    ghproxy,
+    gh_llkk,
+    hk_ghproxy,
+    custom,
+};
+
 pub const bmclapi_origin = "https://bmclapi2.bangbang93.com";
 pub const mcim_origin = "https://mod.mcimirror.top";
+pub const ghfast_prefix = "https://ghfast.top/";
+pub const ghproxy_prefix = "https://gh-proxy.com/";
+pub const gh_llkk_prefix = "https://gh.llkk.cc/";
+pub const hk_ghproxy_prefix = "https://hk.gh-proxy.com/";
 
 const Rule = struct {
     from: []const u8,
@@ -114,6 +127,50 @@ pub fn rewriteContentSentinel(a: Allocator, mode: ContentMode, url: []const u8) 
         .official => null,
         .mcim => applyRules(a, &mcim_rules, url),
     };
+}
+
+pub fn validCustomGithubPrefix(raw: []const u8) bool {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0) return true;
+    if (trimmed.len > 512) return false;
+    if (!std.mem.startsWith(u8, trimmed, "https://")) return false;
+    const host_and_path = trimmed["https://".len..];
+    if (host_and_path.len == 0 or host_and_path[0] == '/') return false;
+    for (trimmed) |byte| {
+        if (byte <= 32 or byte == 127 or byte == '\\' or byte == '?' or byte == '#') return false;
+    }
+    return true;
+}
+
+pub fn githubMirrorPrefix(mode: GithubMode, custom_prefix: []const u8) ?[]const u8 {
+    return switch (mode) {
+        .official => null,
+        .ghfast => ghfast_prefix,
+        .ghproxy => ghproxy_prefix,
+        .gh_llkk => gh_llkk_prefix,
+        .hk_ghproxy => hk_ghproxy_prefix,
+        .custom => blk: {
+            const trimmed = std.mem.trim(u8, custom_prefix, " \t\r\n");
+            if (trimmed.len == 0 or !validCustomGithubPrefix(trimmed)) break :blk null;
+            break :blk trimmed;
+        },
+    };
+}
+
+/// Rewrites public GitHub (`github.com` / `raw.githubusercontent.com`) URLs through
+/// the configured mirror prefix, or returns `null` when direct access should be used.
+pub fn rewriteGithubSentinel(a: Allocator, mode: GithubMode, custom_prefix: []const u8, url: []const u8) Allocator.Error!?[:0]u8 {
+    const prefix = githubMirrorPrefix(mode, custom_prefix) orelse return null;
+    if (!std.mem.startsWith(u8, url, "https://github.com/") and
+        !std.mem.startsWith(u8, url, "https://raw.githubusercontent.com/")) return null;
+    for (url) |byte| {
+        if (byte < 32 or byte == 127 or byte == '\\') return null;
+    }
+    const need_slash = prefix[prefix.len - 1] != '/';
+    return if (need_slash)
+        try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ prefix, url }, 0)
+    else
+        try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ prefix, url }, 0);
 }
 
 test "bmclapi rewrites official minecraft and loader urls" {
@@ -270,4 +327,23 @@ test "default mode updates atomically and respects explicit override" {
     setDefaultContent(.mcim);
     try std.testing.expectEqual(ContentMode.mcim, getDefaultContent());
     try std.testing.expectEqual(ContentMode.official, resolveContentMode(.official));
+}
+
+test "github mirror rewrites github and raw hosts and skips non-github urls" {
+    const a = std.testing.allocator;
+    const raw_url = "https://raw.githubusercontent.com/HumXC/vela-launcher/main/releases/index.json";
+    const rel_url = "https://github.com/HumXC/vela-launcher/releases/download/v0.2.0/vela-v0.2.0-linux-x86_64.tar.gz";
+
+    const rw1 = (try rewriteGithubSentinel(a, .ghfast, "", raw_url)) orelse return error.ExpectedRewrite;
+    defer a.free(rw1);
+    try std.testing.expectEqualStrings("https://ghfast.top/" ++ raw_url, rw1);
+
+    const rw2 = (try rewriteGithubSentinel(a, .custom, "https://mirror.example.com", rel_url)) orelse return error.ExpectedRewrite;
+    defer a.free(rw2);
+    try std.testing.expectEqualStrings("https://mirror.example.com/" ++ rel_url, rw2);
+
+    try std.testing.expectEqual(@as(?[:0]u8, null), try rewriteGithubSentinel(a, .official, "", raw_url));
+    try std.testing.expectEqual(@as(?[:0]u8, null), try rewriteGithubSentinel(a, .ghfast, "", "https://example.com/foo"));
+    try std.testing.expect(validCustomGithubPrefix("https://mirror.example.com/"));
+    try std.testing.expect(!validCustomGithubPrefix("http://insecure.example.com/"));
 }

@@ -26,6 +26,7 @@ const java_download_view = @import("java_download_view.zig");
 const avatar_manager = @import("avatar_manager.zig");
 const avatar_image = @import("avatar_image.zig");
 const news_manager = @import("news_manager.zig");
+const update_manager = @import("../application/update_manager.zig");
 const server_manager = @import("../application/server_manager.zig");
 const servers_view = @import("servers_view.zig");
 const logs_view = @import("logs_view.zig");
@@ -199,6 +200,7 @@ pub const Services = struct {
     worlds_ui: *worlds_view.Ui,
     avatars: ?*avatar_manager.Manager = null,
     news: ?*news_manager.Manager = null,
+    update: ?*update_manager.Manager = null,
     accounts: ?*accounts_manager.Manager = null,
     accounts_ui: ?*accounts_view.Ui = null,
     task_viewport_height: ?f32 = null,
@@ -290,6 +292,14 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (services.news) |news| {
         if (news.tick()) dvui.timer(dvui.parentGet().data().id.update("news-feed-poll"), 80_000);
     }
+    if (services.update) |upd| {
+        upd.tick();
+        if (upd.isBusy()) dvui.timer(dvui.parentGet().data().id.update("update-check-poll"), 80_000);
+        if (upd.takeStartupNotification()) |tag| {
+            const msg = std.fmt.allocPrint(dvui.currentWindow().arena(), "{s} {s}", .{ i18n.t().home.update_notify_available, tag }) catch "";
+            if (msg.len > 0) @import("toast.zig").info(msg);
+        }
+    }
     try services.servers.updateSelected(services.configuration.snapshot(), services.allow_mutations);
     const server_cards_open = model.panel == .versions or model.panel == .servers or model.active_picker == .game or home_ui.isGamePickerOpen() or (model.panel == .home and home_tiles_view.hasServerTiles(services.configuration.snapshot()));
     try services.servers.updatePicker(services.configuration.snapshot().servers, server_cards_open and services.allow_mutations);
@@ -328,6 +338,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             .tasks = services.tasks,
             .task_action_out = &task_action,
             .news = services.news,
+            .update = services.update,
             .allow_mutations = services.allow_mutations,
             .launch_disabled = launch_disabled,
             .selection_enabled = !gates.instances,
