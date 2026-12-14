@@ -2,9 +2,24 @@
   "schema_version": 1,
   "latest": {
     "stable": null,
-    "dev": "v0.2.0-dev.20261214.2"
+    "dev": "v0.2.0-dev.20261214.3"
   },
   "releases": [
+    {
+      "tag": "v0.2.0-dev.20261214.3",
+      "version": "0.2.0-dev.20261214.3",
+      "channel": "dev",
+      "commit": "e131d3440bc6f86b155b679f6496e318e5a80fec",
+      "published_at": "2026-12-14T12:09:53Z",
+      "summaries": {
+        "zh_cn": "首页新增文本、图片、便签、最近游玩与快捷文件夹 5 种磁贴",
+        "en_us": "Add Text, Image, Note, Recent Play, and Folder Shortcut tiles to Home"
+      },
+      "notes_langs": [
+        "zh_cn",
+        "en_us"
+      ]
+    },
     {
       "tag": "v0.2.0-dev.20261214.2",
       "version": "0.2.0-dev.20261214.2",

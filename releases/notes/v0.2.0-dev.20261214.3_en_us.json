@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "tag": "v0.2.0-dev.20261214.3",
+  "version": "0.2.0-dev.20261214.3",
+  "channel": "dev",
+  "lang": "en_us",
+  "published_at": "2026-12-14T12:09:53Z",
+  "summary": "Add Text, Image, Note, Recent Play, and Folder Shortcut tiles to Home",
+  "body": "- Add Home Text tile with multiline content, font size (10–72px), built-in font styles, system font family selection, and alignment\n- Add Home Image tile supporting local PNG/JPG/WebP with Cover/Contain fit, Mitchell-Netravali downscaling, and a 4-level mipmap pyramid for crisp scaling\n- Add Home Note tile with optional title, quick edit action, and scrollable multiline body\n- Add Home Recent Play tile with automatic launch history (up to 16 entries), configurable carousel count & auto-rotation with hover pause, bottom-right Launch button, Quick Launch–compatible icon/backdrop options (including merged World/Server icon), and inline server status with signal bars\n- Add Home Folder Shortcut tile to open launcher root, .minecraft, instance/mods/saves/screenshots/resourcepacks, or a custom directory"
+}
