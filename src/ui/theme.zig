@@ -374,6 +374,10 @@ fn fontForPixels(base: dvui.Font, pixels: f32) dvui.Font {
     return reference.withSize(pixels * m_per_em);
 }
 
+pub fn fontFor(base: dvui.Font, pixels: f32) dvui.Font {
+    return fontForPixels(base, pixels);
+}
+
 pub fn fontSized(pixels: f32) dvui.Font {
     return fontForPixels(bodyFont(), pixels);
 }

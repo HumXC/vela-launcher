@@ -82,6 +82,15 @@ pub const Settings = struct {
         return self.disable_update_install orelse @import("build_options").disable_update_install_default;
     }
 };
+pub const max_recent_launches = 16;
+pub const RecentLaunch = struct {
+    account_id: ?[]const u8 = null,
+    instance_id: ?[]const u8 = null,
+    server_id: ?[]const u8 = null,
+    world_folder: ?[]const u8 = null,
+    launched_at_ms: i64 = 0,
+};
+
 pub const Document = struct {
     schema_version: u32 = 1,
     settings: Settings = .{},
@@ -94,7 +103,31 @@ pub const Document = struct {
     selected_server: ?[]const u8 = null,
     selected_world: ?[]const u8 = null,
     home_pages: ?[]const home_tiles.Page = null,
+    recent_launches: []const RecentLaunch = &.{},
 };
+
+fn optStrEql(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
+/// Prepends `entry` to the recent launch history, deduplicating by target
+/// `(instance_id, server_id, world_folder)` and capping length at `max_recent_launches`.
+pub fn recordRecentLaunch(a: Allocator, current: []const RecentLaunch, entry: RecentLaunch) ![]RecentLaunch {
+    var list: std.ArrayList(RecentLaunch) = .empty;
+    errdefer list.deinit(a);
+    try list.append(a, entry);
+    for (current) |item| {
+        if (list.items.len >= max_recent_launches) break;
+        const same_target = optStrEql(item.instance_id, entry.instance_id) and
+            optStrEql(item.server_id, entry.server_id) and
+            optStrEql(item.world_folder, entry.world_folder);
+        if (same_target) continue;
+        try list.append(a, item);
+    }
+    return list.toOwnedSlice(a);
+}
 
 /// A portable directory component, with a 200-byte UTF-8 limit.
 /// ASCII case folding is used separately for uniqueness, not Unicode folding.
@@ -201,6 +234,13 @@ fn validate(doc: Document) !void {
     }
     if (!doc.settings.home.valid()) return error.InvalidHomeGrid;
     if (doc.home_pages) |pages| try home_tiles.validateWithGrid(pages, doc.settings.home.gridSize());
+    if (doc.recent_launches.len > max_recent_launches) return error.TooManyEntries;
+    for (doc.recent_launches) |entry| {
+        if (entry.account_id) |v| if (!validText(v, 200, false)) return error.InvalidId;
+        if (entry.instance_id) |v| if (!validText(v, 200, false)) return error.InvalidId;
+        if (entry.server_id) |v| if (!validText(v, 200, false)) return error.InvalidId;
+        if (entry.world_folder) |v| if (!validText(v, 200, false)) return error.InvalidSelectedWorld;
+    }
 }
 
 fn serialize(a: Allocator, doc: Document) ![]u8 {
@@ -484,6 +524,57 @@ test "save reload and snapshot alias updates own every string and collection" {
     const saved = try tmp.dir.readFileAlloc(io, ".vela/config.json", a, .limited(max_json));
     defer a.free(saved);
     try std.testing.expectEqualStrings(expected, saved);
+}
+
+test "recordRecentLaunch deduplicates targets, keeps newest first, and caps length" {
+    const a = std.testing.allocator;
+    var history: []RecentLaunch = try recordRecentLaunch(a, &.{}, .{
+        .account_id = "acc-1",
+        .instance_id = "inst-a",
+        .launched_at_ms = 100,
+    });
+    defer a.free(history);
+    try std.testing.expectEqual(@as(usize, 1), history.len);
+    try std.testing.expectEqualStrings("inst-a", history[0].instance_id.?);
+
+    const next = try recordRecentLaunch(a, history, .{
+        .account_id = "acc-1",
+        .instance_id = "inst-b",
+        .server_id = "srv-1",
+        .launched_at_ms = 200,
+    });
+    a.free(history);
+    history = next;
+    try std.testing.expectEqual(@as(usize, 2), history.len);
+    try std.testing.expectEqualStrings("inst-b", history[0].instance_id.?);
+    try std.testing.expectEqualStrings("inst-a", history[1].instance_id.?);
+
+    // Re-launching inst-a moves it to front without duplicating.
+    const dedup = try recordRecentLaunch(a, history, .{
+        .account_id = "acc-2",
+        .instance_id = "inst-a",
+        .launched_at_ms = 300,
+    });
+    a.free(history);
+    history = dedup;
+    try std.testing.expectEqual(@as(usize, 2), history.len);
+    try std.testing.expectEqualStrings("inst-a", history[0].instance_id.?);
+    try std.testing.expectEqualStrings("acc-2", history[0].account_id.?);
+    try std.testing.expectEqual(@as(i64, 300), history[0].launched_at_ms);
+
+    // Pushing beyond max_recent_launches trims oldest entries.
+    var ids: [max_recent_launches + 4][12]u8 = undefined;
+    for (0..max_recent_launches + 4) |i| {
+        const id = std.fmt.bufPrint(&ids[i], "inst-{d}", .{i}) catch unreachable;
+        const pushed = try recordRecentLaunch(a, history, .{
+            .instance_id = id,
+            .launched_at_ms = @intCast(400 + i),
+        });
+        a.free(history);
+        history = pushed;
+    }
+    try std.testing.expectEqual(max_recent_launches, history.len);
+    try std.testing.expectEqualStrings("inst-19", history[0].instance_id.?);
 }
 
 test {

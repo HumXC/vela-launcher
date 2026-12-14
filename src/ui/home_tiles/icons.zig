@@ -350,6 +350,28 @@ pub fn resolveQuickLaunchArtwork(
             defer p.allocator.free(full);
             return localFileIconSource(io, full, ql.icon_style, dark);
         },
+        .world_or_server => {
+            if (ql.server_id) |sid| {
+                const query = servers.pickerSnapshot(sid);
+                var live_icon: ?*const server_icon.Icon = null;
+                if (query.status) |st| {
+                    if (st.icon) |*ic| live_icon = ic;
+                }
+                if (live_icon orelse query.cached_icon) |icon| {
+                    return serverIconSource(icon, ql.icon_style, dark);
+                }
+            }
+            if (ql.world_folder) |folder| {
+                const p = paths orelse return null;
+                const inst = tiles_state.findInstance(doc, ql.instance_id) orelse return null;
+                const arena = dvui.currentWindow().arena();
+                const rel = std.fmt.allocPrint(arena, "saves/{s}/icon.png", .{folder}) catch return null;
+                const full = p.instancePath(inst, rel) catch return null;
+                defer p.allocator.free(full);
+                return localFileIconSource(io, full, ql.icon_style, dark);
+            }
+            return null;
+        },
         .instance => {
             if (paths) |p| {
                 if (tiles_state.findInstance(doc, ql.instance_id)) |inst| {

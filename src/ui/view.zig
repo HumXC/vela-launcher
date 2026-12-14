@@ -339,6 +339,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             .task_action_out = &task_action,
             .news = services.news,
             .update = services.update,
+            .picker = services.appearance.picker,
             .allow_mutations = services.allow_mutations,
             .launch_disabled = launch_disabled,
             .selection_enabled = !gates.instances,
@@ -683,6 +684,23 @@ fn launchFailureMessage(err: anyerror) []const u8 {
     };
 }
 
+fn recordLaunchHistory(store: *config.Store, io: std.Io, launched_doc: *const config.Document) void {
+    const arena = dvui.currentWindow().arena();
+    const now_ms: i64 = @intCast(std.Io.Clock.real.now(io).toMilliseconds());
+    const entry: config.RecentLaunch = .{
+        .account_id = launched_doc.selected_account,
+        .instance_id = launched_doc.selected_instance,
+        .server_id = launched_doc.selected_server,
+        .world_folder = launched_doc.selected_world,
+        .launched_at_ms = now_ms,
+    };
+    const current_doc = store.snapshot();
+    const updated = config.recordRecentLaunch(arena, current_doc.recent_launches, entry) catch return;
+    var next_doc = current_doc.*;
+    next_doc.recent_launches = updated;
+    store.update(next_doc) catch {};
+}
+
 fn startGame(model: *state.Model, manager: *java.Manager, launcher: *launch.Controller, services: Services) void {
     const document = services.configuration.snapshot();
     model.launch_error = null;
@@ -704,7 +722,9 @@ fn startGame(model: *state.Model, manager: *java.Manager, launcher: *launch.Cont
     const main_init = dvui.App.main_init orelse return;
     selection.start(main_init.gpa, main_init.io, launcher) catch |err| {
         model.launch_error = err;
+        return;
     };
+    recordLaunchHistory(services.configuration, main_init.io, document);
 }
 
 fn startTarget(model: *state.Model, manager: *java.Manager, launcher: *launch.Controller, services: Services, target: home_tiles_view.LaunchTarget) void {
@@ -741,7 +761,9 @@ fn startTarget(model: *state.Model, manager: *java.Manager, launcher: *launch.Co
     const main_init = dvui.App.main_init orelse return;
     selection.start(main_init.gpa, main_init.io, launcher) catch |err| {
         model.launch_error = err;
+        return;
     };
+    recordLaunchHistory(services.configuration, main_init.io, &document);
 }
 
 fn handleHomeLaunch(

@@ -87,6 +87,12 @@ pub const Kind = enum {
     news,
     news_carousel,
     update,
+    // Custom & utility tiles (unlimited)
+    text,
+    image,
+    note,
+    recent_play,
+    folder_shortcut,
     // Feature entry tiles
     instances,
     mods,
@@ -112,8 +118,15 @@ pub fn isContentContainer(kind: Kind) bool {
     return kind == .tasks or kind == .notifications or kind == .news or kind == .news_carousel or kind == .update;
 }
 
+pub fn isCustomTile(kind: Kind) bool {
+    return switch (kind) {
+        .text, .image, .note, .recent_play, .folder_shortcut => true,
+        else => false,
+    };
+}
+
 pub fn isFeature(kind: Kind) bool {
-    return !isPageCombo(kind) and kind != .quick_launch and !isContentContainer(kind);
+    return !isPageCombo(kind) and kind != .quick_launch and !isContentContainer(kind) and !isCustomTile(kind);
 }
 
 pub const QuickLaunchIcon = enum {
@@ -121,6 +134,7 @@ pub const QuickLaunchIcon = enum {
     server,
     instance,
     world,
+    world_or_server,
     none,
 };
 
@@ -151,6 +165,91 @@ pub const QuickLaunch = struct {
     text_align: QuickLaunchTextAlign = .left,
 };
 
+pub const min_text_font_size: u8 = 10;
+pub const max_text_font_size: u8 = 72;
+pub const default_text_font_size: u8 = 20;
+
+pub const TextFontFamily = enum {
+    body,
+    heading,
+    mono,
+};
+
+pub const TextAlignX = enum {
+    left,
+    center,
+    right,
+};
+
+pub const TextAlignY = enum {
+    top,
+    center,
+    bottom,
+};
+
+pub const TextTile = struct {
+    text: []const u8 = "",
+    font_size: u8 = default_text_font_size,
+    font_family: TextFontFamily = .body,
+    custom_font_family: ?[]const u8 = null,
+    font_path: ?[]const u8 = null,
+    align_x: TextAlignX = .center,
+    align_y: TextAlignY = .center,
+    /// Kept for backward-compatible config deserialization; cards always render with border.
+    show_background: bool = true,
+};
+
+pub const ImageFit = enum {
+    cover,
+    contain,
+};
+
+pub const ImageTile = struct {
+    path: ?[]const u8 = null,
+    fit: ImageFit = .cover,
+    /// Kept for backward-compatible config deserialization; cards always render with border.
+    show_background: bool = true,
+};
+
+pub const NoteTile = struct {
+    title: ?[]const u8 = null,
+    body: []const u8 = "",
+};
+
+pub const min_recent_play_count: u8 = 1;
+pub const max_recent_play_count: u8 = 10;
+pub const default_recent_play_count: u8 = 5;
+pub const min_recent_play_interval_s: u8 = 3;
+pub const max_recent_play_interval_s: u8 = 15;
+pub const default_recent_play_interval_s: u8 = 6;
+
+pub const RecentPlayTile = struct {
+    max_count: u8 = default_recent_play_count,
+    /// 0 disables automatic rotation; otherwise seconds in [3, 15].
+    interval_s: u8 = default_recent_play_interval_s,
+    icon_source: QuickLaunchIcon = .default,
+    icon_style: QuickLaunchIconStyle = .backdrop_fill,
+    text_align: QuickLaunchTextAlign = .left,
+};
+
+pub const FolderTarget = enum {
+    launcher_root,
+    minecraft_root,
+    instance_dir,
+    instance_mods,
+    instance_saves,
+    instance_screenshots,
+    instance_resourcepacks,
+    custom,
+};
+
+pub const FolderShortcutTile = struct {
+    label: ?[]const u8 = null,
+    target: FolderTarget = .launcher_root,
+    instance_id: ?[]const u8 = null,
+    custom_path: ?[]const u8 = null,
+};
+
 pub const Tile = struct {
     id: u32,
     kind: Kind,
@@ -163,6 +262,38 @@ pub const Tile = struct {
     news_carousel_count: ?u8 = null,
     news_carousel_interval_s: ?u8 = null,
     update_channel: ?UpdateChannel = null,
+    text_tile: ?TextTile = null,
+    image_tile: ?ImageTile = null,
+    note_tile: ?NoteTile = null,
+    recent_play: ?RecentPlayTile = null,
+    folder_shortcut: ?FolderShortcutTile = null,
+
+    pub fn resolvedTextTile(self: Tile) TextTile {
+        var cfg = self.text_tile orelse TextTile{};
+        cfg.font_size = std.math.clamp(cfg.font_size, min_text_font_size, max_text_font_size);
+        return cfg;
+    }
+
+    pub fn resolvedImageTile(self: Tile) ImageTile {
+        return self.image_tile orelse ImageTile{};
+    }
+
+    pub fn resolvedNoteTile(self: Tile) NoteTile {
+        return self.note_tile orelse NoteTile{};
+    }
+
+    pub fn resolvedRecentPlay(self: Tile) RecentPlayTile {
+        var cfg = self.recent_play orelse RecentPlayTile{};
+        cfg.max_count = std.math.clamp(cfg.max_count, min_recent_play_count, max_recent_play_count);
+        if (cfg.interval_s > 0) {
+            cfg.interval_s = std.math.clamp(cfg.interval_s, min_recent_play_interval_s, max_recent_play_interval_s);
+        }
+        return cfg;
+    }
+
+    pub fn resolvedFolderShortcut(self: Tile) FolderShortcutTile {
+        return self.folder_shortcut orelse FolderShortcutTile{};
+    }
 
     pub fn resolvedUpdateChannel(self: Tile) UpdateChannel {
         return self.update_channel orelse .stable;
@@ -252,7 +383,8 @@ pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     return switch (kind) {
         .news_carousel => .{ .col_span = 6, .row_span = 3 },
         .select_game, .tasks, .notifications, .news => .{ .col_span = 4, .row_span = 4 },
-        .select_account, .launch_game => .{ .col_span = 4, .row_span = 2 },
+        .image, .note => .{ .col_span = 4, .row_span = 3 },
+        .select_account, .launch_game, .text, .recent_play => .{ .col_span = 4, .row_span = 2 },
         .quick_launch => .{ .col_span = 3, .row_span = 2 },
         else => .{ .col_span = 2, .row_span = 2 },
     };
@@ -328,6 +460,28 @@ pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
         for (page.tiles, 0..) |tile, i| {
             if (!inBoundsGrid(tile, grid)) return error.InvalidHomeTile;
             if (tile.kind != .quick_launch and tile.quick_launch != null) return error.InvalidHomeTile;
+            if (tile.kind != .text and tile.text_tile != null) return error.InvalidHomeTile;
+            if (tile.kind != .image and tile.image_tile != null) return error.InvalidHomeTile;
+            if (tile.kind != .note and tile.note_tile != null) return error.InvalidHomeTile;
+            if (tile.kind != .recent_play and tile.recent_play != null) return error.InvalidHomeTile;
+            if (tile.kind != .folder_shortcut and tile.folder_shortcut != null) return error.InvalidHomeTile;
+            if (tile.text_tile) |t| {
+                if (t.text.len > 2048 or !std.unicode.utf8ValidateSlice(t.text)) return error.InvalidHomeTile;
+                if (t.custom_font_family) |cf| if (cf.len > 256 or !std.unicode.utf8ValidateSlice(cf)) return error.InvalidHomeTile;
+                if (t.font_path) |fp| if (fp.len > 4096 or !std.unicode.utf8ValidateSlice(fp)) return error.InvalidHomeTile;
+            }
+            if (tile.image_tile) |img| {
+                if (img.path) |p| if (p.len > 4096 or !std.unicode.utf8ValidateSlice(p)) return error.InvalidHomeTile;
+            }
+            if (tile.note_tile) |n| {
+                if (n.title) |t| if (t.len > 256 or !std.unicode.utf8ValidateSlice(t)) return error.InvalidHomeTile;
+                if (n.body.len > 8192 or !std.unicode.utf8ValidateSlice(n.body)) return error.InvalidHomeTile;
+            }
+            if (tile.folder_shortcut) |fs| {
+                if (fs.label) |l| if (l.len > 256 or !std.unicode.utf8ValidateSlice(l)) return error.InvalidHomeTile;
+                if (fs.instance_id) |id| if (id.len > 256 or !std.unicode.utf8ValidateSlice(id)) return error.InvalidHomeTile;
+                if (fs.custom_path) |p| if (p.len > 4096 or !std.unicode.utf8ValidateSlice(p)) return error.InvalidHomeTile;
+            }
             switch (tile.kind) {
                 .select_account => {
                     if (has_account) return error.DuplicatePageComboTile;
@@ -965,4 +1119,34 @@ test "news_carousel tile metadata and count resolution" {
     try std.testing.expectEqual(min_news_carousel_interval_s, fast_tile.resolvedNewsCarouselIntervalSec());
     const slow_tile: Tile = .{ .id = 6, .kind = .news_carousel, .news_carousel_interval_s = 60 };
     try std.testing.expectEqual(max_news_carousel_interval_s, slow_tile.resolvedNewsCarouselIntervalSec());
+}
+
+test "custom tiles metadata, clamping, and validation" {
+    for ([_]Kind{ .text, .image, .note, .recent_play, .folder_shortcut }) |k| {
+        try std.testing.expect(isCustomTile(k));
+        try std.testing.expect(!isFeature(k));
+        const span = defaultSpan(k);
+        try std.testing.expect(span.col_span >= 1 and span.row_span >= 1);
+    }
+
+    const text_tile: Tile = .{ .id = 1, .kind = .text, .text_tile = .{ .text = "Hello", .font_size = 2 } };
+    try std.testing.expectEqual(min_text_font_size, text_tile.resolvedTextTile().font_size);
+
+    const recent_tile: Tile = .{ .id = 2, .kind = .recent_play, .recent_play = .{ .max_count = 99, .interval_s = 1 } };
+    try std.testing.expectEqual(max_recent_play_count, recent_tile.resolvedRecentPlay().max_count);
+    try std.testing.expectEqual(min_recent_play_interval_s, recent_tile.resolvedRecentPlay().interval_s);
+
+    const manual_recent: Tile = .{ .id = 3, .kind = .recent_play, .recent_play = .{ .max_count = 0, .interval_s = 0 } };
+    try std.testing.expectEqual(min_recent_play_count, manual_recent.resolvedRecentPlay().max_count);
+    try std.testing.expectEqual(@as(u8, 0), manual_recent.resolvedRecentPlay().interval_s);
+
+    const valid_tiles = [_]Tile{
+        .{ .id = 10, .kind = .text, .col = 0, .row = 0, .col_span = 4, .row_span = 2, .text_tile = .{ .text = "Hi", .font_size = 24 } },
+        .{ .id = 11, .kind = .image, .col = 4, .row = 0, .col_span = 4, .row_span = 2, .image_tile = .{ .path = "/tmp/a.png", .fit = .contain } },
+        .{ .id = 12, .kind = .note, .col = 8, .row = 0, .col_span = 4, .row_span = 2, .note_tile = .{ .title = "Todo", .body = "Check mods" } },
+        .{ .id = 13, .kind = .recent_play, .col = 0, .row = 2, .col_span = 6, .row_span = 2, .recent_play = .{ .max_count = 5, .interval_s = 6, .icon_style = .backdrop_fill } },
+        .{ .id = 14, .kind = .folder_shortcut, .col = 6, .row = 2, .col_span = 2, .row_span = 2, .folder_shortcut = .{ .target = .instance_mods } },
+    };
+    const pages = [_]Page{.{ .tiles = &valid_tiles }};
+    try validate(&pages);
 }

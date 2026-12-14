@@ -62,6 +62,14 @@ const other_feature_tile_kinds = [_]home_tiles.Kind{
     .more,
 };
 
+const custom_tile_kinds = [_]home_tiles.Kind{
+    .text,
+    .image,
+    .note,
+    .recent_play,
+    .folder_shortcut,
+};
+
 pub fn drawBlankAreaContextMenu(
     ui: *Ui,
     ctx: Context,
@@ -96,6 +104,16 @@ pub fn drawBlankAreaContextMenu(
         };
     }
 
+    var custom_children: [custom_tile_kinds.len]components.ContextMenuItem = undefined;
+    for (custom_tile_kinds, 0..) |kind, i| {
+        const meta = featureMeta(kind);
+        custom_children[i] = .{
+            .label = meta.label,
+            .icon = meta.icon,
+            .enabled = ctx.allow_mutations,
+        };
+    }
+
     const can_add_page = ctx.allow_mutations and pages.len < home_tiles.max_pages;
     const new_page_children = [_]components.ContextMenuItem{
         .{
@@ -112,7 +130,8 @@ pub fn drawBlankAreaContextMenu(
 
     const idx_quick_launch = combo_tile_kinds.len;
     const idx_game_group = idx_quick_launch + 1;
-    const idx_other_group = idx_game_group + 1;
+    const idx_custom_group = idx_game_group + 1;
+    const idx_other_group = idx_custom_group + 1;
     const idx_set_home = idx_other_group + 1;
     const idx_new_page = idx_set_home + 1;
 
@@ -141,6 +160,13 @@ pub fn drawBlankAreaContextMenu(
         .enabled = ctx.allow_mutations,
         .separator_before = true,
         .children = &game_children,
+    };
+
+    items[idx_custom_group] = .{
+        .label = home_t.custom_group,
+        .icon = dvui.entypo.brush,
+        .enabled = ctx.allow_mutations,
+        .children = &custom_children,
     };
 
     items[idx_other_group] = .{
@@ -223,6 +249,10 @@ pub fn drawBlankAreaContextMenu(
         const child_idx = res.picked_child orelse return;
         if (child_idx >= game_group_tile_kinds.len) return;
         break :blk game_group_tile_kinds[child_idx];
+    } else if (picked == idx_custom_group) blk: {
+        const child_idx = res.picked_child orelse return;
+        if (child_idx >= custom_tile_kinds.len) return;
+        break :blk custom_tile_kinds[child_idx];
     } else if (picked == idx_other_group) blk: {
         const child_idx = res.picked_child orelse return;
         if (child_idx >= other_feature_tile_kinds.len) return;
@@ -232,6 +262,29 @@ pub fn drawBlankAreaContextMenu(
     if (kind == .news or kind == .news_carousel) {
         ui.news_editor.openNew(kind, ui.current_page, pref_col, pref_row);
         return;
+    }
+    switch (kind) {
+        .text => {
+            ui.text_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        .image => {
+            ui.image_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        .note => {
+            ui.note_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        .recent_play => {
+            ui.recent_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        .folder_shortcut => {
+            ui.folder_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        else => {},
     }
 
     const grid = ctx.store.snapshot().settings.home.gridSize();
@@ -1144,13 +1197,18 @@ pub fn drawTileContextMenu(
 
     var items_buf: [6]components.ContextMenuItem = undefined;
     var count: usize = 0;
-    const edit_idx: ?usize = if (tile.kind == .quick_launch or tile.kind == .news or tile.kind == .news_carousel) blk: {
+    const is_editable_tile = switch (tile.kind) {
+        .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut => true,
+        else => false,
+    };
+    const edit_idx: ?usize = if (is_editable_tile) blk: {
         const idx = count;
         items_buf[count] = .{
             .label = switch (tile.kind) {
                 .news => home_t.news_channels_settings,
                 .news_carousel => home_t.news_carousel_settings,
-                else => home_t.edit_quick_launch,
+                .quick_launch => home_t.edit_quick_launch,
+                else => home_t.edit_tile,
             },
             .icon = dvui.entypo.edit,
             .enabled = ctx.allow_mutations,
@@ -1217,10 +1275,15 @@ pub fn drawTileContextMenu(
     const arena = dvui.currentWindow().arena();
 
     if (edit_idx != null and picked == edit_idx.?) {
-        if (tile.kind == .news or tile.kind == .news_carousel) {
-            ui.news_editor.openExisting(ui.current_page, tile);
-        } else {
-            ui.ql_editor.openExisting(ui.current_page, tile);
+        switch (tile.kind) {
+            .news, .news_carousel => ui.news_editor.openExisting(ui.current_page, tile),
+            .quick_launch => ui.ql_editor.openExisting(ui.current_page, tile),
+            .text => ui.text_editor.openExisting(ui.current_page, tile),
+            .image => ui.image_editor.openExisting(ui.current_page, tile),
+            .note => ui.note_editor.openExisting(ui.current_page, tile),
+            .recent_play => ui.recent_editor.openExisting(ui.current_page, tile),
+            .folder_shortcut => ui.folder_editor.openExisting(ui.current_page, tile),
+            else => {},
         }
     } else if (update_channel_idx != null and picked == update_channel_idx.?) {
         const next_ch: home_tiles.UpdateChannel = if (tile.resolvedUpdateChannel() == .stable) .dev else .stable;

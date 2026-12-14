@@ -559,14 +559,14 @@ pub fn drawLaunchTile(
     return !disabled and btn.clicked();
 }
 
-const ServerQuickInfo = struct {
+pub const ServerQuickInfo = struct {
     signal: components.Signal = .unknown,
     full_text: ?[]const u8 = null,
     short_text: ?[]const u8 = null,
     color: dvui.Color,
 };
 
-fn resolveServerQuickInfo(srv: config.Server, servers: *server_manager.Manager) ServerQuickInfo {
+pub fn resolveServerQuickInfo(srv: config.Server, servers: *server_manager.Manager) ServerQuickInfo {
     const query = servers.pickerSnapshot(srv.id);
     if (query.server) |queried| {
         if (std.mem.eql(u8, queried.id, srv.id)) {
@@ -669,6 +669,43 @@ fn drawCompactSignalBars(signal: components.Signal, enabled: bool) void {
         });
         bar.deinit();
     }
+}
+
+pub fn drawServerStatusInline(info: ServerQuickInfo, max_w: f32, enabled: bool, align_x: f32) void {
+    const signal_w: f32 = 18;
+    if (max_w < signal_w) return;
+    const text_gap: f32 = 6;
+    const font = theme.captionFont();
+    const chosen_text: ?[]const u8 = blk: {
+        if (info.full_text) |ft| {
+            if (font.textSize(ft).w + text_gap + signal_w <= max_w) break :blk ft;
+        }
+        if (info.short_text) |st| {
+            if (font.textSize(st).w + text_gap + signal_w <= max_w) break :blk st;
+        }
+        break :blk null;
+    };
+
+    const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+        .gravity_x = align_x,
+        .padding = R.all(0),
+        .margin = .{ .y = 4 },
+        .background = false,
+        .role = .none,
+    });
+    defer row.deinit();
+
+    if (chosen_text) |txt| {
+        dvui.labelNoFmt(@src(), txt, .{ .ellipsize = true, .align_y = 0.5 }, .{
+            .font = font,
+            .color_text = .{ .color = info.color },
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = .{ .w = text_gap },
+            .background = false,
+        });
+    }
+    drawCompactSignalBars(info.signal, enabled);
 }
 
 fn drawServerStatusBadge(info: ServerQuickInfo, max_w: f32, enabled: bool, margin: R) void {

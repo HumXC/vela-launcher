@@ -14,10 +14,12 @@ const avatar_manager = @import("../avatar_manager.zig");
 const news_manager = @import("../news_manager.zig");
 const update_manifest = @import("../../core/update_manifest.zig");
 const update_manager = @import("../../application/update_manager.zig");
+const file_picker = @import("../file_picker.zig");
 const accounts_view = @import("../accounts_view.zig");
 const tasks_view = @import("../tasks_view.zig");
 const i18n = @import("../i18n.zig");
 const state = @import("../model.zig");
+const media = @import("media.zig");
 
 pub const LaunchTarget = struct {
     account_id: ?[]const u8 = null,
@@ -182,6 +184,227 @@ pub const NewsTileEditor = struct {
     }
 };
 
+pub const TextTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    text_buf: [1024]u8 = @splat(0),
+    text_len: usize = 0,
+    font_size: u8 = home_tiles.default_text_font_size,
+    font_family: home_tiles.TextFontFamily = .body,
+    custom_font_family_buf: [128]u8 = @splat(0),
+    custom_font_family_len: usize = 0,
+    align_x: home_tiles.TextAlignX = .center,
+    align_y: home_tiles.TextAlignY = .center,
+
+    pub fn openNew(self: *TextTileEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+    }
+
+    pub fn openExisting(self: *TextTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedTextTile();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .font_size = cfg.font_size,
+            .font_family = cfg.font_family,
+            .align_x = cfg.align_x,
+            .align_y = cfg.align_y,
+        };
+        self.text_len = copyOpt(&self.text_buf, cfg.text);
+        self.custom_font_family_len = copyOpt(&self.custom_font_family_buf, cfg.custom_font_family);
+    }
+
+    pub fn customFontFamily(self: *const TextTileEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.custom_font_family_buf[0..self.custom_font_family_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+};
+
+pub const ImageTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    path_buf: [512]u8 = @splat(0),
+    path_len: usize = 0,
+    fit: home_tiles.ImageFit = .cover,
+
+    pub fn openNew(self: *ImageTileEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+    }
+
+    pub fn openExisting(self: *ImageTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedImageTile();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .fit = cfg.fit,
+        };
+        self.path_len = copyOpt(&self.path_buf, cfg.path);
+    }
+
+    pub fn imagePath(self: *const ImageTileEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.path_buf[0..self.path_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+};
+
+pub const NoteTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    title_buf: [128]u8 = @splat(0),
+    title_len: usize = 0,
+    body_buf: [4096]u8 = @splat(0),
+    body_len: usize = 0,
+
+    pub fn openNew(self: *NoteTileEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+    }
+
+    pub fn openExisting(self: *NoteTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedNoteTile();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+        };
+        self.title_len = copyOpt(&self.title_buf, cfg.title);
+        self.body_len = copyOpt(&self.body_buf, cfg.body);
+    }
+};
+
+pub const RecentPlayTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    max_count: u8 = home_tiles.default_recent_play_count,
+    autoplay: bool = true,
+    interval_s: u8 = home_tiles.default_recent_play_interval_s,
+    icon_source: home_tiles.QuickLaunchIcon = .default,
+    icon_style: home_tiles.QuickLaunchIconStyle = .backdrop_fill,
+    text_align: home_tiles.QuickLaunchTextAlign = .left,
+
+    pub fn openNew(self: *RecentPlayTileEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+    }
+
+    pub fn openExisting(self: *RecentPlayTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedRecentPlay();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .max_count = cfg.max_count,
+            .autoplay = cfg.interval_s > 0,
+            .interval_s = if (cfg.interval_s > 0) cfg.interval_s else home_tiles.default_recent_play_interval_s,
+            .icon_source = switch (cfg.icon_source) {
+                .server, .world => .world_or_server,
+                else => cfg.icon_source,
+            },
+            .icon_style = cfg.icon_style,
+            .text_align = cfg.text_align,
+        };
+    }
+};
+
+pub const FolderShortcutEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    label_buf: [128]u8 = @splat(0),
+    label_len: usize = 0,
+    target: home_tiles.FolderTarget = .launcher_root,
+    instance_buf: [200]u8 = @splat(0),
+    instance_len: usize = 0,
+    custom_path_buf: [512]u8 = @splat(0),
+    custom_path_len: usize = 0,
+
+    pub fn openNew(self: *FolderShortcutEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+    }
+
+    pub fn openExisting(self: *FolderShortcutEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedFolderShortcut();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .target = cfg.target,
+        };
+        self.label_len = copyOpt(&self.label_buf, cfg.label);
+        self.instance_len = copyOpt(&self.instance_buf, cfg.instance_id);
+        self.custom_path_len = copyOpt(&self.custom_path_buf, cfg.custom_path);
+    }
+
+    pub fn instanceId(self: *const FolderShortcutEditor) ?[]const u8 {
+        return if (self.instance_len > 0) self.instance_buf[0..self.instance_len] else null;
+    }
+
+    pub fn customPath(self: *const FolderShortcutEditor) ?[]const u8 {
+        const trimmed = std.mem.trim(u8, self.custom_path_buf[0..self.custom_path_len], " \t\r\n");
+        return if (trimmed.len > 0) trimmed else null;
+    }
+};
+
+pub const PickerPurpose = enum {
+    none,
+    image_file,
+    folder_path,
+};
+
 pub const CarouselTileState = struct {
     tile_id: u32 = 0,
     index: usize = 0,
@@ -289,6 +512,13 @@ pub const Ui = struct {
     picker_transition: PickerTransition = .{},
     ql_editor: QuickLaunchEditor = .{},
     news_editor: NewsTileEditor = .{},
+    text_editor: TextTileEditor = .{},
+    image_editor: ImageTileEditor = .{},
+    note_editor: NoteTileEditor = .{},
+    recent_editor: RecentPlayTileEditor = .{},
+    folder_editor: FolderShortcutEditor = .{},
+    picker_ticket: ?file_picker.Ticket = null,
+    picker_purpose: PickerPurpose = .none,
     drag: TileDrag = .{},
     pending_launch: ?OwnedLaunchTarget = null,
     waiting_account_switch: bool = false,
@@ -302,6 +532,16 @@ pub const Ui = struct {
     update_channel: update_manifest.Channel = .stable,
     update_selected_tag: [128]u8 = @splat(0),
     update_selected_tag_len: usize = 0,
+
+    pub fn anyEditorOpen(self: *const Ui) bool {
+        return self.ql_editor.open or
+            self.news_editor.open or
+            self.text_editor.open or
+            self.image_editor.open or
+            self.note_editor.open or
+            self.recent_editor.open or
+            self.folder_editor.open;
+    }
 
     pub fn selectNewsEntry(self: *Ui, id: ?[]const u8) void {
         self.news_selected_id_len = copyOpt(&self.news_selected_id, id);
@@ -375,6 +615,7 @@ pub const Context = struct {
     task_action_out: ?*?tasks_view.DrawerAction = null,
     news: ?*news_manager.Manager = null,
     update: ?*update_manager.Manager = null,
+    picker: ?*file_picker.Service = null,
     allow_mutations: bool,
     launch_disabled: bool,
     selection_enabled: bool,
@@ -383,7 +624,10 @@ pub const Context = struct {
 
 pub fn copyOpt(dst: []u8, src: ?[]const u8) usize {
     const value = src orelse return 0;
-    const n = @min(dst.len, value.len);
+    var n = @min(dst.len, value.len);
+    if (n < value.len) {
+        while (n > 0 and (value[n] & 0xC0) == 0x80) : (n -= 1) {}
+    }
     @memcpy(dst[0..n], value[0..n]);
     return n;
 }
@@ -452,6 +696,11 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .news => .{ .label = home_t.tile_news, .icon = if (@hasDecl(dvui.entypo, "news")) dvui.entypo.news else dvui.entypo.text_document },
         .news_carousel => .{ .label = home_t.tile_news_carousel, .icon = if (@hasDecl(dvui.entypo, "images")) dvui.entypo.images else if (@hasDecl(dvui.entypo, "image")) dvui.entypo.image else dvui.entypo.text_document },
         .update => .{ .label = home_t.tile_update, .icon = if (@hasDecl(dvui.entypo, "arrow_with_circle_down")) dvui.entypo.arrow_with_circle_down else dvui.entypo.download },
+        .text => .{ .label = home_t.tile_text, .icon = if (@hasDecl(dvui.entypo, "text")) dvui.entypo.text else dvui.entypo.text_document },
+        .image => .{ .label = home_t.tile_image, .icon = if (@hasDecl(dvui.entypo, "image")) dvui.entypo.image else dvui.entypo.images },
+        .note => .{ .label = home_t.tile_note, .icon = if (@hasDecl(dvui.entypo, "new_message")) dvui.entypo.new_message else dvui.entypo.edit },
+        .recent_play => .{ .label = home_t.tile_recent_play, .icon = if (@hasDecl(dvui.entypo, "back_in_time")) dvui.entypo.back_in_time else dvui.entypo.controller_play },
+        .folder_shortcut => .{ .label = home_t.tile_folder_shortcut, .icon = dvui.entypo.folder },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
@@ -683,6 +932,251 @@ pub fn setUpdateTileChannel(store: *config.Store, tile_id: u32, channel: home_ti
     }
 }
 
+pub fn saveTextTile(store: *config.Store, editor: *const TextTileEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const cfg: home_tiles.TextTile = .{
+        .text = editor.text_buf[0..editor.text_len],
+        .font_size = std.math.clamp(editor.font_size, home_tiles.min_text_font_size, home_tiles.max_text_font_size),
+        .font_family = editor.font_family,
+        .custom_font_family = editor.customFontFamily(),
+        .font_path = null,
+        .align_x = editor.align_x,
+        .align_y = editor.align_y,
+        .show_background = true,
+    };
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].text_tile = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .text, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.text_tile = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveImageTile(store: *config.Store, editor: *const ImageTileEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const cfg: home_tiles.ImageTile = .{
+        .path = editor.imagePath(),
+        .fit = editor.fit,
+        .show_background = true,
+    };
+    if (cfg.path) |p| media.invalidateTileImage(p);
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                if (tile.resolvedImageTile().path) |old_path| media.invalidateTileImage(old_path);
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].image_tile = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .image, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.image_tile = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveNoteTile(store: *config.Store, editor: *const NoteTileEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const trimmed_title = std.mem.trim(u8, editor.title_buf[0..editor.title_len], " \t\r\n");
+    const cfg: home_tiles.NoteTile = .{
+        .title = if (trimmed_title.len > 0) trimmed_title else null,
+        .body = editor.body_buf[0..editor.body_len],
+    };
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].note_tile = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .note, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.note_tile = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveRecentPlayTile(store: *config.Store, editor: *const RecentPlayTileEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const interval_s: u8 = if (editor.autoplay)
+        std.math.clamp(editor.interval_s, home_tiles.min_recent_play_interval_s, home_tiles.max_recent_play_interval_s)
+    else
+        0;
+    const cfg: home_tiles.RecentPlayTile = .{
+        .max_count = std.math.clamp(editor.max_count, home_tiles.min_recent_play_count, home_tiles.max_recent_play_count),
+        .interval_s = interval_s,
+        .icon_source = editor.icon_source,
+        .icon_style = editor.icon_style,
+        .text_align = editor.text_align,
+    };
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].recent_play = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .recent_play, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.recent_play = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveFolderShortcutTile(store: *config.Store, editor: *const FolderShortcutEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const trimmed_label = std.mem.trim(u8, editor.label_buf[0..editor.label_len], " \t\r\n");
+    const is_instance_target = switch (editor.target) {
+        .instance_dir, .instance_mods, .instance_saves, .instance_screenshots, .instance_resourcepacks => true,
+        else => false,
+    };
+    const cfg: home_tiles.FolderShortcutTile = .{
+        .label = if (trimmed_label.len > 0) trimmed_label else null,
+        .target = editor.target,
+        .instance_id = if (is_instance_target) editor.instanceId() else null,
+        .custom_path = if (editor.target == .custom) editor.customPath() else null,
+    };
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].folder_shortcut = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .folder_shortcut, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.folder_shortcut = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn resolveFolderShortcutPath(
+    arena: std.mem.Allocator,
+    doc: *const config.Document,
+    paths: ?*const instances.Paths,
+    page_target: LaunchTarget,
+    cfg: home_tiles.FolderShortcutTile,
+) ?[]const u8 {
+    switch (cfg.target) {
+        .launcher_root => return if (paths) |p| p.root else null,
+        .minecraft_root => return if (paths) |p| p.minecraft else null,
+        .custom => return cfg.custom_path,
+        .instance_dir, .instance_mods, .instance_saves, .instance_screenshots, .instance_resourcepacks => {
+            const p = paths orelse return null;
+            const inst = findInstance(doc, cfg.instance_id) orelse
+                targetInstanceForSnapshot(doc, page_target) orelse
+                findInstance(doc, doc.selected_instance) orelse
+                return null;
+            const game_dir = p.instanceDirectory(inst.name) catch return null;
+            defer p.allocator.free(game_dir);
+            return switch (cfg.target) {
+                .instance_dir => arena.dupe(u8, game_dir) catch null,
+                .instance_mods => std.fs.path.join(arena, &.{ game_dir, "mods" }) catch null,
+                .instance_saves => std.fs.path.join(arena, &.{ game_dir, "saves" }) catch null,
+                .instance_screenshots => std.fs.path.join(arena, &.{ game_dir, "screenshots" }) catch null,
+                .instance_resourcepacks => std.fs.path.join(arena, &.{ game_dir, "resourcepacks" }) catch null,
+                else => null,
+            };
+        },
+    }
+}
+
 pub fn hasServerTiles(doc: *const config.Document) bool {
     const pages = home_tiles.resolve(doc.home_pages);
     for (pages, 0..) |page, p| {
@@ -692,6 +1186,10 @@ pub fn hasServerTiles(doc: *const config.Document) bool {
             if (tile.kind == .quick_launch) {
                 if (tile.quick_launch) |ql| {
                     if (ql.server_id != null) return true;
+                }
+            } else if (tile.kind == .recent_play) {
+                for (doc.recent_launches) |rec| {
+                    if (rec.server_id != null) return true;
                 }
             }
         }

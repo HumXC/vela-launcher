@@ -14,8 +14,13 @@ const R = dvui.Rect;
 
 const tiles_state = @import("home_tiles/state.zig");
 const render = @import("home_tiles/render.zig");
+const custom_render = @import("home_tiles/custom_render.zig");
+const custom_editors = @import("home_tiles/custom_editors.zig");
+const media = @import("home_tiles/media.zig");
 const drag = @import("home_tiles/drag.zig");
 const menus = @import("home_tiles/menus.zig");
+const toast = @import("toast.zig");
+const i18n = @import("i18n.zig");
 
 pub const LaunchTarget = tiles_state.LaunchTarget;
 pub const OwnedLaunchTarget = tiles_state.OwnedLaunchTarget;
@@ -53,6 +58,7 @@ const drawStandalonePagePicker = menus.drawStandalonePagePicker;
 const drawOverlays = menus.drawOverlays;
 
 pub fn draw(ui: *Ui, ctx: Context) void {
+    custom_editors.pollFilePicker(ui, ctx);
     const doc = ctx.store.snapshot();
     const pages = home_tiles.resolve(doc.home_pages);
     if (!ui.page_initialized) {
@@ -71,7 +77,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     const picker_t = ui.picker_transition.step(dvui.frameTimeNS());
     const page_picker_visible = ui.hasPagePickerVisible();
     const grid_alpha: f32 = if (page_picker_visible) @import("std").math.clamp(1.0 - picker_t * 2.2, 0.0, 1.0) else 1.0;
-    const grid_interactive = !page_picker_visible and ui.active_picker == .none and !ui.ql_editor.open;
+    const grid_interactive = !page_picker_visible and ui.active_picker == .none and !ui.anyEditorOpen();
 
     const hs = doc.settings.home;
     const grid = hs.gridSize();
@@ -324,6 +330,55 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                         ui.openPagePicker(.page_update, tile.id, tile_in_root);
                     }
                 },
+                .text => {
+                    const active_io = if (dvui.App.main_init) |mi| mi.io else null;
+                    if (custom_render.drawTextTile(tile, tile_rect, active_io, allow_click) and allow_click and layout_editable) {
+                        ui.text_editor.openExisting(ui.current_page, tile);
+                    }
+                },
+                .image => {
+                    const active_io = if (dvui.App.main_init) |mi| mi.io else null;
+                    if (custom_render.drawImageTile(tile, tile_rect, active_io, allow_click) and allow_click and layout_editable) {
+                        ui.image_editor.openExisting(ui.current_page, tile);
+                    }
+                },
+                .note => {
+                    const res = custom_render.drawNoteTile(tile, tile_rect, allow_click);
+                    if (res.scrollable and tile_phys.contains(mouse_phys)) wheel_over_container = true;
+                    if (res.edit_requested and allow_click and layout_editable) {
+                        ui.note_editor.openExisting(ui.current_page, tile);
+                    }
+                },
+                .recent_play => {
+                    if (custom_render.drawRecentPlayTile(
+                        tile,
+                        tile_rect,
+                        ctx.store.snapshot(),
+                        ctx.launcher,
+                        ctx.servers,
+                        ctx.paths,
+                        ui.carouselState(tile.id),
+                        allow_click,
+                        ctx.launch_disabled,
+                    )) |target| {
+                        ctx.launch_target_out.* = OwnedLaunchTarget.from(target);
+                    }
+                },
+                .folder_shortcut => {
+                    if (custom_render.drawFolderShortcutTile(tile, tile_rect, ctx.store.snapshot(), ctx.paths, page_target) and allow_click) {
+                        const arena = dvui.currentWindow().arena();
+                        const cfg = tile.resolvedFolderShortcut();
+                        if (tiles_state.resolveFolderShortcutPath(arena, ctx.store.snapshot(), ctx.paths, page_target, cfg)) |folder_path| {
+                            if (!media.openFolder(arena, folder_path)) {
+                                toast.warning(i18n.t().home.folder_open_failed);
+                            }
+                        } else if (layout_editable) {
+                            ui.folder_editor.openExisting(ui.current_page, tile);
+                        } else {
+                            toast.warning(i18n.t().home.folder_open_failed);
+                        }
+                    }
+                },
                 else => {
                     if (drawFeatureTile(tile, tile_rect) and allow_click) {
                         triggerFeatureNavigation(ctx.model, ctx.pending, tile.kind);
@@ -415,5 +470,10 @@ pub fn draw(ui: *Ui, ctx: Context) void {
 
     drawQuickLaunchEditorModal(ui, ctx);
     drawNewsTileEditorModal(ui, ctx);
+    custom_editors.drawTextTileEditorModal(ui, ctx);
+    custom_editors.drawImageTileEditorModal(ui, ctx);
+    custom_editors.drawNoteTileEditorModal(ui, ctx);
+    custom_editors.drawRecentPlayTileEditorModal(ui, ctx);
+    custom_editors.drawFolderShortcutEditorModal(ui, ctx);
     drawOverlays(ui, ctx);
 }
