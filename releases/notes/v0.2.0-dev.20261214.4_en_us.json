@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "tag": "v0.2.0-dev.20261214.4",
+  "version": "0.2.0-dev.20261214.4",
+  "channel": "dev",
+  "lang": "en_us",
+  "published_at": "2026-12-14T16:25:57Z",
+  "summary": "Add Screenshot Management and 3D Skin Showcase tiles, tile background & page removal options, and fix sharp-corner seams and world picker flicker",
+  "body": "- Add Screenshot Management view and Home Screenshot Showcase tile with per-instance browsing, preview overlay, copy, reveal, deletion, and configurable auto-rotation\n- Add Home 3D Skin Showcase tile with live 3D skin and cape rendering (Classic/Slim models), drag-to-orbit, auto-reset, head-follows-cursor, wave animation, custom skin/cape files, and customizable backgrounds\n- Add background visibility toggles for Home Text and Select Player tiles, and support deleting custom Home pages\n- Add an Auto-Join World Picker setting to the Select Instance tile (replacing the tile-size gate) and fix continuous flickering when loading worlds in the auto-join world picker\n- Hide the Update button on current or older builds, fix text-input scroll bounce-back in the Text tile editor, and align sharp-corner tile borders and fills to physical pixels to eliminate side-seam gaps"
+}

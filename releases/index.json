@@ -2,9 +2,24 @@
   "schema_version": 1,
   "latest": {
     "stable": null,
-    "dev": "v0.2.0-dev.20261214.3"
+    "dev": "v0.2.0-dev.20261214.4"
   },
   "releases": [
+    {
+      "tag": "v0.2.0-dev.20261214.4",
+      "version": "0.2.0-dev.20261214.4",
+      "channel": "dev",
+      "commit": "da6330b8492effd72ba441f661dbaf2a03f7d814",
+      "published_at": "2026-12-14T16:26:17Z",
+      "summaries": {
+        "zh_cn": "新增截图管理、3D 皮肤展示磁贴，支持隐藏背景与删除首页分页，并修复直角渲染与存档选择器闪烁",
+        "en_us": "Add Screenshot Management and 3D Skin Showcase tiles, tile background & page removal options, and fix sharp-corner seams and world picker flicker"
+      },
+      "notes_langs": [
+        "zh_cn",
+        "en_us"
+      ]
+    },
     {
       "tag": "v0.2.0-dev.20261214.3",
       "version": "0.2.0-dev.20261214.3",
