@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "tag": "v0.2.0-dev.20261214.2",
+  "version": "0.2.0-dev.20261214.2",
+  "channel": "dev",
+  "lang": "en_us",
+  "published_at": "2026-12-14T08:35:26Z",
+  "summary": "Add first-run network auto-configuration for Simplified Chinese, plus update tile and version badge improvements",
+  "body": "- Automatically probe the system proxy on first run in Simplified Chinese locales: switch to System proxy when reachable, or switch resource sources to BMCLAPI / MCIM and concurrently probe preset GitHub mirrors for updates\n- Add start, completion, and failure notifications for first-run network initialization\n- Show release summary and changelog preview inside the Home update tile when space permits\n- Replace the View button in the update detail header with a clickable version title link to GitHub Releases\n- Highlight the running version in the update list (warning badge for outdated builds, combined Current | Latest badge when up to date) and scope GitHub Release notes to English and Simplified Chinese"
+}

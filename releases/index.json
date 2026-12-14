@@ -2,9 +2,24 @@
   "schema_version": 1,
   "latest": {
     "stable": null,
-    "dev": "v0.2.0-dev.20261214.1"
+    "dev": "v0.2.0-dev.20261214.2"
   },
   "releases": [
+    {
+      "tag": "v0.2.0-dev.20261214.2",
+      "version": "0.2.0-dev.20261214.2",
+      "channel": "dev",
+      "commit": "79e92284ec45f8d1d00550f1b1e3abef5daf08d5",
+      "published_at": "2026-12-14T08:35:46Z",
+      "summaries": {
+        "zh_cn": "新增简体中文首次启动网络自动配置，优化更新磁贴预览与版本徽章",
+        "en_us": "Add first-run network auto-configuration for Simplified Chinese, plus update tile and version badge improvements"
+      },
+      "notes_langs": [
+        "zh_cn",
+        "en_us"
+      ]
+    },
     {
       "tag": "v0.2.0-dev.20261214.1",
       "version": "0.2.0-dev.20261214.1",
