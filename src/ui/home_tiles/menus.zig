@@ -13,8 +13,11 @@ const update_manifest = @import("../../core/update_manifest.zig");
 const update_view = @import("../update_view.zig");
 const components = @import("../components.zig");
 const theme = @import("../theme.zig");
+const toast = @import("../toast.zig");
 const i18n = @import("../i18n.zig");
+const screenshots_media = @import("../screenshots_media.zig");
 const tiles_state = @import("state.zig");
+const custom_render = @import("custom_render.zig");
 const R = dvui.Rect;
 
 const fmt = components.fmt;
@@ -44,6 +47,7 @@ const game_group_tile_kinds = [_]home_tiles.Kind{
     .instances,
     .mods,
     .worlds,
+    .screenshots,
     .java,
     .servers,
     .favorites,
@@ -68,6 +72,7 @@ const custom_tile_kinds = [_]home_tiles.Kind{
     .note,
     .recent_play,
     .folder_shortcut,
+    .screenshot_showcase,
 };
 
 pub fn drawBlankAreaContextMenu(
@@ -282,6 +287,10 @@ pub fn drawBlankAreaContextMenu(
         },
         .folder_shortcut => {
             ui.folder_editor.openNew(ui.current_page, pref_col, pref_row);
+            return;
+        },
+        .screenshot_showcase => {
+            ui.screenshot_editor.openNew(ui.current_page, pref_col, pref_row);
             return;
         },
         else => {},
@@ -752,6 +761,7 @@ pub fn drawStandalonePagePicker(
             const ver_label = if (current.release_tag.len > 0) current.release_tag else fmt("v{s}", .{current.version});
             break :blk fmt("{s} · {s}", .{ i18n.t().home.update_view_title, ver_label });
         },
+        .page_screenshot => if (ui.screenshotOverlayPath()) |p| std.fs.path.basename(p) else i18n.t().screenshots.title,
         else => return,
     };
     const panel_tag: []const u8 = switch (picker) {
@@ -760,6 +770,7 @@ pub fn drawStandalonePagePicker(
         .page_world => "world-picker-overlay",
         .page_news => "news-reader-overlay",
         .page_update => "update-view-overlay",
+        .page_screenshot => "screenshot-view-overlay",
         else => return,
     };
     const id_extra: usize = switch (picker) {
@@ -768,6 +779,7 @@ pub fn drawStandalonePagePicker(
         .page_world => 103,
         .page_news => 104,
         .page_update => 105,
+        .page_screenshot => 106,
         else => return,
     };
     const allow_dismiss = switch (picker) {
@@ -935,6 +947,74 @@ pub fn drawStandalonePagePicker(
                     .role = .none,
                 });
                 sep.deinit();
+            } else if (picker == .page_screenshot and ui.picker_transition.opening) {
+                const s_t = i18n.t().screenshots;
+                const arena_h = dvui.currentWindow().arena();
+                const active_io: ?std.Io = if (dvui.App.main_init) |mi| mi.io else null;
+                const cur_path = ui.screenshotOverlayPath();
+                const has_path = cur_path != null;
+
+                const copy_icon = if (@hasDecl(dvui.entypo, "copy")) dvui.entypo.copy else dvui.entypo.clipboard;
+                if (components.iconButton(@src(), s_t.action_copy, copy_icon, .{
+                    .variant = .ghost,
+                    .enabled = has_path and ctx.screenshots != null,
+                    .size = 26,
+                    .id_extra = 31,
+                    .tag = "ss-overlay-copy",
+                })) {
+                    if (ctx.screenshots) |mgr| {
+                        screenshots_media.copyWithToast(mgr, active_io, cur_path.?);
+                    }
+                }
+
+                const open_icon = if (@hasDecl(dvui.entypo, "popup")) dvui.entypo.popup else dvui.entypo.export_icon;
+                if (components.iconButton(@src(), s_t.action_open, open_icon, .{
+                    .variant = .ghost,
+                    .enabled = has_path,
+                    .size = 26,
+                    .id_extra = 32,
+                    .tag = "ss-overlay-open",
+                })) {
+                    screenshots_media.openWithToast(arena_h, cur_path.?);
+                }
+
+                if (components.iconButton(@src(), s_t.action_reveal, dvui.entypo.folder, .{
+                    .variant = .ghost,
+                    .enabled = has_path and ctx.screenshots != null,
+                    .size = 26,
+                    .id_extra = 33,
+                    .tag = "ss-overlay-reveal",
+                })) {
+                    if (ctx.screenshots) |mgr| {
+                        screenshots_media.revealWithToast(mgr, arena_h, cur_path.?);
+                    }
+                }
+
+                const manage_icon = if (@hasDecl(dvui.entypo, "grid")) dvui.entypo.grid else dvui.entypo.images;
+                if (components.iconButton(@src(), s_t.action_manage, manage_icon, .{
+                    .variant = .ghost,
+                    .size = 26,
+                    .id_extra = 34,
+                    .tag = "ss-overlay-manage",
+                })) {
+                    if (ctx.screenshots_ui) |sui| {
+                        sui.focusTarget(ui.screenshotOverlayInstance(), cur_path);
+                    }
+                    ui.closePagePicker();
+                    ctx.pending.* = .open_screenshots;
+                }
+
+                const sep = dvui.box(@src(), .{}, .{
+                    .min_size_content = .{ .w = 1, .h = 16 },
+                    .max_size_content = .size(.{ .w = 1, .h = 16 }),
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .x = 6, .w = 6 },
+                    .background = true,
+                    .color_fill = .{ .color = theme.colors.outline },
+                    .role = .none,
+                });
+                sep.deinit();
             }
             if (components.iconButton(@src(), i18n.t().common.close, dvui.entypo.cross, .{
                 .variant = .ghost,
@@ -1051,6 +1131,10 @@ pub fn drawStandalonePagePicker(
                 interactive,
             );
         },
+        .page_screenshot => {
+            const active_io: ?std.Io = if (dvui.App.main_init) |mi| mi.io else null;
+            custom_render.drawScreenshotOverlayBody(ui, ctx.screenshots, active_io, interactive);
+        },
         else => {},
     }
 }
@@ -1103,7 +1187,7 @@ pub fn drawOverlays(ui: *Ui, ctx: Context) void {
     const doc = ctx.store.snapshot();
     var open = true;
     switch (ui.active_picker) {
-        .none, .page_account, .page_game, .page_world, .page_news, .page_update => return,
+        .none, .page_account, .page_game, .page_world, .page_news, .page_update, .page_screenshot => return,
         .ql_account => {
             if (picker_overlays.drawAccountPicker(
                 &open,
@@ -1198,7 +1282,7 @@ pub fn drawTileContextMenu(
     var items_buf: [6]components.ContextMenuItem = undefined;
     var count: usize = 0;
     const is_editable_tile = switch (tile.kind) {
-        .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut => true,
+        .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase => true,
         else => false,
     };
     const edit_idx: ?usize = if (is_editable_tile) blk: {
@@ -1283,6 +1367,7 @@ pub fn drawTileContextMenu(
             .note => ui.note_editor.openExisting(ui.current_page, tile),
             .recent_play => ui.recent_editor.openExisting(ui.current_page, tile),
             .folder_shortcut => ui.folder_editor.openExisting(ui.current_page, tile),
+            .screenshot_showcase => ui.screenshot_editor.openExisting(ui.current_page, tile),
             else => {},
         }
     } else if (update_channel_idx != null and picked == update_channel_idx.?) {

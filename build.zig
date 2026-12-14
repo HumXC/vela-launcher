@@ -243,6 +243,16 @@ pub fn build(b: *std.Build) void {
     const worlds_directory_run = runTestWithFixture(b, java_process_fixture_install, worlds_directory_tests);
     b.step("test-worlds-directory", "Test validated world directory opening").dependOn(&worlds_directory_run.step);
 
+    const screenshots_tests = b.addTest(.{
+        .name = "test-screenshots",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/core/screenshots.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    b.step("test-screenshots", "Test screenshot filename parsing, date formatting and safety checks").dependOn(&b.addRunArtifact(screenshots_tests).step);
+
     const downloader_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/core/downloader_test.zig"),
         .target = target,

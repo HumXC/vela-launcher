@@ -379,6 +379,31 @@ pub fn draw(ui: *Ui, ctx: Context) void {
                         }
                     }
                 },
+                .screenshot_showcase => {
+                    const active_io = if (dvui.App.main_init) |mi| mi.io else null;
+                    switch (custom_render.drawScreenshotShowcaseTile(
+                        tile,
+                        tile_rect,
+                        ctx.store.snapshot(),
+                        ctx.screenshots,
+                        ui.carouselState(tile.id),
+                        active_io,
+                        allow_click,
+                    )) {
+                        .none => {},
+                        .open_overlay => |info| {
+                            ui.setScreenshotOverlay(info.instance_id, info.path);
+                            ui.openPagePicker(.page_screenshot, tile.id, tile_in_root);
+                        },
+                        .open_manager_empty => {
+                            const cfg = tile.resolvedScreenshotShowcase();
+                            if (ctx.screenshots_ui) |sui| {
+                                sui.focusTarget(if (cfg.source == .instance) cfg.instance_id else null, null);
+                            }
+                            ctx.pending.* = .open_screenshots;
+                        },
+                    }
+                },
                 else => {
                     if (drawFeatureTile(tile, tile_rect) and allow_click) {
                         triggerFeatureNavigation(ctx.model, ctx.pending, tile.kind);
@@ -475,5 +500,6 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     custom_editors.drawNoteTileEditorModal(ui, ctx);
     custom_editors.drawRecentPlayTileEditorModal(ui, ctx);
     custom_editors.drawFolderShortcutEditorModal(ui, ctx);
+    custom_editors.drawScreenshotShowcaseEditorModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

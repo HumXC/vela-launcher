@@ -45,6 +45,9 @@ const credentials = @import("core/credentials.zig");
 const cf_credentials_controller = @import("application/curseforge_credentials_controller.zig");
 const worlds_manager = @import("application/worlds_manager.zig");
 const worlds_view = @import("ui/worlds_view.zig");
+const screenshots_manager = @import("application/screenshots_manager.zig");
+const screenshots_view = @import("ui/screenshots_view.zig");
+const screenshots_media = @import("ui/screenshots_media.zig");
 const favorites = @import("core/favorites.zig");
 const favorites_view = @import("ui/favorites_view.zig");
 const game_presets = @import("core/game_presets.zig");
@@ -103,6 +106,8 @@ const AppState = struct {
     logs_ui: logs_view.View = .{},
     world_manager: worlds_manager.Manager = undefined,
     worlds_ui: worlds_view.Ui = undefined,
+    screenshots: screenshots_manager.Manager = undefined,
+    screenshots_ui: screenshots_view.Ui = undefined,
     observed_attempt: u64 = 0,
     leases: instance_leases.Coordinator = undefined,
     avatars: avatar_manager.Manager = undefined,
@@ -184,6 +189,8 @@ const AppState = struct {
             .logs = &self.logs_ui,
             .worlds = &self.world_manager,
             .worlds_ui = &self.worlds_ui,
+            .screenshots = &self.screenshots,
+            .screenshots_ui = &self.screenshots_ui,
             .avatars = &self.avatars,
             .news = &self.news,
             .update = &self.update,
@@ -303,7 +310,9 @@ const AppState = struct {
                 self.model.panel = .logs;
             } else if (try self.applyWindowActions(self.policy.launchStarted(options))) return true;
         }
+        var any_game_ended = false;
         while (self.launcher.takeEndEvent()) |event| {
+            any_game_ended = true;
             const reason: lifecycle.EndReason = switch (event.reason) {
                 .exited => |code| .{ .exited = code },
                 .stopped => .stopped,
@@ -316,6 +325,9 @@ const AppState = struct {
             } else if (self.launcher.activeCount() == 0) {
                 if (try self.applyWindowActions(self.policy.gameEnded(reason, self.activeBackgroundCount()))) return true;
             }
+        }
+        if (any_game_ended) {
+            self.screenshots.refresh(self.configuration.snapshot());
         }
         if (self.launcher.activeCount() > 0 and self.policy.game == .idle) {
             self.policy.game = if (self.launcher.anyRunning()) .running else .preparing;
@@ -510,6 +522,10 @@ const AppState = struct {
         errdefer self.world_manager.deinit();
         self.worlds_ui = try worlds_view.Ui.init(main_init.gpa);
         errdefer self.worlds_ui.deinit();
+        self.screenshots = screenshots_manager.Manager.init(main_init.gpa, main_init.io, &self.paths);
+        errdefer self.screenshots.deinit();
+        self.screenshots_ui = screenshots_view.Ui.init(main_init.gpa);
+        errdefer self.screenshots_ui.deinit();
         self.accounts = try accounts_manager.Manager.init(main_init.gpa, main_init.io, self.paths.root);
         errdefer self.accounts.deinit();
         self.accounts_ui = try accounts_view.Ui.init(main_init.gpa);
@@ -597,6 +613,9 @@ const AppState = struct {
         self.instance_manager.deinit();
         self.world_manager.deinit();
         self.worlds_ui.deinit();
+        screenshots_media.shutdown();
+        self.screenshots_ui.deinit();
+        self.screenshots.deinit();
         self.java_download.deinit();
         self.java_download_ui.deinit();
         self.avatars.deinit();
@@ -655,6 +674,7 @@ const AppState = struct {
         self.runtime().tick(self.policy.shutdown != .canceling);
         try @import("core/proxy_policy.zig").setDefault(main_init.io, self.configuration.snapshot().settings.proxy, main_init.environ_map);
         self.avatars.tick();
+        if (self.screenshots.tick(self.configuration.snapshot())) dvui.refresh(null, @src(), null);
         if (self.policy.shutdown == .canceling) {
             self.finishSettingsForExit();
             if (self.first_run) |*fr| fr.cancel();

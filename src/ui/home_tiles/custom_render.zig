@@ -8,7 +8,11 @@ const home_tiles = config.home_tiles;
 const instances = @import("../../core/instances.zig");
 const launch = @import("../../application/game_launch.zig");
 const server_manager = @import("../../application/server_manager.zig");
+const screenshots_core = @import("../../core/screenshots.zig");
+const screenshots_manager = @import("../../application/screenshots_manager.zig");
+const screenshots_media = @import("../screenshots_media.zig");
 const components = @import("../components.zig");
+const toast = @import("../toast.zig");
 const theme = @import("../theme.zig");
 const i18n = @import("../i18n.zig");
 const tiles_state = @import("state.zig");
@@ -154,49 +158,7 @@ pub fn drawImageTile(tile: home_tiles.Tile, rect: R, io: ?std.Io, allow_click: b
         null;
 
     if (loaded) |img| {
-        const rs = card.data().contentRectScale();
-        const phys = rs.r;
-        if (phys.w >= 2 and phys.h >= 2 and img.width > 0 and img.height > 0) {
-            const prev_clip = dvui.clip(phys);
-            defer dvui.clipSet(prev_clip);
-
-            const iw: f32 = @floatFromInt(img.width);
-            const ih: f32 = @floatFromInt(img.height);
-            const scale_x = phys.w / iw;
-            const scale_y = phys.h / ih;
-            const corner_r = @max(0.0, theme.cardRadius() - 1.0);
-            if (cfg.fit == .cover) {
-                const factor = @max(scale_x, scale_y);
-                const src = img.sourceForSize(iw * factor, ih * factor);
-                const box_aspect = phys.w / phys.h;
-                const img_aspect = iw / ih;
-                const uv: dvui.Rect = if (img_aspect > box_aspect) blk: {
-                    const u_span = box_aspect / img_aspect;
-                    break :blk .{ .x = (1.0 - u_span) * 0.5, .y = 0.0, .w = u_span, .h = 1.0 };
-                } else if (box_aspect > img_aspect) blk: {
-                    const v_span = img_aspect / box_aspect;
-                    break :blk .{ .x = 0.0, .y = (1.0 - v_span) * 0.5, .w = 1.0, .h = v_span };
-                } else .{ .x = 0.0, .y = 0.0, .w = 1.0, .h = 1.0 };
-                theme.surface.renderImage(src, rs, .{
-                    .uv = uv,
-                    .corners = .all(corner_r),
-                }) catch {};
-            } else {
-                const factor = @min(scale_x, scale_y);
-                const draw_w = iw * factor;
-                const draw_h = ih * factor;
-                const src = img.sourceForSize(draw_w, draw_h);
-                const dst: dvui.Rect.Physical = .{
-                    .x = phys.x + (phys.w - draw_w) * 0.5,
-                    .y = phys.y + (phys.h - draw_h) * 0.5,
-                    .w = draw_w,
-                    .h = draw_h,
-                };
-                theme.surface.renderImage(src, .{ .r = dst, .s = rs.s }, .{
-                    .corners = .all(corner_r),
-                }) catch {};
-            }
-        }
+        img.render(card.data().contentRectScale(), cfg.fit == .cover, @max(0.0, theme.cardRadius() - 1.0));
         return false;
     }
 
@@ -481,8 +443,20 @@ pub fn drawRecentPlayTile(
     const inst = targetInstanceForSnapshot(doc, target);
     const srv = findServer(doc, target.server_id);
     const acc = findAccount(doc, target.account_id);
-    const running = if (inst) |i| launcher.isInstanceRunning(i.id, i.name) else false;
-    const can_launch = !launch_disabled and acc != null and (srv != null or inst != null);
+    const launch_snap = if (inst) |i| launcher.snapshotForInstance(i.id, i.name) else launch.Snapshot{
+        .phase = .idle,
+        .failure = null,
+        .exit_code = null,
+        .version = null,
+        .version_id = null,
+        .debug = false,
+        .attempt_id = 0,
+    };
+    const launching = launch_snap.phase == .preparing;
+    const running = launch_snap.phase == .running or (if (inst) |i| launcher.isInstanceRunning(i.id, i.name) else false);
+    const busy = launching or running;
+    const can_launch = !launch_disabled and !busy and acc != null and (srv != null or inst != null);
+    const launch_label = if (launching) home_t.launching else if (running) home_t.running else home_t.recent_play_launch;
 
     // Resolve artwork with identical configuration to Quick Launch!
     const effective_icon_source: home_tiles.QuickLaunchIcon = switch (cfg.icon_source) {
@@ -510,7 +484,9 @@ pub fn drawRecentPlayTile(
     const fallback_icon = if (srv != null) dvui.entypo.network else dvui.entypo.game_controller;
 
     const primary_title: []const u8 = if (srv) |s| s.name else if (inst) |i| i.name else home_t.tile_recent_play;
-    const subtitle: []const u8 = if (running)
+    const subtitle: []const u8 = if (launching)
+        home_t.launching
+    else if (running)
         home_t.running
     else if (active.world_folder) |w|
         if (acc) |a| fmt("{s} · {s}", .{ a.name, w }) else w
@@ -520,8 +496,8 @@ pub fn drawRecentPlayTile(
         a.name
     else
         home_t.ready;
-    const subtitle_color = if (running) theme.colors.accent else theme.colors.muted;
-    const border_color = if (running) theme.colors.accent else theme.colors.control_outline;
+    const subtitle_color = if (busy) theme.colors.accent else theme.colors.muted;
+    const border_color = if (busy) theme.colors.accent else theme.colors.control_outline;
 
     const card = theme.panel(@src(), .{ .dir = .vertical }, .{
         .id_extra = tile.id,
@@ -594,7 +570,7 @@ pub fn drawRecentPlayTile(
             .color_fill_hover = if (can_launch) .{ .color = theme.colors.accent.opacity(0.9) } else .{ .color = theme.colors.surface },
             .color_fill_press = if (can_launch) .{ .color = theme.colors.accent.opacity(0.8) } else .{ .color = theme.colors.surface },
             .color_border = .{ .color = if (can_launch) dvui.Color.transparent else theme.colors.control_outline },
-            .label = .{ .text = home_t.recent_play_launch },
+            .label = .{ .text = launch_label },
         });
         components.buttonState(&launch_btn, can_launch, false);
         const btn_row = dvui.box(@src(), .{ .dir = .horizontal }, .{
@@ -602,14 +578,14 @@ pub fn drawRecentPlayTile(
             .margin = R.all(0),
             .background = false,
         });
-        components.fixedIcon(@src(), home_t.recent_play_launch, dvui.entypo.controller_play, 13.0, .{
+        components.fixedIcon(@src(), launch_label, dvui.entypo.controller_play, 13.0, .{
             .gravity_y = 0.5,
             .margin = .{ .w = if (show_launch_text) 5 else 0 },
             .color_text = .{ .color = launch_fg },
             .background = false,
         });
         if (show_launch_text) {
-            dvui.labelNoFmt(@src(), home_t.recent_play_launch, .{ .align_y = 0.5 }, .{
+            dvui.labelNoFmt(@src(), launch_label, .{ .align_y = 0.5 }, .{
                 .font = theme.captionFont(),
                 .color_text = .{ .color = launch_fg },
                 .gravity_y = 0.5,
@@ -876,4 +852,449 @@ pub fn drawFolderShortcutTile(
     }
 
     return btn.clicked();
+}
+
+pub const ScreenshotTileClick = union(enum) {
+    none,
+    open_overlay: struct {
+        instance_id: ?[]const u8,
+        path: []const u8,
+    },
+    open_manager_empty,
+};
+
+pub fn collectShowcaseEntries(
+    buf: *[home_tiles.max_screenshot_showcase_count]screenshots_core.Entry,
+    entries: []const screenshots_core.Entry,
+    cfg: home_tiles.ScreenshotShowcaseTile,
+) []const screenshots_core.Entry {
+    var count: usize = 0;
+    for (entries) |e| {
+        if (count >= cfg.max_count) break;
+        if (cfg.source == .instance) {
+            const want = cfg.instance_id orelse break;
+            if (!std.mem.eql(u8, e.instance_id, want)) continue;
+        }
+        buf[count] = e;
+        count += 1;
+    }
+    return buf[0..count];
+}
+
+/// Renders a Screenshot Showcase tile displaying recent screenshots (all instances or a specific instance).
+/// Uses a blurred panel card with crisp mipmapped rendering; clicking expands into the big-screen tile.
+pub fn drawScreenshotShowcaseTile(
+    tile: home_tiles.Tile,
+    rect: R,
+    doc: *const config.Document,
+    mgr: ?*screenshots_manager.Manager,
+    carousel: *CarouselTileState,
+    io: ?std.Io,
+    allow_click: bool,
+) ScreenshotTileClick {
+    const cfg = tile.resolvedScreenshotShowcase();
+    const home_t = i18n.t().home;
+
+    if (mgr) |m| m.ensureLoaded(doc);
+    _ = screenshots_media.poll();
+
+    var entries_buf: [home_tiles.max_screenshot_showcase_count]screenshots_core.Entry = undefined;
+    const all_entries = if (mgr) |m| m.snapshot().entries else &.{};
+    const entries = collectShowcaseEntries(&entries_buf, all_entries, cfg);
+
+    if (entries.len > 0) {
+        if (carousel.index >= entries.len) carousel.index = 0;
+    } else {
+        carousel.index = 0;
+    }
+
+    const now_ns = dvui.frameTimeNS();
+    if (carousel.last_advance_ns == 0) carousel.last_advance_ns = now_ns;
+
+    const card = theme.panel(@src(), .{ .dir = .vertical }, .{
+        .id_extra = tile.id,
+        .tag = fmt("home-tile-{d}", .{tile.id}),
+        .rect = rect,
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.cardRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = theme.colors.control_outline },
+    });
+    defer card.deinit();
+
+    if (entries.len == 0) {
+        var btn: dvui.ButtonWidget = undefined;
+        btn.init(@src(), .{ .draw_focus = false }, .{
+            .id_extra = tile.id,
+            .expand = .both,
+            .padding = R.all(10),
+            .margin = R.all(0),
+            .background = false,
+            .label = .{ .text = home_t.screenshot_empty },
+        });
+        btn.processEvents();
+        const stack = dvui.box(@src(), .{ .dir = .vertical }, .{
+            .gravity_x = 0.5,
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        const icon_glyph = if (@hasDecl(dvui.entypo, "camera")) dvui.entypo.camera else dvui.entypo.images;
+        components.fixedIcon(@src(), home_t.tile_screenshot_showcase, icon_glyph, 24.0, .{
+            .gravity_x = 0.5,
+            .gravity_y = 0.0,
+            .color_text = .{ .color = theme.colors.muted },
+            .margin = .{ .h = 6 },
+            .background = false,
+        });
+        if (rect.w >= 110 and rect.h >= 72) {
+            dvui.labelNoFmt(@src(), home_t.screenshot_empty, .{ .align_x = 0.5, .ellipsize = true }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .gravity_x = 0.5,
+                .max_size_content = .width(@max(40.0, rect.w - 20.0)),
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        }
+        stack.deinit();
+        const clicked = allow_click and btn.clicked();
+        btn.deinit();
+        return if (clicked) .open_manager_empty else .none;
+    }
+
+    const active = entries[carousel.index];
+    const rs = card.data().contentRectScale();
+    const corner_r = @max(0.0, theme.cardRadius() - 1.0);
+    const use_preview_tier = rs.r.w > 460 or rs.r.h > 460;
+    const loaded = if (use_preview_tier)
+        screenshots_media.requestImage(io, active.path, .preview) orelse screenshots_media.requestImage(io, active.path, .thumb)
+    else
+        screenshots_media.requestImage(io, active.path, .thumb);
+
+    if (loaded) |img| {
+        screenshots_media.renderImage(img, rs, cfg.fit == .cover, corner_r);
+    } else {
+        const icon_glyph = if (@hasDecl(dvui.entypo, "camera")) dvui.entypo.camera else dvui.entypo.images;
+        components.fixedIcon(@src(), active.file_name, icon_glyph, 24.0, .{
+            .gravity_x = 0.5,
+            .gravity_y = 0.5,
+            .color_text = .{ .color = theme.colors.muted },
+            .background = false,
+        });
+    }
+
+    // Hover pause + auto-rotation
+    const hovered = card.data().borderRectScale().r.contains(dvui.currentWindow().mouse_pt);
+    if (entries.len > 1 and cfg.interval_s > 0) {
+        if (hovered) {
+            carousel.last_advance_ns = now_ns;
+        } else {
+            const interval_ns: i128 = @as(i128, cfg.interval_s) * std.time.ns_per_s;
+            if (now_ns - carousel.last_advance_ns >= interval_ns) {
+                carousel.index = (carousel.index + 1) % entries.len;
+                carousel.last_advance_ns = now_ns;
+                dvui.refresh(null, @src(), null);
+            } else {
+                const remain_us: i32 = @intCast(@max(@as(i128, 100_000), @divTrunc(interval_ns - (now_ns - carousel.last_advance_ns), std.time.ns_per_us)));
+                dvui.timer(card.data().id.update("screenshot-showcase-auto"), @min(remain_us, 1_000_000));
+            }
+        }
+    }
+
+    var nav_consumed = false;
+
+    // Top-right quick actions (Copy, Open, Reveal) — shown only while hovered
+    if (hovered and rect.w >= 110 and rect.h >= 72) {
+        const s_t = i18n.t().screenshots;
+        const arena = dvui.currentWindow().arena();
+        const top_bar = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .gravity_y = 0.0,
+            .min_size_content = .{ .h = 26 },
+            .padding = .{ .x = 8, .w = 8, .y = 6, .h = 6 },
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer top_bar.deinit();
+
+        const actions_box = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .gravity_x = 1.0,
+            .gravity_y = 0.5,
+            .padding = R.all(0),
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer actions_box.deinit();
+
+        const copy_icon = if (@hasDecl(dvui.entypo, "copy")) dvui.entypo.copy else dvui.entypo.clipboard;
+        if (components.iconButton(@src(), s_t.action_copy, copy_icon, .{
+            .variant = .ghost,
+            .enabled = allow_click and mgr != null,
+            .size = 24,
+            .tag = fmt("ss-tile-copy-{d}", .{tile.id}),
+        })) {
+            nav_consumed = true;
+            if (mgr) |m| {
+                screenshots_media.copyWithToast(m, io, active.path);
+            }
+        }
+
+        _ = dvui.spacer(@src(), .{ .min_size_content = .width(4) });
+        const open_icon = if (@hasDecl(dvui.entypo, "popup")) dvui.entypo.popup else dvui.entypo.export_icon;
+        if (components.iconButton(@src(), s_t.action_open, open_icon, .{
+            .variant = .ghost,
+            .enabled = allow_click,
+            .size = 24,
+            .tag = fmt("ss-tile-open-{d}", .{tile.id}),
+        })) {
+            nav_consumed = true;
+            screenshots_media.openWithToast(arena, active.path);
+        }
+
+        _ = dvui.spacer(@src(), .{ .min_size_content = .width(4) });
+        if (components.iconButton(@src(), s_t.action_reveal, dvui.entypo.folder, .{
+            .variant = .ghost,
+            .enabled = allow_click and mgr != null,
+            .size = 24,
+            .tag = fmt("ss-tile-reveal-{d}", .{tile.id}),
+        })) {
+            nav_consumed = true;
+            if (mgr) |m| {
+                screenshots_media.revealWithToast(m, arena, active.path);
+            }
+        }
+    }
+
+    // Bottom overlay bar (caption + prev/next) — shown only while hovered, aligned 24px height
+    if (hovered and ((cfg.show_caption and rect.h >= 84) or (entries.len > 1 and rect.w >= 110))) {
+        const bar = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .gravity_y = 1.0,
+            .min_size_content = .{ .h = 24 },
+            .padding = .{ .x = 8, .w = 8, .y = 6, .h = 6 },
+            .margin = R.all(0),
+            .background = false,
+        });
+        defer bar.deinit();
+
+        if (entries.len > 1) {
+            const nav_box = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .gravity_x = 1.0,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer nav_box.deinit();
+
+            if (components.iconButton(@src(), "prev", dvui.entypo.chevron_small_left, .{
+                .variant = .ghost,
+                .enabled = allow_click,
+                .size = 24,
+                .tag = fmt("ss-prev-{d}", .{tile.id}),
+            })) {
+                carousel.index = if (carousel.index == 0) entries.len - 1 else carousel.index - 1;
+                carousel.last_advance_ns = now_ns;
+                nav_consumed = true;
+                dvui.refresh(null, @src(), null);
+            }
+            if (rect.w >= 165) {
+                dvui.labelNoFmt(@src(), fmt("{d}/{d}", .{ carousel.index + 1, entries.len }), .{ .align_x = 0.5, .align_y = 0.5 }, .{
+                    .font = theme.captionFont(),
+                    .color_text = .{ .color = theme.colors.muted },
+                    .gravity_y = 0.5,
+                    .padding = R.all(0),
+                    .margin = .{ .x = 4, .w = 4 },
+                    .background = false,
+                });
+            }
+            if (components.iconButton(@src(), "next", dvui.entypo.chevron_small_right, .{
+                .variant = .ghost,
+                .enabled = allow_click,
+                .size = 24,
+                .tag = fmt("ss-next-{d}", .{tile.id}),
+            })) {
+                carousel.index = (carousel.index + 1) % entries.len;
+                carousel.last_advance_ns = now_ns;
+                nav_consumed = true;
+                dvui.refresh(null, @src(), null);
+            }
+        }
+
+        if (cfg.show_caption and rect.h >= 84) {
+            const cap = if (cfg.source == .recent)
+                fmt("{s} · {s}", .{ active.instance_name, active.date_label })
+            else
+                active.date_label;
+            dvui.labelNoFmt(@src(), cap, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .gravity_x = 0.0,
+                .gravity_y = 0.5,
+                .max_size_content = .width(@max(40.0, rect.w - 130.0)),
+                .padding = R.all(0),
+                .margin = .{ .w = 6 },
+                .background = false,
+            });
+        }
+    }
+
+    // Full-tile click surface (buttons in top_bar/bar above already consume their own clicks)
+    var click_btn: dvui.ButtonWidget = undefined;
+    click_btn.init(@src(), .{ .draw_focus = false }, .{
+        .id_extra = tile.id,
+        .rect = .{ .x = 0, .y = 0, .w = rect.w, .h = rect.h },
+        .padding = R.all(0),
+        .margin = R.all(0),
+        .background = false,
+        .label = .{ .text = active.file_name },
+    });
+    click_btn.processEvents();
+    const clicked = allow_click and !nav_consumed and click_btn.clicked();
+    click_btn.deinit();
+
+    if (clicked) {
+        return .{ .open_overlay = .{
+            .instance_id = if (cfg.source == .instance) cfg.instance_id else null,
+            .path = active.path,
+        } };
+    }
+    return .none;
+}
+
+/// Renders the body of the expanded big-screen Screenshot tile (`ActivePicker.page_screenshot`).
+pub fn drawScreenshotOverlayBody(
+    ui: *tiles_state.Ui,
+    mgr: ?*screenshots_manager.Manager,
+    io: ?std.Io,
+    interactive: bool,
+) void {
+    _ = screenshots_media.poll();
+    const cur_path = ui.screenshotOverlayPath() orelse {
+        components.emptyState(@src(), i18n.t().home.screenshot_empty);
+        return;
+    };
+    const inst_filter = ui.screenshotOverlayInstance();
+    const all_entries = if (mgr) |m| m.snapshot().entries else &.{};
+    const arena = dvui.currentWindow().arena();
+
+    var filtered: std.ArrayList(screenshots_core.Entry) = .empty;
+    var cur_idx: usize = 0;
+    var found = false;
+    for (all_entries) |e| {
+        if (inst_filter) |want| {
+            if (!std.mem.eql(u8, e.instance_id, want)) continue;
+        }
+        if (std.mem.eql(u8, e.path, cur_path)) {
+            cur_idx = filtered.items.len;
+            found = true;
+        }
+        filtered.append(arena, e) catch break;
+    }
+
+    const active_entry: ?screenshots_core.Entry = if (found and cur_idx < filtered.items.len) filtered.items[cur_idx] else null;
+
+    // Bottom info & prev/next bar
+    if (active_entry != null or filtered.items.len > 1) {
+        const footer = dvui.box(@src(), .{ .dir = .horizontal }, .{
+            .expand = .horizontal,
+            .gravity_y = 1.0,
+            .padding = R.all(0),
+            .margin = .{ .y = 8 },
+            .background = false,
+        });
+        defer footer.deinit();
+
+        if (filtered.items.len > 1) {
+            const nav = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .gravity_x = 1.0,
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer nav.deinit();
+            if (components.iconButton(@src(), "prev", dvui.entypo.chevron_small_left, .{
+                .variant = .ghost,
+                .enabled = interactive,
+                .size = 28,
+                .tag = "ss-overlay-prev",
+            })) {
+                const prev_i = if (cur_idx == 0) filtered.items.len - 1 else cur_idx - 1;
+                ui.setScreenshotOverlay(inst_filter, filtered.items[prev_i].path);
+            }
+            dvui.labelNoFmt(@src(), fmt("{d} / {d}", .{ cur_idx + 1, filtered.items.len }), .{ .align_y = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .gravity_y = 0.5,
+                .margin = .{ .x = 6, .w = 6 },
+                .background = false,
+            });
+            if (components.iconButton(@src(), "next", dvui.entypo.chevron_small_right, .{
+                .variant = .ghost,
+                .enabled = interactive,
+                .size = 28,
+                .tag = "ss-overlay-next",
+            })) {
+                const next_i = (cur_idx + 1) % filtered.items.len;
+                ui.setScreenshotOverlay(inst_filter, filtered.items[next_i].path);
+            }
+        }
+
+        if (active_entry) |e| {
+            const meta = fmt("{s} · {s}", .{ e.instance_name, e.date_label });
+            dvui.labelNoFmt(@src(), meta, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .expand = .horizontal,
+                .gravity_y = 0.5,
+                .max_size_content = .width(0),
+                .background = false,
+            });
+        }
+    }
+
+    // Large crisp preview surface
+    const canvas = theme.surface.box(@src(), .{}, .{
+        .expand = .both,
+        .padding = R.all(4),
+        .margin = R.all(0),
+        .border = R.all(1),
+        .corners = .all(theme.controlRadius()),
+        .background = true,
+        .color_fill = .{ .color = theme.panelColor(theme.colors.surface) },
+        .color_border = .{ .color = theme.colors.control_outline },
+    });
+    defer canvas.deinit();
+
+    if (screenshots_media.handleFlipEvents(
+        canvas.data(),
+        interactive,
+        interactive,
+        cur_idx,
+        filtered.items.len,
+    )) |next_idx| {
+        ui.setScreenshotOverlay(inst_filter, filtered.items[next_idx].path);
+        dvui.refresh(null, @src(), null);
+    }
+
+    const rs = canvas.data().contentRectScale();
+    if (screenshots_media.requestImage(io, cur_path, .preview)) |img| {
+        screenshots_media.renderImage(img, rs, false, @max(0.0, theme.controlRadius() - 2.0));
+    } else if (screenshots_media.requestImage(io, cur_path, .thumb)) |thumb| {
+        screenshots_media.renderImage(thumb, rs, false, @max(0.0, theme.controlRadius() - 2.0));
+    } else {
+        dvui.labelNoFmt(@src(), i18n.t().common.loading, .{ .align_x = 0.5, .align_y = 0.5 }, .{
+            .font = theme.captionFont(),
+            .color_text = .{ .color = theme.colors.muted },
+            .expand = .both,
+            .background = false,
+        });
+    }
 }

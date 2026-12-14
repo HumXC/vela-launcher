@@ -93,10 +93,12 @@ pub const Kind = enum {
     note,
     recent_play,
     folder_shortcut,
+    screenshot_showcase,
     // Feature entry tiles
     instances,
     mods,
     worlds,
+    screenshots,
     java,
     servers,
     favorites,
@@ -120,7 +122,7 @@ pub fn isContentContainer(kind: Kind) bool {
 
 pub fn isCustomTile(kind: Kind) bool {
     return switch (kind) {
-        .text, .image, .note, .recent_play, .folder_shortcut => true,
+        .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase => true,
         else => false,
     };
 }
@@ -250,6 +252,28 @@ pub const FolderShortcutTile = struct {
     custom_path: ?[]const u8 = null,
 };
 
+pub const min_screenshot_showcase_count: u8 = 1;
+pub const max_screenshot_showcase_count: u8 = 20;
+pub const default_screenshot_showcase_count: u8 = 5;
+pub const min_screenshot_showcase_interval_s: u8 = 3;
+pub const max_screenshot_showcase_interval_s: u8 = 30;
+pub const default_screenshot_showcase_interval_s: u8 = 8;
+
+pub const ScreenshotSource = enum {
+    recent,
+    instance,
+};
+
+pub const ScreenshotShowcaseTile = struct {
+    source: ScreenshotSource = .recent,
+    instance_id: ?[]const u8 = null,
+    max_count: u8 = default_screenshot_showcase_count,
+    /// 0 disables automatic rotation; otherwise seconds in [3, 30].
+    interval_s: u8 = default_screenshot_showcase_interval_s,
+    fit: ImageFit = .cover,
+    show_caption: bool = true,
+};
+
 pub const Tile = struct {
     id: u32,
     kind: Kind,
@@ -267,6 +291,7 @@ pub const Tile = struct {
     note_tile: ?NoteTile = null,
     recent_play: ?RecentPlayTile = null,
     folder_shortcut: ?FolderShortcutTile = null,
+    screenshot_showcase: ?ScreenshotShowcaseTile = null,
 
     pub fn resolvedTextTile(self: Tile) TextTile {
         var cfg = self.text_tile orelse TextTile{};
@@ -293,6 +318,15 @@ pub const Tile = struct {
 
     pub fn resolvedFolderShortcut(self: Tile) FolderShortcutTile {
         return self.folder_shortcut orelse FolderShortcutTile{};
+    }
+
+    pub fn resolvedScreenshotShowcase(self: Tile) ScreenshotShowcaseTile {
+        var cfg = self.screenshot_showcase orelse ScreenshotShowcaseTile{};
+        cfg.max_count = std.math.clamp(cfg.max_count, min_screenshot_showcase_count, max_screenshot_showcase_count);
+        if (cfg.interval_s > 0) {
+            cfg.interval_s = std.math.clamp(cfg.interval_s, min_screenshot_showcase_interval_s, max_screenshot_showcase_interval_s);
+        }
+        return cfg;
     }
 
     pub fn resolvedUpdateChannel(self: Tile) UpdateChannel {
@@ -383,7 +417,7 @@ pub fn defaultSpan(kind: Kind) struct { col_span: u8, row_span: u8 } {
     return switch (kind) {
         .news_carousel => .{ .col_span = 6, .row_span = 3 },
         .select_game, .tasks, .notifications, .news => .{ .col_span = 4, .row_span = 4 },
-        .image, .note => .{ .col_span = 4, .row_span = 3 },
+        .image, .note, .screenshot_showcase => .{ .col_span = 4, .row_span = 3 },
         .select_account, .launch_game, .text, .recent_play => .{ .col_span = 4, .row_span = 2 },
         .quick_launch => .{ .col_span = 3, .row_span = 2 },
         else => .{ .col_span = 2, .row_span = 2 },
@@ -465,6 +499,7 @@ pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
             if (tile.kind != .note and tile.note_tile != null) return error.InvalidHomeTile;
             if (tile.kind != .recent_play and tile.recent_play != null) return error.InvalidHomeTile;
             if (tile.kind != .folder_shortcut and tile.folder_shortcut != null) return error.InvalidHomeTile;
+            if (tile.kind != .screenshot_showcase and tile.screenshot_showcase != null) return error.InvalidHomeTile;
             if (tile.text_tile) |t| {
                 if (t.text.len > 2048 or !std.unicode.utf8ValidateSlice(t.text)) return error.InvalidHomeTile;
                 if (t.custom_font_family) |cf| if (cf.len > 256 or !std.unicode.utf8ValidateSlice(cf)) return error.InvalidHomeTile;
@@ -481,6 +516,9 @@ pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
                 if (fs.label) |l| if (l.len > 256 or !std.unicode.utf8ValidateSlice(l)) return error.InvalidHomeTile;
                 if (fs.instance_id) |id| if (id.len > 256 or !std.unicode.utf8ValidateSlice(id)) return error.InvalidHomeTile;
                 if (fs.custom_path) |p| if (p.len > 4096 or !std.unicode.utf8ValidateSlice(p)) return error.InvalidHomeTile;
+            }
+            if (tile.screenshot_showcase) |ss| {
+                if (ss.instance_id) |id| if (id.len > 256 or !std.unicode.utf8ValidateSlice(id)) return error.InvalidHomeTile;
             }
             switch (tile.kind) {
                 .select_account => {

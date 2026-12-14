@@ -645,3 +645,128 @@ pub fn drawFolderShortcutEditorModal(ui: *Ui, ctx: Context) void {
         },
     }
 }
+
+pub fn drawScreenshotShowcaseEditorModal(ui: *Ui, ctx: Context) void {
+    if (!ui.screenshot_editor.open) return;
+    const home_t = i18n.t().home;
+    const doc = ctx.store.snapshot();
+    const prev_pages_len = home_tiles.resolve(doc.home_pages).len;
+    var open = ui.screenshot_editor.open;
+    const window = components.modalWithClose(@src(), home_t.screenshot_editor_title, 500, &open);
+    defer window.deinit();
+
+    // Auto-select first instance when switching to .instance if none chosen yet.
+    if (ui.screenshot_editor.source == .instance and ui.screenshot_editor.instanceId() == null and doc.instances.len > 0) {
+        ui.screenshot_editor.instance_len = copyOpt(&ui.screenshot_editor.instance_buf, doc.instances[0].id);
+    }
+
+    const can_save = ctx.allow_mutations and (ui.screenshot_editor.source == .recent or ui.screenshot_editor.instanceId() != null);
+    const footer_action = components.modalFormActions(@src(), .{
+        .save_enabled = can_save,
+    });
+
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+
+    const source_labels = [_][]const u8{
+        home_t.screenshot_source_recent,
+        home_t.screenshot_source_instance,
+    };
+    var source_idx: usize = @intFromEnum(ui.screenshot_editor.source);
+    components.fieldLabel(@src(), home_t.screenshot_source);
+    if (components.dropdown(@src(), home_t.screenshot_source, &source_labels, .{ .choice = &source_idx }, .{}, .{
+        .tag = "screenshot-tile-source",
+        .margin = .{ .h = theme.spacing.field_gap },
+    })) {
+        ui.screenshot_editor.source = @enumFromInt(source_idx);
+    }
+
+    if (ui.screenshot_editor.source == .instance) {
+        if (doc.instances.len > 0) {
+            const arena = dvui.currentWindow().arena();
+            if (arena.alloc([]const u8, doc.instances.len) catch null) |inst_labels| {
+                var inst_idx: usize = 0;
+                for (doc.instances, 0..) |inst, i| {
+                    inst_labels[i] = inst.name;
+                    if (ui.screenshot_editor.instanceId()) |cur_id| {
+                        if (std.mem.eql(u8, cur_id, inst.id)) inst_idx = i;
+                    }
+                }
+                components.fieldLabel(@src(), home_t.screenshot_instance);
+                if (components.dropdown(@src(), home_t.screenshot_instance, inst_labels, .{ .choice = &inst_idx }, .{}, .{
+                    .tag = "screenshot-tile-instance",
+                    .margin = .{ .h = theme.spacing.field_gap },
+                })) {
+                    @memset(&ui.screenshot_editor.instance_buf, 0);
+                    ui.screenshot_editor.instance_len = copyOpt(&ui.screenshot_editor.instance_buf, doc.instances[inst_idx].id);
+                }
+            }
+        } else {
+            dvui.labelNoFmt(@src(), i18n.t().screenshots.no_instances, .{}, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.muted },
+                .margin = .{ .h = theme.spacing.field_gap },
+                .background = false,
+            });
+        }
+    }
+
+    drawStepperRow(
+        @src(),
+        home_t.screenshot_count,
+        &ui.screenshot_editor.max_count,
+        home_tiles.min_screenshot_showcase_count,
+        home_tiles.max_screenshot_showcase_count,
+        1,
+        "",
+        ctx.allow_mutations,
+        "screenshot-tile-count",
+    );
+
+    _ = components.toggle(@src(), &ui.screenshot_editor.autoplay, home_t.news_carousel_autoplay, .{
+        .enabled = ctx.allow_mutations,
+    });
+    if (ui.screenshot_editor.autoplay) {
+        drawStepperRow(
+            @src(),
+            home_t.news_carousel_interval,
+            &ui.screenshot_editor.interval_s,
+            home_tiles.min_screenshot_showcase_interval_s,
+            home_tiles.max_screenshot_showcase_interval_s,
+            1,
+            "s",
+            ctx.allow_mutations,
+            "screenshot-tile-interval",
+        );
+    }
+
+    const fit_labels = [_][]const u8{
+        home_t.image_fit_cover,
+        home_t.image_fit_contain,
+    };
+    var fit_idx: usize = @intFromEnum(ui.screenshot_editor.fit);
+    components.fieldLabel(@src(), home_t.image_fit_label);
+    if (components.dropdown(@src(), home_t.image_fit_label, &fit_labels, .{ .choice = &fit_idx }, .{}, .{
+        .tag = "screenshot-tile-fit",
+        .margin = .{ .h = theme.spacing.field_gap },
+    })) {
+        ui.screenshot_editor.fit = @enumFromInt(fit_idx);
+    }
+
+    _ = components.toggle(@src(), &ui.screenshot_editor.show_caption, home_t.screenshot_show_caption, .{
+        .enabled = ctx.allow_mutations,
+    });
+
+    switch (footer_action) {
+        .save => {
+            tiles_state.saveScreenshotShowcaseTile(ctx.store, &ui.screenshot_editor);
+            ui.screenshot_editor.open = false;
+            const next_pages_len = home_tiles.resolve(ctx.store.snapshot().home_pages).len;
+            if (next_pages_len > prev_pages_len) ui.goToPage(next_pages_len - 1, next_pages_len);
+        },
+        .cancel => ui.screenshot_editor.open = false,
+        .none => {
+            if (!open) ui.screenshot_editor.open = false;
+        },
+    }
+}

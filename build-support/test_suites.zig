@@ -6,7 +6,7 @@ pub fn add(b: *std.Build) void {
         "test-allocations",      "test-file-picker", "test-nbt",
         "test-foundation",       "test-compression", "test-worlds-directory",
         "test-metadata",         "test-worlds",      "test-dynamic-palette",
-        "test-ui-surface-guard",
+        "test-ui-surface-guard", "test-screenshots",
     });
     const workflows = group(b, "test-workflows", "Run application, ownership and transaction tests", &.{
         "test-app",                "test-instances-manager",      "test-java-probe",                "test-content-install",

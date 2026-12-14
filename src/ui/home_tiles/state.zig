@@ -14,6 +14,8 @@ const avatar_manager = @import("../avatar_manager.zig");
 const news_manager = @import("../news_manager.zig");
 const update_manifest = @import("../../core/update_manifest.zig");
 const update_manager = @import("../../application/update_manager.zig");
+const screenshots_manager = @import("../../application/screenshots_manager.zig");
+const screenshots_view = @import("../screenshots_view.zig");
 const file_picker = @import("../file_picker.zig");
 const accounts_view = @import("../accounts_view.zig");
 const tasks_view = @import("../tasks_view.zig");
@@ -64,6 +66,7 @@ pub const ActivePicker = union(enum) {
     page_world: usize,
     page_news,
     page_update,
+    page_screenshot,
     ql_account,
     ql_game,
     ql_world,
@@ -399,6 +402,54 @@ pub const FolderShortcutEditor = struct {
     }
 };
 
+pub const ScreenshotShowcaseEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    target_col: ?u8 = null,
+    target_row: ?u8 = null,
+    source: home_tiles.ScreenshotSource = .recent,
+    instance_buf: [200]u8 = @splat(0),
+    instance_len: usize = 0,
+    max_count: u8 = home_tiles.default_screenshot_showcase_count,
+    autoplay: bool = true,
+    interval_s: u8 = home_tiles.default_screenshot_showcase_interval_s,
+    fit: home_tiles.ImageFit = .cover,
+    show_caption: bool = true,
+
+    pub fn openNew(self: *ScreenshotShowcaseEditor, page: usize, col: ?u8, row: ?u8) void {
+        self.* = .{
+            .open = true,
+            .editing_tile_id = null,
+            .target_page = page,
+            .target_col = col,
+            .target_row = row,
+        };
+    }
+
+    pub fn openExisting(self: *ScreenshotShowcaseEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedScreenshotShowcase();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .target_col = tile.col,
+            .target_row = tile.row,
+            .source = cfg.source,
+            .max_count = cfg.max_count,
+            .autoplay = cfg.interval_s > 0,
+            .interval_s = if (cfg.interval_s > 0) cfg.interval_s else home_tiles.default_screenshot_showcase_interval_s,
+            .fit = cfg.fit,
+            .show_caption = cfg.show_caption,
+        };
+        self.instance_len = copyOpt(&self.instance_buf, cfg.instance_id);
+    }
+
+    pub fn instanceId(self: *const ScreenshotShowcaseEditor) ?[]const u8 {
+        return if (self.instance_len > 0) self.instance_buf[0..self.instance_len] else null;
+    }
+};
+
 pub const PickerPurpose = enum {
     none,
     image_file,
@@ -517,6 +568,7 @@ pub const Ui = struct {
     note_editor: NoteTileEditor = .{},
     recent_editor: RecentPlayTileEditor = .{},
     folder_editor: FolderShortcutEditor = .{},
+    screenshot_editor: ScreenshotShowcaseEditor = .{},
     picker_ticket: ?file_picker.Ticket = null,
     picker_purpose: PickerPurpose = .none,
     drag: TileDrag = .{},
@@ -532,6 +584,25 @@ pub const Ui = struct {
     update_channel: update_manifest.Channel = .stable,
     update_selected_tag: [128]u8 = @splat(0),
     update_selected_tag_len: usize = 0,
+    screenshot_overlay_path: [1024]u8 = @splat(0),
+    screenshot_overlay_path_len: usize = 0,
+    screenshot_overlay_instance: [200]u8 = @splat(0),
+    screenshot_overlay_instance_len: usize = 0,
+
+    pub fn setScreenshotOverlay(self: *Ui, instance_id: ?[]const u8, path: ?[]const u8) void {
+        @memset(&self.screenshot_overlay_instance, 0);
+        self.screenshot_overlay_instance_len = copyOpt(&self.screenshot_overlay_instance, instance_id);
+        @memset(&self.screenshot_overlay_path, 0);
+        self.screenshot_overlay_path_len = copyOpt(&self.screenshot_overlay_path, path);
+    }
+
+    pub fn screenshotOverlayPath(self: *const Ui) ?[]const u8 {
+        return if (self.screenshot_overlay_path_len > 0) self.screenshot_overlay_path[0..self.screenshot_overlay_path_len] else null;
+    }
+
+    pub fn screenshotOverlayInstance(self: *const Ui) ?[]const u8 {
+        return if (self.screenshot_overlay_instance_len > 0) self.screenshot_overlay_instance[0..self.screenshot_overlay_instance_len] else null;
+    }
 
     pub fn anyEditorOpen(self: *const Ui) bool {
         return self.ql_editor.open or
@@ -540,7 +611,8 @@ pub const Ui = struct {
             self.image_editor.open or
             self.note_editor.open or
             self.recent_editor.open or
-            self.folder_editor.open;
+            self.folder_editor.open or
+            self.screenshot_editor.open;
     }
 
     pub fn selectNewsEntry(self: *Ui, id: ?[]const u8) void {
@@ -568,7 +640,7 @@ pub const Ui = struct {
 
     pub fn closePagePicker(self: *Ui) void {
         switch (self.active_picker) {
-            .page_account, .page_game, .page_world, .page_news, .page_update => self.active_picker = .none,
+            .page_account, .page_game, .page_world, .page_news, .page_update, .page_screenshot => self.active_picker = .none,
             else => {},
         }
         self.picker_transition.close();
@@ -615,6 +687,8 @@ pub const Context = struct {
     task_action_out: ?*?tasks_view.DrawerAction = null,
     news: ?*news_manager.Manager = null,
     update: ?*update_manager.Manager = null,
+    screenshots: ?*screenshots_manager.Manager = null,
+    screenshots_ui: ?*screenshots_view.Ui = null,
     picker: ?*file_picker.Service = null,
     allow_mutations: bool,
     launch_disabled: bool,
@@ -623,13 +697,7 @@ pub const Context = struct {
 };
 
 pub fn copyOpt(dst: []u8, src: ?[]const u8) usize {
-    const value = src orelse return 0;
-    var n = @min(dst.len, value.len);
-    if (n < value.len) {
-        while (n > 0 and (value[n] & 0xC0) == 0x80) : (n -= 1) {}
-    }
-    @memcpy(dst[0..n], value[0..n]);
-    return n;
+    return screenshots_view.copySafeUtf8(dst, src);
 }
 
 pub fn findAccount(doc: *const config.Document, id: ?[]const u8) ?config.Account {
@@ -701,9 +769,11 @@ pub fn featureMeta(kind: home_tiles.Kind) struct { label: []const u8, icon: []co
         .note => .{ .label = home_t.tile_note, .icon = if (@hasDecl(dvui.entypo, "new_message")) dvui.entypo.new_message else dvui.entypo.edit },
         .recent_play => .{ .label = home_t.tile_recent_play, .icon = if (@hasDecl(dvui.entypo, "back_in_time")) dvui.entypo.back_in_time else dvui.entypo.controller_play },
         .folder_shortcut => .{ .label = home_t.tile_folder_shortcut, .icon = dvui.entypo.folder },
+        .screenshot_showcase => .{ .label = home_t.tile_screenshot_showcase, .icon = if (@hasDecl(dvui.entypo, "camera")) dvui.entypo.camera else dvui.entypo.images },
         .instances => .{ .label = nav.instances, .icon = dvui.entypo.box },
         .mods => .{ .label = nav.resources, .icon = dvui.entypo.layers },
         .worlds => .{ .label = nav.worlds, .icon = dvui.entypo.folder },
+        .screenshots => .{ .label = nav.screenshots, .icon = if (@hasDecl(dvui.entypo, "camera")) dvui.entypo.camera else dvui.entypo.image },
         .java => .{ .label = nav.java, .icon = dvui.entypo.cog },
         .servers => .{ .label = nav.servers, .icon = dvui.entypo.network },
         .favorites => .{ .label = nav.favorites, .icon = dvui.entypo.star },
@@ -720,6 +790,7 @@ pub fn triggerFeatureNavigation(model: *state.Model, pending: *?state.Msg, kind:
         .instances => pending.* = .open_instances,
         .mods => pending.* = .open_mods,
         .worlds => pending.* = .open_worlds,
+        .screenshots => pending.* = .open_screenshots,
         .java => pending.* = .open_java,
         .servers => pending.* = .open_servers,
         .favorites => pending.* = .open_favorites,
@@ -1138,6 +1209,52 @@ pub fn saveFolderShortcutTile(store: *config.Store, editor: *const FolderShortcu
             for (mut_tiles) |*tile| {
                 if (tile.id == new_id) {
                     tile.folder_shortcut = cfg;
+                    break;
+                }
+            }
+        }
+        persistPages(store, next_pages);
+    }
+}
+
+pub fn saveScreenshotShowcaseTile(store: *config.Store, editor: *const ScreenshotShowcaseEditor) void {
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const interval_s: u8 = if (editor.autoplay)
+        std.math.clamp(editor.interval_s, home_tiles.min_screenshot_showcase_interval_s, home_tiles.max_screenshot_showcase_interval_s)
+    else
+        0;
+    const cfg: home_tiles.ScreenshotShowcaseTile = .{
+        .source = editor.source,
+        .instance_id = if (editor.source == .instance) editor.instanceId() else null,
+        .max_count = std.math.clamp(editor.max_count, home_tiles.min_screenshot_showcase_count, home_tiles.max_screenshot_showcase_count),
+        .interval_s = interval_s,
+        .fit = editor.fit,
+        .show_caption = editor.show_caption,
+    };
+    if (editor.editing_tile_id) |tile_id| {
+        const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+        @memcpy(next_pages, pages);
+        for (pages, 0..) |page, p| {
+            for (page.tiles, 0..) |tile, i| {
+                if (tile.id != tile_id) continue;
+                const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+                @memcpy(tiles, page.tiles);
+                tiles[i].screenshot_showcase = cfg;
+                next_pages[p].tiles = tiles;
+                persistPages(store, next_pages);
+                return;
+            }
+        }
+    } else {
+        const new_id = home_tiles.nextTileId(pages);
+        const next_pages = home_tiles.addTileAtGrid(arena, pages, editor.target_page, .screenshot_showcase, editor.target_col, editor.target_row, null, doc.settings.home.gridSize()) catch return;
+        for (next_pages) |*page| {
+            const mut_tiles: []home_tiles.Tile = @constCast(page.tiles);
+            for (mut_tiles) |*tile| {
+                if (tile.id == new_id) {
+                    tile.screenshot_showcase = cfg;
                     break;
                 }
             }

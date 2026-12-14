@@ -33,6 +33,8 @@ const logs_view = @import("logs_view.zig");
 const tasks_view = @import("tasks_view.zig");
 const worlds_manager = @import("../application/worlds_manager.zig");
 const worlds_view = @import("worlds_view.zig");
+const screenshots_manager = @import("../application/screenshots_manager.zig");
+const screenshots_view = @import("screenshots_view.zig");
 const accounts_manager = @import("../application/accounts_manager.zig");
 const accounts_view = @import("accounts_view.zig");
 const instances_manager = @import("../application/instances_manager.zig");
@@ -198,6 +200,8 @@ pub const Services = struct {
     logs: *logs_view.View,
     worlds: *worlds_manager.Manager,
     worlds_ui: *worlds_view.Ui,
+    screenshots: ?*screenshots_manager.Manager = null,
+    screenshots_ui: ?*screenshots_view.Ui = null,
     avatars: ?*avatar_manager.Manager = null,
     news: ?*news_manager.Manager = null,
     update: ?*update_manager.Manager = null,
@@ -334,6 +338,8 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
             .avatars = services.avatars,
             .servers = services.servers,
             .worlds = services.worlds,
+            .screenshots = services.screenshots,
+            .screenshots_ui = services.screenshots_ui,
             .paths = services.paths,
             .tasks = services.tasks,
             .task_action_out = &task_action,
@@ -392,6 +398,12 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
                     defer side.deinit();
                     tools.utilityMenuFooter(model, &pending);
                     worlds_view.drawSidebar(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds);
+                },
+                .screenshots => {
+                    const side = tools.beginUtilityMenu(i18n.t().nav.screenshots);
+                    defer side.deinit();
+                    tools.utilityMenuFooter(model, &pending);
+                    if (services.screenshots) |smgr| if (services.screenshots_ui) |sui| screenshots_view.drawSidebar(sui, services.configuration.snapshot(), smgr, services.allow_mutations);
                 },
                 .favorites => {
                     const side = tools.beginUtilityMenu(i18n.t().nav.favorites);
@@ -502,6 +514,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
         }
     } else discardJavaIntents(java_ui, services.java_download_ui);
     if (!gates.worlds) try worlds_view.drawModal(services.worlds_ui, services.configuration.snapshot(), services.worlds);
+    if (model.panel == .screenshots) if (services.screenshots) |smgr| if (services.screenshots_ui) |sui| screenshots_view.drawModals(sui, services.configuration.snapshot(), smgr, services.appearance.picker, services.allow_mutations);
     if (services.favorites) |store| if (services.favorites_ui) |ui| favorites_view.drawModal(ui, store, services.allow_mutations);
     if (services.game_presets) |store| if (services.game_options_ui) |ui| game_options_view.drawModal(ui, services.configuration.snapshot(), store);
     if (services.instances_ui) |ui| guardInstanceLeave(model, ui, &pending);
@@ -1094,6 +1107,7 @@ fn content(model: *state.Model, snapshot: games.Snapshot, pending: *?state.Msg, 
             if (services.game_options_ui) |ui| game_options_view.drawPage(ui, services.configuration.snapshot(), store, services.allow_mutations);
         },
         .worlds => try worlds_view.drawWithEnabled(services.worlds_ui, services.configuration.snapshot(), services.worlds, !gates.worlds),
+        .screenshots => if (services.screenshots) |smgr| if (services.screenshots_ui) |sui| screenshots_view.drawContent(sui, services.configuration.snapshot(), smgr, services.paths, services.appearance.picker, services.allow_mutations),
         .logs => try services.logs.draw(launcher),
         .instances => if (services.instances) |manager_| {
             if (services.instances_ui) |ui| {

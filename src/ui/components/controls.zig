@@ -740,7 +740,7 @@ fn runDropdown(src: std.builtin.SourceLocation, entries: []const []const u8, cho
         }
     }
 
-    buttonState(&control, true, false);
+    buttonState(&control, true, btn_opts.color_fill != null);
     const display_text = label orelse init_opts.placeholder orelse "";
     const is_placeholder = label == null;
     dvui.labelNoFmt(@src(), display_text, .{ .ellipsize = true, .align_y = 0.5 }, control.style().override(.{

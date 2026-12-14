@@ -60,6 +60,7 @@ pub fn moreContent(model: *const state.Model, pending: *?state.Msg, store: *conf
                 .{ nav.instances, dvui.entypo.box, state.Msg.open_instances, config.home_tiles.Kind.instances },
                 .{ nav.resources, dvui.entypo.layers, state.Msg.open_mods, config.home_tiles.Kind.mods },
                 .{ nav.worlds, dvui.entypo.folder, state.Msg.open_worlds, config.home_tiles.Kind.worlds },
+                .{ nav.screenshots, if (@hasDecl(dvui.entypo, "camera")) dvui.entypo.camera else dvui.entypo.image, state.Msg.open_screenshots, config.home_tiles.Kind.screenshots },
                 .{ nav.java, dvui.entypo.cog, state.Msg.open_java, config.home_tiles.Kind.java },
                 .{ nav.servers, dvui.entypo.network, state.Msg.open_servers, config.home_tiles.Kind.servers },
                 .{ nav.favorites, dvui.entypo.star, state.Msg.open_favorites, config.home_tiles.Kind.favorites },

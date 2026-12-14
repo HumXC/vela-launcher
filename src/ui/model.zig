@@ -1,7 +1,7 @@
 const std = @import("std");
 const i18n = @import("i18n.zig");
 
-pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, mods, favorites, game_options };
+pub const Panel = enum { home, players, versions, world_picker, more, java, servers, logs, instances, worlds, screenshots, mods, favorites, game_options };
 pub const Category = enum { game, settings, theme };
 pub const PickerOverlay = enum { none, account, game, world };
 
@@ -30,6 +30,7 @@ pub const Msg = union(enum) {
     open_logs,
     open_instances,
     open_worlds,
+    open_screenshots,
     open_mods,
     open_favorites,
     open_game_options,
@@ -104,6 +105,7 @@ pub const Model = struct {
             .servers => nav.back_servers,
             .logs => nav.back_logs,
             .worlds => nav.back_worlds,
+            .screenshots => nav.back_screenshots,
             .mods => nav.back_mods,
             .favorites => nav.back_favorites,
             .game_options => nav.back_game_options,
@@ -143,6 +145,7 @@ pub fn transition(model: *Model, msg: Msg) void {
         .open_servers => model.push(.servers),
         .open_mods => model.push(.mods),
         .open_worlds => model.push(.worlds),
+        .open_screenshots => model.push(.screenshots),
         .open_logs => model.push(.logs),
         .open_favorites => model.push(.favorites),
         .open_game_options => model.push(.game_options),
