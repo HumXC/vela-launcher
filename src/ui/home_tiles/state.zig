@@ -562,6 +562,23 @@ pub const SelectAccountTileEditor = struct {
     }
 };
 
+pub const SelectGameTileEditor = struct {
+    open: bool = false,
+    editing_tile_id: ?u32 = null,
+    target_page: usize = 0,
+    show_world_picker: bool = true,
+
+    pub fn openExisting(self: *SelectGameTileEditor, page: usize, tile: home_tiles.Tile) void {
+        const cfg = tile.resolvedSelectGame();
+        self.* = .{
+            .open = true,
+            .editing_tile_id = tile.id,
+            .target_page = page,
+            .show_world_picker = cfg.show_world_picker,
+        };
+    }
+};
+
 pub const Skin3dTileSlot = struct {
     tile_id: u32 = 0,
     in_use: bool = false,
@@ -693,6 +710,7 @@ pub const Ui = struct {
     screenshot_editor: ScreenshotShowcaseEditor = .{},
     skin_3d_editor: Skin3dTileEditor = .{},
     account_tile_editor: SelectAccountTileEditor = .{},
+    game_tile_editor: SelectGameTileEditor = .{},
     confirm_remove_page: ?usize = null,
     picker_ticket: ?file_picker.Ticket = null,
     picker_purpose: PickerPurpose = .none,
@@ -742,6 +760,7 @@ pub const Ui = struct {
             self.screenshot_editor.open or
             self.skin_3d_editor.open or
             self.account_tile_editor.open or
+            self.game_tile_editor.open or
             self.confirm_remove_page != null;
     }
 
@@ -815,6 +834,10 @@ pub const Ui = struct {
 
     pub fn isWorldPickerOpen(self: *const Ui) bool {
         return self.active_picker == .page_world or self.active_picker == .ql_world;
+    }
+
+    pub fn isWorldPickerVisible(self: *const Ui) bool {
+        return self.isWorldPickerOpen() or (self.picker_transition.isVisible() and self.picker_transition.picker == .page_world);
     }
 
     pub fn goToPage(self: *Ui, target: usize, page_count: usize) void {
@@ -1494,6 +1517,29 @@ pub fn saveSelectAccountTile(store: *config.Store, editor: *const SelectAccountT
             const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
             @memcpy(tiles, page.tiles);
             tiles[i].select_account = cfg;
+            next_pages[p].tiles = tiles;
+            persistPages(store, next_pages);
+            return;
+        }
+    }
+}
+
+pub fn saveSelectGameTile(store: *config.Store, editor: *const SelectGameTileEditor) void {
+    const tile_id = editor.editing_tile_id orelse return;
+    const arena = dvui.currentWindow().arena();
+    const doc = store.snapshot();
+    const pages = home_tiles.resolve(doc.home_pages);
+    const cfg: home_tiles.SelectGameTile = .{
+        .show_world_picker = editor.show_world_picker,
+    };
+    const next_pages = arena.alloc(home_tiles.Page, pages.len) catch return;
+    @memcpy(next_pages, pages);
+    for (pages, 0..) |page, p| {
+        for (page.tiles, 0..) |tile, i| {
+            if (tile.id != tile_id) continue;
+            const tiles = arena.alloc(home_tiles.Tile, page.tiles.len) catch return;
+            @memcpy(tiles, page.tiles);
+            tiles[i].select_game = cfg;
             next_pages[p].tiles = tiles;
             persistPages(store, next_pages);
             return;

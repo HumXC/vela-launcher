@@ -217,6 +217,8 @@ pub const Home = struct {
     account_tile_show_avatar: []const u8,
     account_tile_show_type: []const u8,
     account_tile_align: []const u8,
+    game_tile_editor_title: []const u8,
+    game_tile_show_world_picker: []const u8,
     update_checking: []const u8,
     update_up_to_date: []const u8,
     update_available: []const u8,

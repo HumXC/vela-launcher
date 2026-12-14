@@ -1109,11 +1109,7 @@ pub fn drawStandalonePagePicker(
             const target = resolvePageTarget(doc, pages[p], p);
             const inst = resolveQuickPlayInstance(doc, target);
             if (inst) |i| {
-                const snap = ctx.worlds.snapshot();
-                const matched = if (snap.instance) |cur| std.mem.eql(u8, cur.id, i.id) and std.mem.eql(u8, cur.name, i.name) else false;
-                if (!matched and !ctx.worlds.hasBackgroundWork()) ctx.worlds.select(i) catch {};
-            }
-            if (inst) |i| {
+                if (ui.picker_transition.opening) syncWorldPicker(ctx.worlds, i);
                 switch (worlds_view.drawPickerBody(
                     target.world_folder,
                     i,
@@ -1157,6 +1153,19 @@ pub fn drawStandalonePagePicker(
             custom_render.drawScreenshotOverlayBody(ui, ctx.screenshots, active_io, interactive);
         },
         else => {},
+    }
+}
+
+fn syncWorldPicker(worlds: anytype, inst: config.Instance) void {
+    const snap = worlds.snapshot();
+    const matched = if (snap.instance) |cur| std.mem.eql(u8, cur.id, inst.id) and std.mem.eql(u8, cur.name, inst.name) else false;
+    if (!matched and !worlds.hasBackgroundWork()) {
+        worlds.select(inst) catch {};
+        dvui.refresh(null, @src(), null);
+    } else if (matched and !worlds.hasBackgroundWork() and worlds.pollWatch()) {
+        worlds.refreshSilent() catch {};
+    } else if (worlds.hasBackgroundWork()) {
+        dvui.refresh(null, @src(), null);
     }
 }
 
@@ -1261,11 +1270,7 @@ pub fn drawOverlays(ui: *Ui, ctx: Context) void {
                 .world_folder = ui.ql_editor.worldFolder(),
             };
             const inst = resolveQuickPlayInstance(doc, ql_target);
-            if (inst) |i| {
-                const snap = ctx.worlds.snapshot();
-                const matched = if (snap.instance) |cur| std.mem.eql(u8, cur.id, i.id) and std.mem.eql(u8, cur.name, i.name) else false;
-                if (!matched and !ctx.worlds.hasBackgroundWork()) ctx.worlds.select(i) catch {};
-            }
+            if (inst) |i| syncWorldPicker(ctx.worlds, i);
             switch (picker_overlays.drawWorldPicker(
                 &open,
                 ui.ql_editor.worldFolder(),
@@ -1303,7 +1308,7 @@ pub fn drawTileContextMenu(
     var items_buf: [6]components.ContextMenuItem = undefined;
     var count: usize = 0;
     const is_editable_tile = switch (tile.kind) {
-        .select_account, .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase, .skin_3d => true,
+        .select_account, .select_game, .quick_launch, .news, .news_carousel, .text, .image, .note, .recent_play, .folder_shortcut, .screenshot_showcase, .skin_3d => true,
         else => false,
     };
     const edit_idx: ?usize = if (is_editable_tile) blk: {
@@ -1382,6 +1387,7 @@ pub fn drawTileContextMenu(
     if (edit_idx != null and picked == edit_idx.?) {
         switch (tile.kind) {
             .select_account => ui.account_tile_editor.openExisting(ui.current_page, tile),
+            .select_game => ui.game_tile_editor.openExisting(ui.current_page, tile),
             .news, .news_carousel => ui.news_editor.openExisting(ui.current_page, tile),
             .quick_launch => ui.ql_editor.openExisting(ui.current_page, tile),
             .text => ui.text_editor.openExisting(ui.current_page, tile),

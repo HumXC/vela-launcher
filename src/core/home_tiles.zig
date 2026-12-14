@@ -323,6 +323,10 @@ pub const SelectAccountTile = struct {
     show_background: bool = true,
 };
 
+pub const SelectGameTile = struct {
+    show_world_picker: bool = true,
+};
+
 pub const Tile = struct {
     id: u32,
     kind: Kind,
@@ -343,6 +347,7 @@ pub const Tile = struct {
     screenshot_showcase: ?ScreenshotShowcaseTile = null,
     skin_3d: ?Skin3dTile = null,
     select_account: ?SelectAccountTile = null,
+    select_game: ?SelectGameTile = null,
 
     pub fn resolvedTextTile(self: Tile) TextTile {
         var cfg = self.text_tile orelse TextTile{};
@@ -386,6 +391,10 @@ pub const Tile = struct {
 
     pub fn resolvedSelectAccount(self: Tile) SelectAccountTile {
         return self.select_account orelse SelectAccountTile{};
+    }
+
+    pub fn resolvedSelectGame(self: Tile) SelectGameTile {
+        return self.select_game orelse SelectGameTile{};
     }
 
     pub fn resolvedUpdateChannel(self: Tile) UpdateChannel {
@@ -562,6 +571,7 @@ pub fn validateWithGrid(pages: []const Page, grid: GridSize) !void {
             if (tile.kind != .screenshot_showcase and tile.screenshot_showcase != null) return error.InvalidHomeTile;
             if (tile.kind != .skin_3d and tile.skin_3d != null) return error.InvalidHomeTile;
             if (tile.kind != .select_account and tile.select_account != null) return error.InvalidHomeTile;
+            if (tile.kind != .select_game and tile.select_game != null) return error.InvalidHomeTile;
             if (tile.text_tile) |t| {
                 if (t.text.len > 2048 or !std.unicode.utf8ValidateSlice(t.text)) return error.InvalidHomeTile;
                 if (t.custom_font_family) |cf| if (cf.len > 256 or !std.unicode.utf8ValidateSlice(cf)) return error.InvalidHomeTile;
@@ -1268,4 +1278,17 @@ test "custom tiles metadata, clamping, and validation" {
     };
     const pages = [_]Page{.{ .tiles = &valid_tiles }};
     try validate(&pages);
+}
+
+test "select_game tile defaults show_world_picker to true and rejects mismatched kinds" {
+    const game_tile: Tile = .{ .id = 1, .kind = .select_game };
+    try std.testing.expect(game_tile.resolvedSelectGame().show_world_picker);
+
+    const hidden_tile: Tile = .{ .id = 2, .kind = .select_game, .select_game = .{ .show_world_picker = false } };
+    try std.testing.expect(!hidden_tile.resolvedSelectGame().show_world_picker);
+
+    const invalid_pages = [_]Page{.{
+        .tiles = &.{.{ .id = 1, .kind = .select_account, .select_game = .{ .show_world_picker = false } }},
+    }};
+    try std.testing.expectError(error.InvalidHomeTile, validate(&invalid_pages));
 }

@@ -1135,3 +1135,33 @@ pub fn drawSelectAccountTileEditorModal(ui: *Ui, ctx: Context) void {
         },
     }
 }
+
+pub fn drawSelectGameTileEditorModal(ui: *Ui, ctx: Context) void {
+    if (!ui.game_tile_editor.open) return;
+    const home_t = i18n.t().home;
+    var open = ui.game_tile_editor.open;
+    const window = components.modalWithClose(@src(), home_t.game_tile_editor_title, 440, &open);
+    defer window.deinit();
+
+    const footer_action = components.modalFormActions(@src(), .{
+        .save_enabled = ctx.allow_mutations,
+    });
+
+    const scroll = components.scrollBody(@src());
+    defer scroll.deinit();
+
+    _ = components.toggle(@src(), &ui.game_tile_editor.show_world_picker, home_t.game_tile_show_world_picker, .{
+        .enabled = ctx.allow_mutations,
+    });
+
+    switch (footer_action) {
+        .save => {
+            tiles_state.saveSelectGameTile(ctx.store, &ui.game_tile_editor);
+            ui.game_tile_editor.open = false;
+        },
+        .cancel => ui.game_tile_editor.open = false,
+        .none => {
+            if (!open) ui.game_tile_editor.open = false;
+        },
+    }
+}

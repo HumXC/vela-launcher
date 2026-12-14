@@ -530,6 +530,7 @@ pub fn draw(ui: *Ui, ctx: Context) void {
     custom_editors.drawScreenshotShowcaseEditorModal(ui, ctx);
     custom_editors.drawSkin3dTileEditorModal(ui, ctx);
     custom_editors.drawSelectAccountTileEditorModal(ui, ctx);
+    custom_editors.drawSelectGameTileEditorModal(ui, ctx);
     menus.drawRemovePageConfirmModal(ui, ctx);
     drawOverlays(ui, ctx);
 }

@@ -326,10 +326,12 @@ pub fn drawGameTile(
 
     const icon_asset = if (srv != null) dvui.entypo.network else dvui.entypo.game_controller;
 
-    const show_world_pill = supports_world and rect.h >= 122 and rect.w >= 130;
-    const pill_h: f32 = if (show_world_pill) 32 else 0;
-    const pill_gap: f32 = if (show_world_pill) 6 else 0;
-    const main_rect: R = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(24, rect.h - pill_h - pill_gap) };
+    const cfg = tile.resolvedSelectGame();
+    const show_world_pill = supports_world and cfg.show_world_picker;
+    const pill_gap: f32 = if (show_world_pill) (if (rect.h < 90) 4 else 6) else 0;
+    const max_pill_h: f32 = @max(0.0, rect.h - pill_gap - 1.0);
+    const pill_h: f32 = if (show_world_pill) @min(max_pill_h, std.math.clamp(@floor((rect.h - pill_gap) * 0.36), 22.0, 32.0)) else 0;
+    const main_rect: R = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(1.0, rect.h - pill_h - pill_gap) };
     const shape = classifyShape(tile, main_rect);
     const pad = tilePadding(shape, main_rect);
 
@@ -458,12 +460,19 @@ pub fn drawGameTile(
     if (show_world_pill) {
         const pill_rect: R = .{ .x = rect.x, .y = rect.y + main_rect.h + pill_gap, .w = rect.w, .h = pill_h };
         const world_label = target.world_folder orelse i18n.t().worlds.no_auto_join;
+        const compact_pill = rect.w < 110;
+        const icon_only_pill = rect.w < 64;
         var wbtn: dvui.ButtonWidget = undefined;
         wbtn.init(@src(), .{ .draw_focus = false, .grayed = !enabled }, .{
             .id_extra = tile.id * 4 + 1,
             .tag = fmt("home-tile-world-{d}", .{tile.id}),
             .rect = pill_rect,
-            .padding = .{ .x = 16, .w = 12, .y = 4, .h = 4 },
+            .padding = if (icon_only_pill)
+                .{ .x = 4, .w = 4, .y = 2, .h = 2 }
+            else if (compact_pill)
+                .{ .x = 8, .w = 8, .y = 2, .h = 2 }
+            else
+                .{ .x = 16, .w = 12, .y = 4, .h = 4 },
             .margin = R.all(0),
             .border = R.all(1),
             .corners = .all(theme.controlRadius()),
@@ -473,29 +482,39 @@ pub fn drawGameTile(
         });
         defer wbtn.deinit();
         components.buttonState(&wbtn, enabled, true);
-        const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
-            .expand = .both,
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
-        defer row.deinit();
-        components.fixedIcon(@src(), "world-icon", dvui.entypo.folder, 14, .{
-            .gravity_y = 0.5,
-            .color_text = .{ .color = if (target.world_folder != null) theme.colors.accent else theme.colors.muted },
-            .margin = .{ .w = 10 },
-            .background = false,
-        });
-        dvui.labelNoFmt(@src(), world_label, .{ .ellipsize = true, .align_y = 0.5 }, .{
-            .font = theme.captionFont(),
-            .color_text = .{ .color = theme.colors.foreground },
-            .expand = .horizontal,
-            .max_size_content = .width(0),
-            .gravity_y = 0.5,
-            .padding = R.all(0),
-            .margin = R.all(0),
-            .background = false,
-        });
+        if (icon_only_pill) {
+            components.fixedIcon(@src(), "world-icon", dvui.entypo.folder, if (pill_h < 26) 12 else 14, .{
+                .gravity_x = 0.5,
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (target.world_folder != null) theme.colors.accent else theme.colors.muted },
+                .background = false,
+            });
+            components.tooltip(@src(), wbtn.data().id, wbtn.data().borderRectScale().r, world_label);
+        } else {
+            const row = dvui.box(@src(), .{ .dir = .horizontal }, .{
+                .expand = .both,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+            defer row.deinit();
+            components.fixedIcon(@src(), "world-icon", dvui.entypo.folder, if (pill_h < 26) 12 else 14, .{
+                .gravity_y = 0.5,
+                .color_text = .{ .color = if (target.world_folder != null) theme.colors.accent else theme.colors.muted },
+                .margin = .{ .w = if (compact_pill) 6 else 10 },
+                .background = false,
+            });
+            dvui.labelNoFmt(@src(), world_label, .{ .ellipsize = true, .align_y = 0.5 }, .{
+                .font = theme.captionFont(),
+                .color_text = .{ .color = theme.colors.foreground },
+                .expand = .horizontal,
+                .max_size_content = .width(0),
+                .gravity_y = 0.5,
+                .padding = R.all(0),
+                .margin = R.all(0),
+                .background = false,
+            });
+        }
         if (enabled and wbtn.clicked()) click = .world;
     }
 

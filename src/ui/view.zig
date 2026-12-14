@@ -636,7 +636,7 @@ pub fn draw(model: *state.Model, library: *games.Controller, manager: *java.Mana
     if (!gates.worlds) {
         worlds_view.finish(services.worlds_ui, services.configuration, services.worlds);
         if (services.game_presets) |store| if (services.game_options_ui) |ui| if (services.paths) |p| game_options_view.finish(ui, services.configuration.snapshot(), store, p);
-        syncSidebarWorlds(model, services.configuration.snapshot(), services.worlds);
+        syncSidebarWorlds(model, services.configuration.snapshot(), services.worlds, home_ui);
     }
     if (services.accounts) |accounts| if (services.accounts_ui) |ui| accounts_view.finishWithAllowed(ui, services.configuration, accounts, !gates.instances);
     // Run packs.finish before instances_view so queued pack navigation settles in the same frame.
@@ -925,11 +925,12 @@ fn quickPlayInstance(document: *const config.Document) ?config.Instance {
     return instance.*;
 }
 
-fn syncSidebarWorlds(model: *const state.Model, document: *const config.Document, worlds: *worlds_manager.Manager) void {
+fn syncSidebarWorlds(model: *const state.Model, document: *const config.Document, worlds: *worlds_manager.Manager, home_tiles_ui: ?*const home_tiles_view.Ui) void {
     switch (model.panel) {
         .home, .players, .versions, .world_picker => {},
         else => return,
     }
+    if (home_tiles_ui) |ui| if (ui.isWorldPickerVisible()) return;
     const instance = quickPlayInstance(document) orelse return;
     if (worlds.hasBackgroundWork()) return;
     const snap = worlds.snapshot();
