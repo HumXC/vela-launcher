@@ -184,7 +184,7 @@ linkFarm "zig-packages" [
       rev = "c3fe5bb655e99ede84f7b2766fc75a8f1d8bbf9e";
       # Match flake prefetch: hash Git blobs without checkout conversions.
       postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
-      hash = "sha256-9SZPiWnRfL+j97Y5+fUFd7II30KH/tkoujLJW1ZurAQ=";
+      hash = "sha256-iQGcBcNeKQEnAm8y0wozMOzXIUa9WwgZbJTgzJzXRAk=";
     };
   }
   {
