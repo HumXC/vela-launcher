@@ -2,7 +2,23 @@
   "schema_version": 1,
   "latest": {
     "stable": null,
-    "dev": null
+    "dev": "v0.2.0-dev.20261214.1"
   },
-  "releases": []
+  "releases": [
+    {
+      "tag": "v0.2.0-dev.20261214.1",
+      "version": "0.2.0-dev.20261214.1",
+      "channel": "dev",
+      "commit": "f5de4652c5be159b8ad5bc6ba7205057e6c2cfd7",
+      "published_at": "2026-12-14T06:14:28Z",
+      "summaries": {
+        "zh_cn": "新增应用内更新检测、多镜像源下载、独立更新磁贴与便携版自动安装",
+        "en_us": "Add in-app update checker, GitHub mirror support, update home tile, and portable self-updater"
+      },
+      "notes_langs": [
+        "zh_cn",
+        "en_us"
+      ]
+    }
+  ]
 }

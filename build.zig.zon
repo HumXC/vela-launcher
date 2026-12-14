@@ -1,7 +1,7 @@
 .{
     .name = .vela_launcher,
     .fingerprint = 0x722af1a98fa1f513,
-    .version = "0.1.0",
+    .version = "0.2.0-dev.20261214.1",
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .webp = .{

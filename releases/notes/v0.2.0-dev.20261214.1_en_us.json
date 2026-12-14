@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "tag": "v0.2.0-dev.20261214.1",
+  "version": "0.2.0-dev.20261214.1",
+  "channel": "dev",
+  "lang": "en_us",
+  "published_at": "2026-12-14T06:14:18Z",
+  "summary": "Add in-app update checker, GitHub mirror support, update home tile, and portable self-updater",
+  "body": "## What's New\n- Added in-app update checking with stable and dev channels plus localized release notes.\n- Added a dedicated Update home tile and version list overlay with quick right-click channel switching.\n- Added preset and custom GitHub mirror support with automatic fallback for reliable downloads.\n- Added portable self-update support with SHA-256 verification and atomic replacement on Linux, macOS, and Windows.\n- Added update preferences in Settings, including a \"Disable update installation\" toggle with build-time default support for package-managed installs such as NixOS."
+}
