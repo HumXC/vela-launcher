@@ -65,16 +65,16 @@ jobs:
             should_release=false
           elif [[ "$EVENT_NAME" == push ]] && [[ -f releases/index.json ]]; then
             read -r latest_tag latest_version latest_channel zon_version < <(python3 - << 'PY'
-import json, re
-from pathlib import Path
-data = json.load(open("releases/index.json", encoding="utf-8"))
-rels = data.get("releases") or []
-zon_match = re.search(r'\.version\s*=\s*"([^"]+)"', Path("build.zig.zon").read_text(encoding="utf-8"))
-zon_ver = zon_match.group(1) if zon_match else ""
-if rels:
-    print(rels[0].get("tag", ""), rels[0].get("version", ""), rels[0].get("channel", "dev"), zon_ver)
-PY
-)
+          import json, re
+          from pathlib import Path
+          data = json.load(open("releases/index.json", encoding="utf-8"))
+          rels = data.get("releases") or []
+          zon_match = re.search(r'\.version\s*=\s*"([^"]+)"', Path("build.zig.zon").read_text(encoding="utf-8"))
+          zon_ver = zon_match.group(1) if zon_match else ""
+          if rels:
+              print(rels[0].get("tag", ""), rels[0].get("version", ""), rels[0].get("channel", "dev"), zon_ver)
+          PY
+          )
             if [[ -n "$latest_tag" ]] && [[ "$latest_version" == "$zon_version" ]]; then
               tag=$(python3 scripts/package-release.py "$latest_tag" --validate-only)
               channel="${latest_channel:-dev}"
