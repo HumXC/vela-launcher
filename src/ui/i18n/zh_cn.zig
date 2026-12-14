@@ -355,6 +355,12 @@ pub const catalog: i18n.Catalog = .{
     .app = .{
         .quitting_title = "正在退出启动器",
         .quitting_picker_hint = "请先关闭系统文件选择窗口，启动器将在随后退出。",
+        .first_run_initializing = "正在初始化网络配置，请不要关闭启动器…",
+        .first_run_system_proxy = "配置初始化完成：检测到系统代理可用，已自动切换为系统代理",
+        .first_run_mirrors_with_github = "配置初始化完成：未检测到可用系统代理，已切换资源源为镜像（BMCLAPI / MCIM），更新源已切换至 {mirror}",
+        .first_run_mirrors_only = "配置初始化完成：未检测到可用系统代理，已切换资源源为镜像（BMCLAPI / MCIM）",
+        .first_run_completed = "配置初始化完成，已保留当前网络设置",
+        .first_run_failed = "配置初始化失败，可在设置中手动调整代理与镜像源",
     },
     .game_selection = .{
         .title = "选择游戏",

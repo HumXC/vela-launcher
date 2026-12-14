@@ -288,6 +288,7 @@ pub const Store = struct {
     file: []const u8,
     state: std.json.Parsed(Document),
     writer: ?RootWriter = null,
+    existed_on_open: bool = true,
 
     /// Owns the canonical launcher root, all parsed data, and its exclusive writer.
     /// Creates/opens only the persistent root lock; never creates or rewrites config.
@@ -305,7 +306,7 @@ pub const Store = struct {
         errdefer a.free(file);
         const stat = Dir.cwd().statFile(io, file, .{}) catch |err| switch (err) {
             error.FileNotFound => {
-                return .{ .a = a, .io = io, .root = owned_root, .file = file, .state = try initDefaults(a), .writer = writer };
+                return .{ .a = a, .io = io, .root = owned_root, .file = file, .state = try initDefaults(a), .writer = writer, .existed_on_open = false };
             },
             else => return err,
         };

@@ -32,6 +32,7 @@ const avatar_manager = @import("ui/avatar_manager.zig");
 const news_manager = @import("ui/news_manager.zig");
 const update_manifest = @import("core/update_manifest.zig");
 const update_manager = @import("application/update_manager.zig");
+const first_run_init = @import("application/first_run_init.zig");
 const accounts_manager = @import("application/accounts_manager.zig");
 const accounts_view = @import("ui/accounts_view.zig");
 const instances_manager = @import("application/instances_manager.zig");
@@ -107,6 +108,8 @@ const AppState = struct {
     avatars: avatar_manager.Manager = undefined,
     news: news_manager.Manager = undefined,
     update: update_manager.Manager = undefined,
+    first_run: ?first_run_init.Controller = null,
+    first_run_start_notified: bool = false,
     accounts: accounts_manager.Manager = undefined,
     accounts_ui: accounts_view.Ui = undefined,
     instance_manager: instances_manager.Manager = undefined,
@@ -451,12 +454,23 @@ const AppState = struct {
             self.configuration.snapshot().settings.github_mirror,
             self.configuration.snapshot().settings.github_mirror_custom,
         );
-        if (self.configuration.snapshot().settings.auto_check_update) {
+        i18n.set(self.configuration.snapshot().settings.language);
+        const should_first_run_zh = !@import("builtin").is_test and
+            !self.configuration.existed_on_open and
+            i18n.isSimplifiedChineseSystemLocale();
+        if (should_first_run_zh) {
+            self.first_run = first_run_init.Controller.init(main_init.gpa, main_init.io, main_init.environ_map);
+            self.first_run.?.start();
+        } else if (self.configuration.snapshot().settings.auto_check_update) {
             self.update.requestStartupCheck(switch (self.configuration.snapshot().settings.update_channel) {
                 .stable => .stable,
                 .dev => .dev,
             });
         }
+        errdefer if (self.first_run) |*fr| {
+            fr.deinit();
+            self.first_run = null;
+        };
         self.servers = server_manager.Manager.init(main_init.gpa, main_init.io);
         errdefer self.servers.deinit();
         try self.servers.setIconCacheRoot(self.paths.cache);
@@ -586,6 +600,10 @@ const AppState = struct {
         self.java_download.deinit();
         self.java_download_ui.deinit();
         self.avatars.deinit();
+        if (self.first_run) |*fr| {
+            fr.deinit();
+            self.first_run = null;
+        }
         self.news.deinit();
         self.update.deinit();
         self.servers.deinit();
@@ -639,6 +657,7 @@ const AppState = struct {
         self.avatars.tick();
         if (self.policy.shutdown == .canceling) {
             self.finishSettingsForExit();
+            if (self.first_run) |*fr| fr.cancel();
             self.news.cancelAll();
             _ = self.news.tick();
             self.update.cancelAll();
@@ -689,6 +708,75 @@ const AppState = struct {
         self.model.active_game = .{};
         if (self.configuration.snapshot().selected_instance) |id| {
             if (instance_paths.findById(self.configuration.snapshot(), id)) |instance| _ = self.model.active_game.set(instance.name);
+        }
+        if (self.first_run) |*fr| {
+            const toast = @import("ui/toast.zig");
+            const app_t = i18n.t().app;
+            if (!self.first_run_start_notified) {
+                self.first_run_start_notified = true;
+                toast.info(app_t.first_run_initializing);
+            }
+            switch (fr.poll()) {
+                .running => {
+                    dvui.timer(dvui.parentGet().data().id.update("first-run-init-poll"), 200_000);
+                },
+                .canceled => {
+                    self.first_run = null;
+                },
+                .failed => {
+                    toast.err(app_t.first_run_failed);
+                    if (self.configuration.snapshot().settings.auto_check_update) {
+                        self.update.requestStartupCheck(switch (self.configuration.snapshot().settings.update_channel) {
+                            .stable => .stable,
+                            .dev => .dev,
+                        });
+                    }
+                    self.first_run = null;
+                },
+                .completed => |outcome| {
+                    if (first_run_init.applyOutcome(&self.configuration, outcome)) |applied| {
+                        if (applied.any()) {
+                            const next_settings = self.configuration.snapshot().settings;
+                            if (@import("core/proxy_policy.zig").setDefault(main_init.io, next_settings.proxy, main_init.environ_map)) |_| {
+                                @import("core/download_mirror.zig").setDefault(next_settings.download_mirror);
+                                @import("core/download_mirror.zig").setDefaultContent(next_settings.content_mirror);
+                                self.update.setMirror(next_settings.github_mirror, next_settings.github_mirror_custom);
+                                self.settings_ui.syncExternalNetworkDefaults(next_settings);
+                                if (applied.proxy_switched) {
+                                    toast.success(app_t.first_run_system_proxy);
+                                } else if (applied.github_mirror) |gh_mode| {
+                                    const mirror_name = first_run_init.mirrorDisplayName(gh_mode);
+                                    if (mirror_name.len > 0) {
+                                        toast.success(i18n.fmt(app_t.first_run_mirrors_with_github, .{ .mirror = mirror_name }));
+                                    } else {
+                                        toast.success(app_t.first_run_mirrors_only);
+                                    }
+                                } else if (applied.mirrors_switched) {
+                                    toast.success(app_t.first_run_mirrors_only);
+                                }
+                                if (self.update.index_phase == .failed) {
+                                    self.update.refreshIndex();
+                                }
+                            } else |err| {
+                                std.log.warn("First-run network initialization failed to apply proxy policy: {s}", .{@errorName(err)});
+                                toast.err(app_t.first_run_failed);
+                            }
+                        } else {
+                            toast.success(app_t.first_run_completed);
+                        }
+                    } else |err| {
+                        std.log.warn("First-run network initialization failed to save config: {s}", .{@errorName(err)});
+                        toast.err(app_t.first_run_failed);
+                    }
+                    if (self.configuration.snapshot().settings.auto_check_update) {
+                        self.update.requestStartupCheck(switch (self.configuration.snapshot().settings.update_channel) {
+                            .stable => .stable,
+                            .dev => .dev,
+                        });
+                    }
+                    self.first_run = null;
+                },
+            }
         }
         @import("core/download_mirror.zig").setDefault(self.configuration.snapshot().settings.download_mirror);
         @import("core/download_mirror.zig").setDefaultContent(self.configuration.snapshot().settings.content_mirror);
@@ -964,5 +1052,6 @@ test {
     _ = worlds_view;
     _ = update_manifest;
     _ = update_manager;
+    _ = first_run_init;
     _ = @import("ui/update_view.zig");
 }

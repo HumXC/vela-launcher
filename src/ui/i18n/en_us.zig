@@ -355,6 +355,12 @@ pub const catalog: i18n.Catalog = .{
     .app = .{
         .quitting_title = "Exiting launcher",
         .quitting_picker_hint = "Please close the system file picker window; the launcher will exit afterward.",
+        .first_run_initializing = "Initializing network configuration, please do not close the launcher…",
+        .first_run_system_proxy = "Initialization complete: working system proxy detected, switched proxy mode to System.",
+        .first_run_mirrors_with_github = "Initialization complete: no working system proxy found, switched resource sources to mirrors (BMCLAPI / MCIM) and updates to {mirror}.",
+        .first_run_mirrors_only = "Initialization complete: no working system proxy found, switched resource sources to mirrors (BMCLAPI / MCIM).",
+        .first_run_completed = "Initialization complete; kept your current network settings.",
+        .first_run_failed = "Configuration initialization failed. You can adjust proxy and mirror settings manually in Settings.",
     },
     .game_selection = .{
         .title = "Choose Game",

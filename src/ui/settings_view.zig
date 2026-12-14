@@ -126,6 +126,21 @@ pub const Ui = struct {
         self.retry_due = 0;
     }
 
+    pub fn syncExternalNetworkDefaults(self: *Ui, next_settings: config.Settings) void {
+        if (!self.edits[@intFromEnum(Field.download_mirror)].dirty) {
+            self.download_mirror = next_settings.download_mirror;
+        }
+        if (!self.edits[@intFromEnum(Field.content_mirror)].dirty) {
+            self.content_mirror = next_settings.content_mirror;
+        }
+        if (!self.edits[@intFromEnum(Field.github_mirror)].dirty) {
+            self.github_mirror = next_settings.github_mirror;
+        }
+        if (!self.proxy.dirty) {
+            self.proxy.mode = next_settings.proxy.mode;
+        }
+    }
+
     /// Navigation/lifecycle hook: clears both kinds of unsaved credential input.
     pub fn clearSecrets(self: *Ui) void {
         self.clearKey();

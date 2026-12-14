@@ -366,6 +366,12 @@ pub const Errors = struct {
 pub const App = struct {
     quitting_title: []const u8,
     quitting_picker_hint: []const u8,
+    first_run_initializing: []const u8,
+    first_run_system_proxy: []const u8,
+    first_run_mirrors_with_github: []const u8,
+    first_run_mirrors_only: []const u8,
+    first_run_completed: []const u8,
+    first_run_failed: []const u8,
 };
 
 pub const GameSelection = struct {
@@ -1578,6 +1584,69 @@ pub fn parseLocale(locale: []const u8) ResolvedLanguage {
     const trimmed = std.mem.trim(u8, locale, " \t\r\n");
     if (trimmed.len >= 2 and std.ascii.eqlIgnoreCase(trimmed[0..2], "zh")) return .zh_cn;
     return .en_us;
+}
+
+/// Returns true only for Simplified Chinese locales (zh_CN, zh-Hans, zh_SG, or bare zh),
+/// excluding Traditional Chinese locales such as zh_TW, zh_HK, zh_MO, and zh-Hant.
+pub fn isSimplifiedChineseLocale(locale: []const u8) bool {
+    const trimmed = std.mem.trim(u8, locale, " \t\r\n");
+    const base_end = std.mem.indexOfAny(u8, trimmed, ".@") orelse trimmed.len;
+    const base = trimmed[0..base_end];
+    if (base.len < 2 or !std.ascii.eqlIgnoreCase(base[0..2], "zh")) return false;
+    if (base.len == 2) return true;
+    if (base[2] != '_' and base[2] != '-') return false;
+    const rest = base[3..];
+    var it = std.mem.tokenizeAny(u8, rest, "_-");
+    while (it.next()) |subtag| {
+        if (std.ascii.eqlIgnoreCase(subtag, "cn") or
+            std.ascii.eqlIgnoreCase(subtag, "sg") or
+            std.ascii.eqlIgnoreCase(subtag, "hans"))
+        {
+            return true;
+        }
+        if (std.ascii.eqlIgnoreCase(subtag, "tw") or
+            std.ascii.eqlIgnoreCase(subtag, "hk") or
+            std.ascii.eqlIgnoreCase(subtag, "mo") or
+            std.ascii.eqlIgnoreCase(subtag, "hant"))
+        {
+            return false;
+        }
+    }
+    return false;
+}
+
+pub fn isSimplifiedChineseSystemLocale() bool {
+    if (builtin.is_test) return false;
+    return switch (builtin.os.tag) {
+        .windows => blk: {
+            const kernel32 = struct {
+                extern "kernel32" fn GetUserDefaultUILanguage() callconv(.winapi) u16;
+            };
+            const lang_id = kernel32.GetUserDefaultUILanguage();
+            // 0x0804 = zh-CN, 0x1004 = zh-SG (excludes 0x0404 zh-TW, 0x0C04 zh-HK, 0x1404 zh-MO)
+            break :blk lang_id == 0x0804 or lang_id == 0x1004;
+        },
+        else => blk: {
+            for ([_][:0]const u8{ "LC_ALL", "LC_MESSAGES", "LANG" }) |name| {
+                if (std.c.getenv(name)) |raw| {
+                    const value = std.mem.span(raw);
+                    if (value.len > 0) break :blk isSimplifiedChineseLocale(value);
+                }
+            }
+            break :blk false;
+        },
+    };
+}
+
+test "isSimplifiedChineseLocale distinguishes simplified from traditional locales" {
+    try std.testing.expect(isSimplifiedChineseLocale("zh_CN.UTF-8"));
+    try std.testing.expect(isSimplifiedChineseLocale("zh-Hans-CN"));
+    try std.testing.expect(isSimplifiedChineseLocale("zh_SG"));
+    try std.testing.expect(isSimplifiedChineseLocale("zh"));
+    try std.testing.expect(!isSimplifiedChineseLocale("zh_TW.UTF-8"));
+    try std.testing.expect(!isSimplifiedChineseLocale("zh-Hant-HK"));
+    try std.testing.expect(!isSimplifiedChineseLocale("zh_HK"));
+    try std.testing.expect(!isSimplifiedChineseLocale("en_US.UTF-8"));
 }
 
 fn detectSystemLanguage() ResolvedLanguage {
