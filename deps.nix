@@ -16,7 +16,7 @@ linkFarm "zig-packages" [
       url = "https://gitlab.freedesktop.org/wayland/wayland?ref=1.26.0";
       rev = "87cc8a8728a923fc57938faa81ba0e74f34ecdc7";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-dnaXYcVfc4DfNRsAEL316eSTen9tpf+nuQbActege4E=";
     };
   }
@@ -166,7 +166,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/raysan5/raygui";
       rev = "9cb5cfa73290ba920d071f57c1d06a4daee22f52";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-PapSSAK1wb30MKuFuejZMZbZrrVZU4ErHAnMLT5FAHU=";
     };
   }
@@ -183,8 +183,8 @@ linkFarm "zig-packages" [
       url = "https://github.com/webmproject/libwebp";
       rev = "c3fe5bb655e99ede84f7b2766fc75a8f1d8bbf9e";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
-      hash = "sha256-iQGcBcNeKQEnAm8y0wozMOzXIUa9WwgZbJTgzJzXRAk=";
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      hash = "sha256-9SZPiWnRfL+j97Y5+fUFd7II30KH/tkoujLJW1ZurAQ=";
     };
   }
   {
@@ -284,7 +284,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/tree-sitter/tree-sitter-json";
       rev = "001c28d7a29832b06b0e831ec77845553c89b56d";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-cUjbN+e8UtoLRm8ZnxG7iRGD5YIc032RbHBIlmV8aLc=";
     };
   }
@@ -350,7 +350,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/emscripten-core/emsdk";
       ref = "4.0.9";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-ftUQjgMio8G3aHIux9ZckJFYq1Vdfkv5w3830XO1Ris=";
     };
   }
@@ -444,7 +444,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/libexpat/libexpat?ref=R_2_7_1";
       rev = "f9a3eeb3e09fbea04b1c451ffc422ab2f1e45744";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-fAJgHW3KIe5qtQ0ymRiyB8WBt05bMz8b3+JBibCpzQw=";
     };
   }
@@ -517,7 +517,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/raysan5/raygui";
       rev = "3f81e2bd02bf08dcd9d350e8e8b3cf58044d6877";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-AE5dCzxUqvc87wFEaUh/V+cr1pVbUpjSALpzLFuIIy0=";
     };
   }
@@ -548,7 +548,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/david-vanderson/SDL?ref=zig16";
       rev = "e380c4407137204f5746cf7bd6b4c5190504ed3f";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-muiDtEvructKV3LRHqylnmEZ/UK02Tq7qsFO6xQrIIM=";
     };
   }
@@ -558,7 +558,7 @@ linkFarm "zig-packages" [
       url = "https://codeberg.org/ziglang/arocc";
       rev = "d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-dXITkdmanCYe4DpTzBDRtL0JdEeAyV4Qwlon5ndznHM=";
     };
   }
@@ -568,7 +568,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/bandithedoge/cairo.zig.git";
       rev = "00e62a596fcbdd298d0f54fb98a5237ee32a4e9d";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-SFQoBjajj2KVHJvjch6D4fzXxDFfGkHiAenK7CcbGUw=";
     };
   }
@@ -578,7 +578,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/jiacai2050/zig-curl";
       rev = "9c0f1d211ad22dd0f4c20aa54060c1d9f163595a";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-w5AFxEsRuWIMoDbDbd+WMH8TXHmbNnceIqSOtdCB3yI=";
     };
   }
@@ -588,7 +588,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/david-vanderson/dvui";
       rev = "164b69f397419b8d06e4579b9b8a86fa0b1ed071";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-IPdGfgIUv6S9P+LXR7L4h2OTQ/g6nsaGgwmJNoRgl9Q=";
     };
   }
@@ -598,7 +598,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/david-vanderson/freetype";
       rev = "4938878b58e8481bc11ac52d6fe10a7cf6c3c7d5";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-TdzoZGCQuHROIVGKbuOBWwT0QmkfMwbgUxHyeGBpfFg=";
     };
   }
@@ -608,7 +608,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/allyourcodebase/freetype.git";
       rev = "884fd2235e6ae1ec4306eda30b3259f20930ed2e";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-G8tz/q/u5iMrHqM4DAeFECpIkgLHRbQcvLtHgaObghE=";
     };
   }
@@ -618,7 +618,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/allyourcodebase/libexpat.git?ref=2.7.1-3";
       rev = "662b7d1cb5f347598d4619d125be317cc2c52b62";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-vMLEFTg/usFKqiHw4/rdMSIHtwQSCXdlrydTD/bZ9tQ=";
     };
   }
@@ -628,7 +628,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/allyourcodebase/libpng.git";
       rev = "e123eca2140de78f1017a46c24e330fb3024fc58";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-Kwa87ZpLaqe+iTBWEwDduu19h6mjBEDMggN1wz1Bqu4=";
     };
   }
@@ -638,7 +638,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/Nalume-Desktop/mcu-zig";
       rev = "0f93e612cb9f8c4cdb6dbf2e3e5b1583e53b17e5";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-fHNkmWl/bvAGTzwO/W76u584Ioa3E5rlBnj+zLReM1s=";
     };
   }
@@ -648,7 +648,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/Bedrock-Phanatics/nbt-zig";
       rev = "e162b97a76099f53d630124a2c6f3e3ff6f6a794";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-aYOK5CK1967pybEQbMu0azAYHsdoNcQiQbYU0i93Li0=";
     };
   }
@@ -658,7 +658,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/ypsvlq/opengl";
       rev = "659d2da5fcb911981d410f34d0d4236a39685065";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-KYG39f3se5lkcQmUSbQnqqmzDVs6po0AoC0vhOP0cBE=";
     };
   }
@@ -668,7 +668,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/bandithedoge/pixman.git";
       rev = "b1e02c25b2bc8dad1d7bd4f61a9885b3f80dac1f";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-LpoeQ8cgmjtCA/AjfXaxaqMz8wP/oZoF1aaqvXnn7sk=";
     };
   }
@@ -678,7 +678,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/bandithedoge/pugl.zig";
       rev = "fed6bb5f3c98e43a85736ea0574714cab35b5f1c";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-6ZYbr3lybhpjzubcqa3YaKutAp7kKSmKx+w81TxVjpQ=";
     };
   }
@@ -688,7 +688,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/nat3Github/c-lib-pugl-dev";
       rev = "266bea48d65608af48ad7f32d4306c1548be06c3";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-SqrOONSKeYlB6+Drydy6n7oKgNoDFRxt0csXkvP12Aw=";
     };
   }
@@ -698,7 +698,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/raysan5/raylib";
       rev = "2dee47282ae75d241759cc35f22e4768dcd092be";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-pdrsfh8PsavEBGfT5JGh0rXkv/EvUUGiHt0tOpr/Fh4=";
     };
   }
@@ -708,7 +708,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/raylib-zig/raylib-zig";
       rev = "50d450099da664bedd7dcc6ed40204ab0bb861a5";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-uVatUtTpFzXnpHZB1j4btMm0Wmtpnt/Ak3f6kpD7x0o=";
     };
   }
@@ -718,7 +718,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/allyourcodebase/SDL";
       rev = "0a9d5c36488aad32fcf989d465eb879db6e356b4";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-KEAy8EdnO/aQZIau1ckBU9MFaIaVHk5cACvYnS0lk/c=";
     };
   }
@@ -728,7 +728,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/der-teufel-programming/zig-lib-svg2tvg.git";
       rev = "7e22027c3d9274e5f813f35134e4787a52110db2";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-zpvTqnDNUnxf/2oI4j57574zegZwh9dGtFnn0My8UHU=";
     };
   }
@@ -745,7 +745,7 @@ linkFarm "zig-packages" [
       url = "https://codeberg.org/ziglang/translate-c";
       rev = "02ff0c523fb92a38939b04d0145c4a9602a74d56";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-13iPyWXUhBQXhF7AKbzKwrVdIrDQrMBNL8OfMyFdde0=";
     };
   }
@@ -755,7 +755,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/tree-sitter/zig-tree-sitter";
       rev = "b4b72c903e69998fc88e27e154a5e3cc9166551b";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-DBuSCxRYuQWS6oseKkm5mlcNFA2BvMq85gn0f5X2h6A=";
     };
   }
@@ -765,7 +765,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/tree-sitter/tree-sitter";
       rev = "521da2b0a7e8815efbcf1e4b98e5ac16113c5763";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-SpM0+BsMrp3OhHJMHGdg1y5j4CdisiOpWsN48aXTIBo=";
     };
   }
@@ -775,7 +775,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/Yinameah/tree-sitter";
       rev = "67d4d7e3a9c2c0b155b13642b9d6b3ed177325e1";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-4lJCkHtAtyZspzz4xebDGPrxTdGKXvR8yHhBKOpgkKk=";
     };
   }
@@ -785,7 +785,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/Yinameah/tree-sitter-zig";
       rev = "39643900518f291a72ff8e26a3b505b5ce3c3a66";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-7MMkjk07wlExrpSJTAVE95yKmIrOzRf7a1HV09vf9Y4=";
     };
   }
@@ -795,7 +795,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/Snektron/vulkan-zig";
       rev = "b496a6a561ffbbeb530b0f9ed4e059f88c0723a5";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-tEWMjghPcwWWuXIpGUyumjuMCyGKxdap/qRsH6rJsR4=";
     };
   }
@@ -812,7 +812,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/ypsvlq/wio.git";
       rev = "e923d9051d2fae9125bcd3b255cea7f28105dcb3";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-aRjS9mjgk+XkW9rNeUnpch/3YpEvcvPXepNWEZE/+GU=";
     };
   }
@@ -829,7 +829,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/carlmontanari/zig-xml";
       rev = "13934ee5fa8337523f8caae2f5de0263a67c70c3";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-o6YGqNB8/yyH8xTJrsFj4XS6TXFvlz9Sgt4nv4CbRuo=";
     };
   }
@@ -839,7 +839,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/Yinameah/z2d";
       rev = "3484e237a76ab87c7527a4fc3a6759ad565e5ccf";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-ih3DmuvWs0wOSC26Ull+YT3ccz7qyno2kziXmu738ws=";
     };
   }
@@ -849,7 +849,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/ziglibs/zgl";
       rev = "6ee54c287f3c4f176bd05a92746828bb791a1ad0";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-/mzc+lQxbsUhrjoRAzxXmdQZOr+XzyteEa2TzhCFwn0=";
     };
   }
@@ -859,7 +859,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/zig-gamedev/zglfw.git";
       rev = "6e39cc356564525d2fed529e732595813e5224d6";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-R5tAzIJ5tUmVPWfgnVpNlIqraoTXQLmR5WZiUhYKNTE=";
     };
   }
@@ -869,7 +869,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/kristoff-it/zigwin32.git?ref=fix/zig16";
       rev = "1102e9b82e8bd50913b6a78035bfb399ebd8cf97";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-Nn/XAMNbe6yINGHWWZ0tlIdKVisbf1SWS/RSCFwOcPw=";
     };
   }
@@ -879,7 +879,7 @@ linkFarm "zig-packages" [
       url = "https://github.com/allyourcodebase/zlib.git";
       rev = "d3b5519d3b73616a6bfece0712f080029d2a9244";
       # Match flake prefetch: hash Git blobs without checkout conversions.
-      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
+      postCheckout = ''(cd "$out"; mkdir -p .git/info; echo '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes; git checkout-index --force --all)'';
       hash = "sha256-iTGFcAvz1Qx/R4Am8N9UcFiLm2zfZJEXSMbRjccVdbo=";
     };
   }
