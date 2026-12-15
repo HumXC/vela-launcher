@@ -130,11 +130,6 @@ jobs:
             arch: aarch64
             target: aarch64-windows-gnu
             python: python
-          - runner: macos-15
-            platform: macos
-            arch: aarch64
-            target: aarch64-macos.12.0
-            python: python3
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
@@ -231,8 +226,7 @@ jobs:
             linux-x86_64.tar.gz \
             linux-aarch64.tar.gz \
             windows-x86_64.zip \
-            windows-aarch64.zip \
-            macos-aarch64.tar.gz; do
+            windows-aarch64.zip; do
             archive="vela-$RELEASE_TAG-$target"
             test -f "$archive"
             test -f "$archive.sha256"

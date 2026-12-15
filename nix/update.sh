@@ -6,7 +6,7 @@ fetch() { curl -fsSL --retry 2 --connect-timeout 30 --max-time 300 "$1"; }
 usage() {
   echo 'Usage: nix/update.sh [all|source|binary] [--version VERSION] [--dry-run]'
   echo 'Source: sync build.zig.zon version and regenerate deps.nix.'
-  echo 'Binary: update all three Nix targets from a stable GitHub release (default: latest).'
+  echo 'Binary: update both Linux Nix targets from a stable GitHub release (default: latest).'
 }
 scope=all
 requested=
@@ -57,8 +57,8 @@ if [[ "$scope" != source ]]; then
   tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$update_tmp/release.json")
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Expected a stable release tag'
   [[ -z "$requested" || "$tag" == "v$requested" ]] || fail 'Release tag does not match requested version'
-  systems=(x86_64-linux aarch64-linux aarch64-darwin)
-  archives=(linux-x86_64 linux-aarch64 macos-aarch64)
+  systems=(x86_64-linux aarch64-linux)
+  archives=(linux-x86_64 linux-aarch64)
   # Check completeness before downloading any archive.
   for archive in "${archives[@]}"; do
     name="vela-$tag-$archive.tar.gz"

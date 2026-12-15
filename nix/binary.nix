@@ -19,11 +19,6 @@ let
       arch = "aarch64";
       hash = "sha256-xYRZWY4g4s4vEL7muL4IfyX48d8LK5dbUVoKKQRr7A4=";
     };
-    aarch64-darwin = {
-      platform = "macos";
-      arch = "aarch64";
-      hash = "sha256-P/4PFryLMOmVAZo8djL4m+YDsaONzBdJ+RP90scx24M=";
-    };
   };
   release = releases.${stdenv.hostPlatform.system};
 in

@@ -43,8 +43,8 @@ macOS requires an existing SDK supplied with `-Dmacos-sdk=/absolute/MacOSX.sdk`;
 
 ## Nix packages
 
-The locked flake exposes native packages and apps for x86_64-linux, aarch64-linux
-and aarch64-darwin. Darwin means macOS; aarch64-darwin is Apple Silicon.
+The locked flake exposes native packages and apps for x86_64-linux and aarch64-linux
+(macOS / Darwin builds are currently disabled).
 Nix must have the nix-command and flakes features enabled.
 
 ~~~sh
@@ -54,9 +54,9 @@ nix flake check              # build and isolated startup check for this system
 nix develop                 # development shell and dependency generator
 ~~~
 
-On all three systems, `nix build .#vela-bin` and `nix run .#vela-bin` use the official
-v0.1.1 GitHub Release instead of compiling Zig sources. Each platform/architecture
-has its own release URL and SHA-256 in nix/binary.nix; update all three together.
+On both Linux systems, `nix build .#vela-bin` and `nix run .#vela-bin` use the official
+v0.1.1 GitHub Release instead of compiling Zig sources. Each architecture
+has its own release URL and SHA-256 in nix/binary.nix; update both together.
 The default remains the source-built vela. Both packages share nix/runtime.nix,
 and `nix flake check` builds and smoke-tests both variants on the current system.
 
@@ -100,7 +100,7 @@ The script does not upgrade Zig dependencies or flake inputs; edit their pins se
 nix run .#update -- --dry-run                 # preview source and latest binary updates
 nix run .#update                             # update both variants
 nix run .#update -- source                   # local source version and dependency hashes
-nix run .#update -- binary                   # latest stable release, all three Nix targets
+nix run .#update -- binary                   # latest stable release, both Linux Nix targets
 nix run .#update -- binary --version 0.1.1    # select a specific published release
 nix flake check                              # validate the resulting packages locally
 ~~~
@@ -108,7 +108,7 @@ nix flake check                              # validate the resulting packages l
 The entry point is nix/update.sh, implemented with Bash, curl, jq and Nix commands.
 The flake entry supplies these and the GNU text/file utilities on every platform.
 Run it from this repository or a subdirectory. Binary updates fetch
-all three archives and verify their published .sha256 files before writing changes.
+both Linux archives and verify their published .sha256 files before writing changes.
 Source and binary versions are independent: local sources need not match the latest
 release. Failed downloads, incomplete releases, checksum mismatches and Nix syntax
 errors leave the existing manifests untouched. --dry-run still fetches and verifies
@@ -124,7 +124,7 @@ for dependency hashes alone. Downloads use Nix fetchers rather than Zig's HTTP c
 The source package version follows the source manifest; a manual release label
 does not rewrite it. vela-bin follows the pinned official release version.
 
-The Nix packages Actions workflow builds and checks all three systems on native
+The Nix packages Actions workflow builds and checks both Linux systems on native
 runners. Startup checks run the installed wrapper with dummy SDL video, software
 rendering, an explicit fixture font and a canonical temporary user data directory,
 without development-shell library paths. macOS also checks the .app entry point
@@ -135,18 +135,18 @@ a binary cache or a standalone Nix archive.
 
 ## GitHub Actions: multiplatform CI and releases
 
-The release workflow builds Linux and Windows for x86_64 and aarch64, and macOS
-for aarch64 on matching native runners, using Zig 0.17.0, ReleaseSmall and baseline CPU features.
+The release workflow builds Linux and Windows for x86_64 and aarch64 on matching
+native runners (macOS CI builds are currently disabled), using Zig 0.17.0, ReleaseSmall and baseline CPU features.
 Linux targets glibc 2.35; macOS targets macOS 12.0 and uses the Xcode SDK. Linux
 x86_64 runs the full local test suites. Every target verifies the executable
 architecture and runtime dependencies, packages it, checks its SHA-256, extracts
 it and runs an isolated dummy-video/software-renderer startup check. This is not
 an interactive desktop, real login or Minecraft launch test.
 
-Pushes and pull requests upload five temporary Actions artifacts without publishing.
+Pushes and pull requests upload four temporary Actions artifacts without publishing.
 For manual validation, select Actions → Multiplatform build and release → Run
 workflow, enter a version, and leave publish disabled. To publish a new version,
-enable publish; all five builds must succeed before publication. Existing release
+enable publish; all four builds must succeed before publication. Existing release
 tags are rejected. The version labels the archive, VERSION and build-info.json;
 it does not rewrite the source manifest or application UI version.
 
@@ -159,7 +159,7 @@ services and graphics drivers are not bundled. ELF checks enforce standard
 loaders and glibc <= 2.35; PE checks reject unbundled non-system DLL imports;
 Mach-O checks reject build-machine library paths and verify the deployment target.
 
-Publication first checks that all five archives and checksums are present, then
+Publication first checks that all four archives and checksums are present, then
 creates a draft with all assets before publishing it. Prerelease versions are
 marked accordingly. A publication failure can leave a draft: inspect it before
 retrying. Existing tags and assets are never overwritten. Only the publication
