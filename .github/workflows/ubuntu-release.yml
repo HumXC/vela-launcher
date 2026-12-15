@@ -130,11 +130,6 @@ jobs:
             arch: aarch64
             target: aarch64-windows-gnu
             python: python
-          - runner: macos-15-intel
-            platform: macos
-            arch: x86_64
-            target: x86_64-macos.12.0
-            python: python3
           - runner: macos-15
             platform: macos
             arch: aarch64
@@ -232,14 +227,15 @@ jobs:
       - name: Verify complete release and checksums
         working-directory: dist
         run: |
-          for platform in linux windows macos; do
-            extension=tar.gz
-            if [[ "$platform" == windows ]]; then extension=zip; fi
-            for arch in x86_64 aarch64; do
-              archive="vela-$RELEASE_TAG-$platform-$arch.$extension"
-              test -f "$archive"
-              test -f "$archive.sha256"
-            done
+          for target in \
+            linux-x86_64.tar.gz \
+            linux-aarch64.tar.gz \
+            windows-x86_64.zip \
+            windows-aarch64.zip \
+            macos-aarch64.tar.gz; do
+            archive="vela-$RELEASE_TAG-$target"
+            test -f "$archive"
+            test -f "$archive.sha256"
           done
           sha256sum --check --strict ./*.sha256
       - name: Create draft with all assets, then publish

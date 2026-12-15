@@ -129,9 +129,10 @@ pub fn build(b: *std.Build) void {
     const app_tests = b.addTest(.{ .root_module = app_modules.createModule(b.path("src/app.zig")), .name = "test-app", .filters = if (app_test_filter) |filter| &.{filter} else &.{} });
     const app_test_run = runTestWithFixture(b, java_process_fixture_install, app_tests);
     b.step("test-app", "Test application state and production bindings").dependOn(&app_test_run.step);
-    const install_platform_check = b.step("check-install-platforms", "Compile installation, recovery, native planning and JVM APIs for Linux/Windows/macOS x64 and ARM64");
+    const install_platform_check = b.step("check-install-platforms", "Compile installation, recovery, native planning and JVM APIs for Linux/Windows x64/ARM64 and macOS ARM64");
     inline for (.{ std.Target.Os.Tag.linux, std.Target.Os.Tag.windows, std.Target.Os.Tag.macos }) |os| {
         inline for (.{ std.Target.Cpu.Arch.x86_64, std.Target.Cpu.Arch.aarch64 }) |arch| {
+            if (os == .macos and arch == .x86_64) continue;
             const platform = b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = os, .abi = if (os == .macos) .none else .gnu });
             const platform_curl = dependencies.curl(b, platform, optimize);
             // Objects validate target ABI declarations without resolving a target libcurl binary.

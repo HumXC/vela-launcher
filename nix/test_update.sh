@@ -23,7 +23,7 @@ set -euo pipefail
 url=${!#}
 [[ "$TEST_MODE" != download-failure ]] || exit 22
 if [[ "$url" == *api.github.com* ]]; then
-  for target in linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64; do
+  for target in linux-x86_64 linux-aarch64 macos-aarch64; do
     printf '%s\n' "vela-v1.2.3-$target.tar.gz" "vela-v1.2.3-$target.tar.gz.sha256"
   done | jq -Rn --arg mode "$TEST_MODE" '[inputs | {name: .}] | if $mode == "missing" then .[:-1] else . end | {tag_name:"v1.2.3", draft:false, prerelease:false, assets:.}'
 else
@@ -62,12 +62,12 @@ cmp nix/binary.nix "$test_tmp/original.nix"
 echo 'PASS: dry-run preserves files'
 bash "$test_tmp/update.sh" binary --version v1.2.3 > "$test_tmp/output"
 grep -q 'version = "1.2.3"' nix/binary.nix
-for target in linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64; do
+for target in linux-x86_64 linux-aarch64 macos-aarch64; do
   digest=$(printf '%s' "vela-v1.2.3-$target.tar.gz" | sha256sum)
   hash=$("$REAL_NIX" hash convert --hash-algo sha256 --to sri "${digest%% *}")
   grep -Fq "$hash" nix/binary.nix
 done
-echo 'PASS: version and all four hashes updated'
+echo 'PASS: version and all three hashes updated'
 for TEST_MODE in mismatch missing download-failure; do
   cp "$test_tmp/original.nix" nix/binary.nix
   if bash "$test_tmp/update.sh" binary > "$test_tmp/output" 2>&1; then

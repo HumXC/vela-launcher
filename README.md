@@ -17,7 +17,7 @@
 
 ### 使用 Nix（Linux & macOS）
 
-支持 `x86_64-linux`、`aarch64-linux`、`x86_64-darwin` 与 `aarch64-darwin`（需启用 `nix-command` 和 `flakes`）：
+支持 `x86_64-linux`、`aarch64-linux` 与 `aarch64-darwin`（需启用 `nix-command` 和 `flakes`）：
 
 ```sh
 # 从源码构建并运行（默认）

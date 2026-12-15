@@ -19,11 +19,6 @@ let
       arch = "aarch64";
       hash = "sha256-xYRZWY4g4s4vEL7muL4IfyX48d8LK5dbUVoKKQRr7A4=";
     };
-    x86_64-darwin = {
-      platform = "macos";
-      arch = "x86_64";
-      hash = "sha256-z9g1JLwE1sKFaX7Xk1zD6zes3tgENnMYKIB9620wW5k=";
-    };
     aarch64-darwin = {
       platform = "macos";
       arch = "aarch64";
